@@ -9,7 +9,8 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "verify": "playwright test",
-    "import-digital": "tsx tools/import-digital.ts"
+    "import-digital": "tsx tools/import-digital.ts",
+    "pack-models": "tsx tools/pack-models.ts"
   },
   "dependencies": {
     "fflate": "0.8.3",
@@ -18,6 +19,8 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@playwright/test": "1.65.2",
     "@types/three": "0.179.0",
     "tsx": "^4.23.15",

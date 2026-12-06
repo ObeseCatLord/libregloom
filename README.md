@@ -133,6 +133,13 @@ carry a per-party-size code: 0 normal, 1 absent, 2 elite. This was confirmed
 against a three-player spawn Digital recorded in a scenario checkpoint. The
 campaign tests run only where a private import exists.
 
+Map tiles flagged 2 are the half hexes at a tile's border and are drawn as
+wall. The viewer dresses each scenario with the CC0 kit in
+`public/models/kit`: figures are kitbashed by monster or class name in
+`src/art/kit.ts`, and wall sconces with flickering, shadow-casting torchlight
+come from `src/art/torchlight.ts`. To rebuild the kit from the downloaded
+archives, run `npm run pack-models -- DIR`.
+
 ## License and content
 
 Libregloom's code is released into the public domain under the
