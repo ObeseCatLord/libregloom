@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { newEncounter, playEncounter } from '../src/encounter';
+import { parsePack, saltVault } from '../src/content/pack';
 import { replay, viewFor, type Journal } from '../src/session';
 
 test('the original encounter reaches victory with a reconnect and a revised ruling', async ({ page, context }) => {
@@ -20,9 +21,17 @@ test('the original encounter reaches victory with a reconnect and a revised ruli
   let adept = await context.newPage();
   const runner = await context.newPage();
   await Promise.all([adept.goto(adeptUrl), runner.goto(await seatUrl(3))]);
+  await expect(panel(page).getByRole('button', { name: 'Commit two cards' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Use Salt Lance to strike' }).click();
+  await page.getByRole('button', { name: 'Use Salt Lance to stride' }).click();
+  await expect(page.getByRole('button', { name: 'Use Salt Lance to strike' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(panel(page).getByRole('button', { name: 'Commit two cards' })).toBeDisabled();
   for (const tab of [page, adept, runner]) {
-    await panel(tab).getByLabel('Strike').selectOption('1');
-    await panel(tab).getByLabel('Stride').selectOption('0');
+    await tab.getByRole('button', { name: 'Use Salt Lance to strike' }).click();
+    await tab.getByRole('button', { name: 'Use Quickstep to stride' }).click();
+    if (tab === page && process.env.LIBREGLOOM_HAND_SCREENSHOT) {
+      await page.screenshot({ path: process.env.LIBREGLOOM_HAND_SCREENSHOT });
+    }
     await panel(tab).getByRole('button', { name: 'Commit two cards' }).click();
   }
   await panel(page).getByRole('button', { name: 'Strike Vault Sentinel' }).click();
@@ -46,6 +55,12 @@ test('the original encounter reaches victory with a reconnect and a revised ruli
   expect(viewFor(replay(journal), 0).encounter).toMatchObject({ result: 'victory', hp: [9, 8, 8, 0, 0] });
   await page.reload();
   await expect(panel(page)).toContainText('Victory · Vault secured');
+});
+
+test('content validation preserves card order and rejects unknown schemas and duplicate IDs', () => {
+  expect(parsePack(structuredClone(saltVault))).toEqual(saltVault);
+  expect(() => parsePack({ ...saltVault, schema: 2 })).toThrow('Unsupported content pack');
+  expect(() => parsePack({ ...saltVault, cards: [saltVault.cards[0], saltVault.cards[0]] })).toThrow('duplicate card');
 });
 
 test('movement, enemy initiative, resting and exhaustion advance deterministically', () => {

@@ -45,3 +45,11 @@ card for the rest of that pile and two health.
 Overkill opens a table ruling. Assign the excess damage to the other guardian
 or waive it. The host can rewind that ruling immediately, preserving the
 attack and its draw. Defeat both guardians to secure the vault.
+
+The hand shows each card's Strike and Stride halves. Click one half on each
+of two different cards, then commit. Reusing a card for the other half clears
+its previous assignment. Committed cards stay visible during the turn.
+
+The original card catalog lives in `src/content/salt-vault.json`. The loader
+validates schema version, unique IDs, and numeric fields before use. Keep the
+existing order within this pack because saved turns currently use card indices.

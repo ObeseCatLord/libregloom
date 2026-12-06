@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "salt-vault",
+  "cards": [
+    { "id": "quickstep", "name": "Quickstep", "initiative": 12, "strike": 1, "stride": 3 },
+    { "id": "salt-lance", "name": "Salt Lance", "initiative": 30, "strike": 4, "stride": 1 },
+    { "id": "lantern-flare", "name": "Lantern Flare", "initiative": 44, "strike": 3, "stride": 2 },
+    { "id": "crosscurrent", "name": "Crosscurrent", "initiative": 57, "strike": 2, "stride": 3 },
+    { "id": "breakwater", "name": "Breakwater", "initiative": 72, "strike": 4, "stride": 2 },
+    { "id": "last-light", "name": "Last Light", "initiative": 86, "strike": 5, "stride": 1 }
+  ]
+}

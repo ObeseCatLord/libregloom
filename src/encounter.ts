@@ -1,15 +1,9 @@
 import { hexKey, room, type Hex } from './hex';
+import { saltVault } from './content/pack';
 
 export const encounterOpening = [{ q: -2, r: 1 }, { q: -1, r: 2 }, { q: 0, r: 1 }, { q: 1, r: -1 }, { q: 2, r: 0 }];
 export const names = ['Salt Warden', 'Lantern Adept', 'Tide Runner', 'Vault Sentinel', 'Ash Husk'];
-export const cards = [
-  { name: 'Quickstep', initiative: 12, attack: 1, move: 3 },
-  { name: 'Salt Lance', initiative: 30, attack: 4, move: 1 },
-  { name: 'Lantern Flare', initiative: 44, attack: 3, move: 2 },
-  { name: 'Crosscurrent', initiative: 57, attack: 2, move: 3 },
-  { name: 'Breakwater', initiative: 72, attack: 4, move: 2 },
-  { name: 'Last Light', initiative: 86, attack: 5, move: 1 },
-];
+export const cards = saltVault.cards;
 const neighbors: Hex[] = [{ q: 1, r: 0 }, { q: 0, r: 1 }, { q: -1, r: 1 }, { q: -1, r: 0 }, { q: 0, r: -1 }, { q: 1, r: -1 }];
 const board = new Set(room.map(hexKey));
 type Plan = { strike: number; stride: number } | 'rest';
@@ -133,7 +127,7 @@ export function playEncounter(previous: Encounter, seat: number, action: Encount
   switch (action.type) {
     case 'encounter-move':
       if (plan === 'rest' || state.moved || distance(state.positions[seat], action.hex) === 0
-        || !reachable(state, seat, cards[plan.stride].move).has(hexKey(action.hex))) throw Error('Choose a reachable empty hex.');
+        || !reachable(state, seat, cards[plan.stride].stride).has(hexKey(action.hex))) throw Error('Choose a reachable empty hex.');
       state.positions[seat] = { q: action.hex.q, r: action.hex.r };
       state.moved = true;
       return state;
@@ -144,7 +138,7 @@ export function playEncounter(previous: Encounter, seat: number, action: Encount
       state.struck = true;
       state.rng = (Math.imul(state.rng, 1664525) + 1013904223) >>> 0;
       const draw = state.rng % 3 - 1;
-      const damage = cards[plan.strike].attack + draw;
+      const damage = cards[plan.strike].strike + draw;
       const overflow = damage - state.hp[target];
       state.hp[target] = Math.max(0, state.hp[target] - damage);
       const targets = [3, 4].filter(i => state.hp[i] > 0);

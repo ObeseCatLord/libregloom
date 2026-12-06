@@ -5,6 +5,7 @@ import './style.css';
 import { invitation, joinGuest, roomCode, startHost } from './multiplayer';
 import { opening, type Action, type View } from './session';
 import { cards, encounterOpening, names } from './encounter';
+import { drawHand } from './card-hand';
 
 const encounterMode = new URLSearchParams(location.search).has('encounter');
 
@@ -259,6 +260,7 @@ if (import.meta.env.DEV) {
 }
 
 const multiplayer = document.querySelector<HTMLElement>('#multiplayer')!;
+const hand = document.querySelector<HTMLElement>('#hand')!;
 const route = new URLSearchParams(location.hash.slice(1));
 const hosting = route.get('host');
 const joining = route.get('join');
@@ -268,6 +270,7 @@ function control(label: string, action: () => void) {
   element.textContent = label;
   element.addEventListener('click', action);
   multiplayer.append(element);
+  return element;
 }
 function note(text: string) {
   const element = document.createElement('p');
@@ -278,7 +281,7 @@ function send(label: string, action: Action) {
   control(label, () => session?.submit(action));
 }
 let draftRound = 0;
-let draftCards: number[] = [];
+let draftCards: { strike?: number; stride?: number } = {};
 function showEncounter(view: View, encounter: NonNullable<View['encounter']>) {
   const seat = currentSeat();
   figures.forEach((figure, i) => {
@@ -290,6 +293,9 @@ function showEncounter(view: View, encounter: NonNullable<View['encounter']>) {
   note(encounter.last);
   if (view.canRewindEffect) send('Rewind overflow ruling', { type: 'encounter-rewind' });
   if (encounter.result) { note(encounter.result === 'victory' ? 'Victory · Vault secured' : 'Defeat · Party exhausted'); return; }
+  if (encounter.plan && encounter.plan !== 'rest') {
+    drawHand(hand, [encounter.plan.strike, encounter.plan.stride], encounter.plan);
+  }
   if (!encounter.order.length) {
     note(`${encounter.ready.filter(Boolean).length}/3 ready`);
     if (encounter.hp[seat] === 0) { note('Your hero is exhausted.'); return; }
@@ -300,27 +306,16 @@ function showEncounter(view: View, encounter: NonNullable<View['encounter']>) {
     }
     if (draftRound !== encounter.round) {
       draftRound = encounter.round;
-      draftCards = encounter.hero.hand.slice(0, 2);
+      draftCards = {};
     }
     if (encounter.hero.hand.length >= 2) {
-      for (const [index, role] of ['Strike', 'Stride'].entries()) {
-        const label = document.createElement('label');
-        label.textContent = role;
-        const select = document.createElement('select');
-        for (const id of encounter.hero.hand) {
-          const card = cards[id];
-          select.add(new Option(
-            role === 'Strike' ? `${card.name} · ${card.attack} ATK / ${card.initiative} init` : `${card.name} · ${card.move} move`, String(id),
-          ));
-        }
-        select.value = String(draftCards[index]);
-        select.addEventListener('change', () => { draftCards[index] = Number(select.value); });
-        label.append(select);
-        multiplayer.append(label);
-      }
-      control('Commit two cards', () => session?.submit({
-        type: 'encounter-plan', plan: { strike: draftCards[0], stride: draftCards[1] },
-      }));
+      const commit = control('Commit two cards', () => {
+        const { strike, stride } = draftCards;
+        if (strike !== undefined && stride !== undefined) session?.submit({ type: 'encounter-plan', plan: { strike, stride } });
+      });
+      drawHand(hand, encounter.hero.hand, draftCards, () => {
+        commit.disabled = draftCards.strike === undefined || draftCards.stride === undefined;
+      });
     }
     if (encounter.hero.discard.length >= 2) send('Commit rest', { type: 'encounter-plan', plan: 'rest' });
     return;
@@ -346,6 +341,7 @@ function showEncounter(view: View, encounter: NonNullable<View['encounter']>) {
 function showSession({ view, message }: { view: View | null; message?: string }) {
   sharedView = view;
   multiplayer.replaceChildren();
+  hand.replaceChildren();
   if (hosting) {
     for (const seat of [1, 2] as const) {
       const link = document.createElement('a');
