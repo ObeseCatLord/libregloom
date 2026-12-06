@@ -1,0 +1,123 @@
+import { apply, replay, seats, viewFor, type Action, type Command, type Journal, type Seat, type View } from './session';
+import { localLinks, type Link } from './link';
+
+type GuestPacket = { type: 'join'; token: string } | { type: 'command'; id: string; revision: number; action: Action };
+type HostPacket = { type: 'snapshot'; view: View; seat: Seat; ack?: string; error?: string };
+const changed = (view: View | null, message?: string) => ({ view, message });
+type Render = (state: ReturnType<typeof changed>) => void;
+
+export function roomCode() {
+  return [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()].join(".");
+}
+
+export function startHost(hostCode: string, render: Render) {
+  const [room] = hostCode.split(".");
+  const key = `libregloom-session:${room}`;
+  let stop = () => {};
+  let submit: ((action: Action) => void) | undefined;
+  let release = () => {};
+  let closed = false;
+  void navigator.locks.request(key, { ifAvailable: true }, async lock => {
+    if (closed) return;
+    if (!lock) throw Error('This table is already hosted in another tab.');
+    const raw = localStorage.getItem(key);
+    let journal: Journal = raw ? JSON.parse(raw) : {
+      seed: crypto.getRandomValues(new Uint32Array(1))[0], commands: [],
+    };
+    localStorage.setItem(key, JSON.stringify(journal));
+    const history = replay(journal);
+    const guests = new Map<Seat, Link>();
+    const publish = (seat: Seat, ack?: string, error?: string) => {
+      const view = viewFor(history, seat);
+      if (seat === 0) render(changed(view, error));
+      else guests.get(seat)?.send({ type: 'snapshot', view, seat, ack, error } satisfies HostPacket);
+    };
+    function accept(command: Command) {
+      if (journal.commands.some(entry => entry.seat === command.seat && entry.id === command.id)) {
+        publish(command.seat, command.id);
+        return;
+      }
+      try {
+        if (typeof command.id !== 'string' || !Number.isSafeInteger(command.revision)) throw Error('Invalid command.');
+        const next = apply(history, command);
+        const updated = { ...journal, commands: [...journal.commands, command] };
+        localStorage.setItem(key, JSON.stringify(updated));
+        journal = updated;
+        history.push(next);
+      } catch (error) {
+        publish(command.seat, command.id, error instanceof Error ? error.message : 'Command failed.');
+        return;
+      }
+      for (const seat of seats) publish(seat, seat === command.seat ? command.id : undefined);
+    }
+    submit = action => accept({ id: crypto.randomUUID(), seat: 0, revision: history.length - 1, action });
+    stop = localLinks(room, true, link => {
+      let seat: Seat | undefined;
+      return {
+        receive(packet) {
+          const input = packet as GuestPacket;
+          if (input?.type === 'join' && seat === undefined) {
+            seat = ([1, 2] as const).find(candidate => input.token === invitation(hostCode, candidate));
+            if (seat === undefined) { link.close(); return; }
+            const previous = guests.get(seat);
+            guests.set(seat, link);
+            previous?.close();
+            publish(seat);
+          } else if (input?.type === 'command' && seat !== undefined && guests.get(seat) === link) {
+            accept({ id: input.id, revision: input.revision, action: input.action, seat });
+          }
+        },
+        closed() { if (seat !== undefined && guests.get(seat) === link) guests.delete(seat); },
+      };
+    });
+    publish(0);
+    await new Promise<void>(resolve => { release = resolve; });
+  }).catch(error => render(changed(null, error.message)));
+  return {
+    submit(action: Action) { submit?.(action); },
+    close() { closed = true; stop(); release(); submit = undefined; },
+  };
+}
+
+export function invitation(hostCode: string, seat: 1 | 2) {
+  const [room, ...tokens] = hostCode.split(".");
+  return `${room}.${seat}.${tokens[seat - 1]}`;
+}
+
+export function joinGuest(token: string, render: Render) {
+  const [room, seatText, secret] = token.split('.');
+  const seat = Number(seatText);
+  if (!/^[\da-f-]{36}$/i.test(room) || !/^[\da-f-]{36}$/i.test(secret) || (seat !== 1 && seat !== 2)) throw Error('Invalid seat invitation.');
+  let active: Link | undefined;
+  let view: View | null = null;
+  let pending: GuestPacket | undefined;
+  const stop = localLinks(room, false, link => {
+    active = link;
+    link.send({ type: 'join', token } satisfies GuestPacket);
+    return {
+      receive(packet) {
+        const next = packet as HostPacket;
+        if (next?.type !== 'snapshot' || next.seat !== seat) return;
+        const reconnect = view === null;
+        view = next.view;
+        if (pending?.type === 'command' && next.ack === pending.id) pending = undefined;
+        if (reconnect && pending) link.send(pending);
+        render(changed(view, next.error));
+      },
+      closed() {
+        if (active !== link) return;
+        view = null;
+        active = undefined;
+        render(changed(null, 'Reconnecting…'));
+      },
+    };
+  });
+  return {
+    submit(action: Action) {
+      if (!view || pending) return;
+      pending = { type: 'command', id: crypto.randomUUID(), revision: view.revision, action };
+      active?.send(pending);
+    },
+    close: stop,
+  };
+}

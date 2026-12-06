@@ -2,6 +2,8 @@
 import * as T from 'three';
 import { hexKey, hexToWorld, room, worldToHex, type Hex } from './hex';
 import './style.css';
+import { invitation, joinGuest, roomCode, startHost } from './multiplayer';
+import { opening, type Action, type View } from './session';
 
 const stage = document.querySelector<HTMLDivElement>('#stage')!;
 const status = document.querySelector<HTMLParagraphElement>('#selection')!;
@@ -86,10 +88,10 @@ const skin = material('#c99570');
 const dark = material('#272c30');
 const steel = material('#98a7a2');
 const figures = [
-  { name: 'Salt Warden', color: '#54b6ab', home: { q: -2, r: 1 }, type: 'shield' },
-  { name: 'Lantern Adept', color: '#edb75f', home: { q: -1, r: 2 }, type: 'staff' },
-  { name: 'Vault Sentinel', color: '#bf747a', home: { q: 1, r: -1 }, type: 'spear' },
-  { name: 'Ash Husk', color: '#b19bc5', home: { q: 2, r: 0 }, type: 'axe' },
+  { name: 'Salt Warden', color: '#54b6ab', home: opening[0], type: 'shield' },
+  { name: 'Lantern Adept', color: '#edb75f', home: opening[1], type: 'staff' },
+  { name: 'Vault Sentinel', color: '#bf747a', home: opening[2], type: 'spear' },
+  { name: 'Ash Husk', color: '#b19bc5', home: opening[3], type: 'axe' },
 ].map(def => {
   const model = new T.Group();
   model.rotation.y = def.home.q < 0 ? .52 : -.6;
@@ -120,6 +122,8 @@ const figures = [
 });
 
 let selected: number | undefined;
+let session: ReturnType<typeof startHost> | undefined;
+let sharedView: View | null = null;
 let activeHex: Hex | undefined;
 let azimuth = .22;
 let elevation = .89;
@@ -158,7 +162,10 @@ function updateSelection() {
 function choose(hex: Hex) {
   const occupied = figures.findIndex(figure => hexKey(figure.at) === hexKey(hex));
   if (occupied >= 0) selected = occupied;
-  else if (selected !== undefined) figures[selected].at = hex;
+  else if (selected !== undefined) {
+    if (session) { session.submit({ type: "move", figure: selected, hex }); return; }
+    figures[selected].at = hex;
+  }
   activeHex = hex;
   updateSelection();
 }
@@ -219,7 +226,7 @@ button('reset', () => {
   azimuth = .22;
   elevation = .89;
   zoom = 1;
-  figures.forEach(figure => { figure.at = figure.home; });
+  if (!session) figures.forEach(figure => { figure.at = figure.home; });
   updateSelection();
 });
 new ResizeObserver(render).observe(stage);
@@ -236,4 +243,77 @@ if (import.meta.env.DEV) {
       y: bounds.top + (1 - projected.y) * bounds.height / 2,
     };
   } });
+}
+
+const multiplayer = document.querySelector<HTMLElement>('#multiplayer')!;
+const route = new URLSearchParams(location.hash.slice(1));
+const hosting = route.get('host');
+const joining = route.get('join');
+function control(label: string, action: () => void) {
+  const element = document.createElement('button');
+  element.textContent = label;
+  element.addEventListener('click', action);
+  multiplayer.append(element);
+}
+function note(text: string) {
+  const element = document.createElement('p');
+  element.textContent = text;
+  multiplayer.append(element);
+}
+function send(label: string, action: Action) {
+  control(label, () => session?.submit(action));
+}
+function showSession({ view, message }: { view: View | null; message?: string }) {
+  sharedView = view;
+  multiplayer.replaceChildren();
+  if (hosting) {
+    for (const seat of [1, 2] as const) {
+      const link = document.createElement('a');
+      link.href = '#join=' + invitation(hosting, seat);
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = `Open seat ${seat + 1}`;
+      multiplayer.append(link);
+    }
+  }
+  if (!view) { note(message || 'Connecting…'); return; }
+  figures.forEach((figure, index) => { figure.at = view.positions[index]; });
+  if (selected !== undefined) activeHex = figures[selected].at;
+  updateSelection();
+  note(`Revision ${view.revision} · ${view.ready.filter(Boolean).length}/3 ready`);
+  if (view.ownPlan) note(`Your card: ${view.ownPlan}`);
+  else if (!view.choice && !view.outcome) {
+    send('Commit Guard', { type: 'plan', card: 'Guard' });
+    send('Commit Advance', { type: 'plan', card: 'Advance' });
+  }
+  if (hosting && view.ready.every(Boolean) && !view.choice && !view.outcome) {
+    send('Ask seat 2 for a target', { type: 'open', seat: 1 });
+  }
+  const seat = hosting ? 0 : Number(joining?.split('.')[1]);
+  if (view.choice) {
+    const { id, draw } = view.choice;
+    note(`Seat ${view.choice.seat + 1} chooses · Modifier ${draw >= 0 ? '+' : ''}${draw}`);
+    if (view.choice.seat === seat) {
+      for (const target of [2, 3]) send(`Target ${figures[target].name}`, { type: 'resolve', choice: id, target });
+    }
+  }
+  if (view.outcome) note(`Target: ${figures[view.outcome.target].name} · Modifier ${view.outcome.draw}`);
+  if (view.rewindTo !== null) send('Rewind to target choice', { type: 'rewind', to: view.rewindTo });
+  if (message) note(message);
+}
+
+if (hosting || joining) {
+  showSession({ view: sharedView });
+  try {
+    session = hosting ? startHost(hosting, showSession) : joinGuest(joining!, showSession);
+    // BroadcastChannel links close on navigation; the browser releases the host lock.
+    window.addEventListener('pagehide', () => session?.close(), { once: true });
+  } catch (error) {
+    showSession({ view: null, message: error instanceof Error ? error.message : 'Could not join.' });
+  }
+} else if (location.protocol !== 'file:') {
+  control('Host a local table', () => {
+    location.hash = 'host=' + roomCode();
+    location.reload();
+  });
 }

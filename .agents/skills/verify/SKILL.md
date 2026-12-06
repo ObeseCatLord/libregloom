@@ -7,3 +7,6 @@ Run `npm run build` and `npm run verify`. Playwright starts and stops Vite and
 drives real WebGL through Chromium. The browser test checks hex projection,
 picking adjacent spaces, moving a miniature, camera controls, and reset.
 Inspect the browser screenshot separately for legibility and composition.
+
+The session test runs a host and two guests, reconnects during a target
+choice, injects duplicate and stale commands, then restarts the host.
