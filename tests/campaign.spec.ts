@@ -35,4 +35,10 @@ test('per-party-size placement matches a three-player spawn recorded by Digital'
   await page.getByLabel('Party size').selectOption('3');
   await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 30_000 });
   await expect(page.locator('#board-caption')).toContainText('10 monsters for 3 characters');
+  // Tile Flags 2 marks border half hexes, which are wall: 119 listed hexes,
+  // 29 of them wall, leave 90 floor hexes (the door hex counts as floor).
+  await expect(page.locator('#board-caption')).toContainText('90 floor hexes');
+  await page.getByLabel('Reveal every room').check();
+  await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 30_000 });
+  if (process.env.LIBREGLOOM_TUMOR_SCREENSHOT) await page.screenshot({ path: process.env.LIBREGLOOM_TUMOR_SCREENSHOT });
 });

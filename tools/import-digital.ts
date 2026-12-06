@@ -97,6 +97,18 @@ for (const path of rulesets('Campaign')) {
   }
 }
 scenarios.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
+// Consistency check on the wall reading: nothing that stands on the board
+// should start on a wall hex or off the map.
+for (const s of scenarios) {
+  const k = (h: { q: number; r: number }) => `${h.q},${h.r}`;
+  const floor = new Set(s.rooms.flatMap(r => r.tiles.map(k)));
+  const off = [
+    ...s.monsters.map(m => ({ what: m.classId, hex: m.hex })),
+    ...s.starts.map(hex => ({ what: 'start', hex })),
+    ...s.props.flatMap(p => p.hexes.map(hex => ({ what: p.prefab, hex }))),
+  ].filter(x => !floor.has(k(x.hex)));
+  if (off.length) problems.push(`${s.id}: ${off.length} placements off the floor (${[...new Set(off.map(x => x.what))].slice(0, 4).join(', ')})`);
+}
 
 // Optional campaign save.
 const savePath = args.get('save') ?? findSave();

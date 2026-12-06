@@ -53,10 +53,16 @@ new ResizeObserver(() => {
   render();
 }).observe(stage);
 
+// Wall hexes and multi-hex obstacles arrived with importer 2 (src/import/digital.ts).
+const NEEDS_IMPORTER = 2;
 const tileGeometry = new T.CylinderGeometry(.98, .99, .16, 6);
 const tileMaterials = ['#777e71', '#939383', '#788778'].map(color => new T.MeshStandardMaterial({ color }));
 const hiddenMaterial = new T.MeshStandardMaterial({ color: '#3b423d' });
 const startMaterial = new T.MeshStandardMaterial({ color: '#4f8f86' });
+// Wall hexes: the half hexes at a map tile's border, impassable in the game.
+const wallGeometry = new T.CylinderGeometry(.97, 1, .5, 6);
+const wallMaterial = new T.MeshStandardMaterial({ color: '#2b2622', roughness: .95 });
+const hiddenWallMaterial = new T.MeshStandardMaterial({ color: '#25282a' });
 const ringGeometry = new T.CylinderGeometry(.56, .6, .1, 28);
 const ring = { normal: new T.MeshStandardMaterial({ color: '#e9e4d6' }), elite: new T.MeshStandardMaterial({ color: '#d9a632', metalness: .4, roughness: .4 }), hero: new T.MeshStandardMaterial({ color: '#52b0a7' }) };
 const propLook: Record<string, () => T.Object3D> = {
@@ -106,12 +112,13 @@ const pickables: { object: T.Object3D; text: string }[] = [];
 async function load() {
   stage.dataset.ready = 'loading';
   try {
-    const manifest = await get<{ buildId: string; counts: Record<string, number>; problems: string[] }>('manifest.json');
+    const manifest = await get<{ buildId: string; importer?: number; counts: Record<string, number>; problems: string[] }>('manifest.json');
     [index, classes] = await Promise.all([get<Index>('scenarios/index.json'), get<ImportedClass[]>('classes.json')]);
     cards = new Map((await get<ImportedCard[]>('cards.json')).map(c => [c.id, c]));
     monsterClasses = new Map((await get<ImportedMonsterClass[]>('monsters.json')).map(m => [m.id, m]));
     party = await get<ImportedParty>('party.json').catch(() => null);
-    status.textContent = `Private import · build ${manifest.buildId} · ${manifest.counts.scenarios} scenarios · ${manifest.counts.cards} cards${manifest.problems.length ? ` · ${manifest.problems.length} unreadable files` : ''}`;
+    status.textContent = `Private import · build ${manifest.buildId} · ${manifest.counts.scenarios} scenarios · ${manifest.counts.cards} cards${manifest.problems.length ? ` · ${manifest.problems.length} import problems` : ''}`
+      + ((manifest.importer ?? 1) < NEEDS_IMPORTER ? ' · this import is older than the viewer: run npm run import-digital again' : '');
     scenarioSelect.replaceChildren(...index.map(s => new Option(s.title, s.id)));
     const wanted = new URLSearchParams(location.search).get('scenario');
     scenarioSelect.value = wanted && index.some(s => s.id === wanted) ? wanted : index[0]?.id ?? '';
@@ -147,7 +154,7 @@ async function show() {
   const starts = new Set(scenario.starts.map(hexKey));
 
   $('#scenario-title').textContent = scenario.title;
-  $('#board-caption').textContent = `${scenario.rooms.length} rooms · ${new Set(scenario.rooms.flatMap(r => r.tiles.map(hexKey))).size} hexes · `
+  $('#board-caption').textContent = `${scenario.rooms.length} rooms · ${new Set(scenario.rooms.flatMap(r => r.tiles.map(hexKey))).size} floor hexes · `
     + `${placed.length} monsters for ${size} characters · monster level ${level} · goal: ${scenario.winObjectives.join('; ') || 'unknown'}`;
 
   board.clear();
@@ -167,6 +174,21 @@ async function show() {
       pickables.push({ object: tile, text: `${room.name} · hex ${hex.q},${hex.r}${starts.has(key) ? ' · starting position' : ''}${shown ? '' : ' · not yet revealed'}` });
     }
   }
+  const walled = new Set<string>();
+  for (const room of scenario.rooms) {
+    const shown = revealedRooms.has(room.id);
+    for (const hex of room.walls ?? []) {
+      const key = hexKey(hex);
+      if (roomOf.has(key) || walled.has(key)) continue;
+      walled.add(key);
+      const wall = new T.Mesh(wallGeometry, shown ? wallMaterial : hiddenWallMaterial);
+      const { x, z } = hexToWorld(hex);
+      wall.position.set(x, shown ? .17 : -.08, z);
+      if (!shown) wall.scale.y = .32;
+      board.add(wall);
+      pickables.push({ object: wall, text: `Wall · ${room.name}` });
+    }
+  }
   const at = (hex: Hex) => hexToWorld(hex);
   for (const prop of props) {
     const { x, z } = at(prop.hex);
@@ -175,6 +197,15 @@ async function show() {
     holder.rotation.y = -prop.rotation * Math.PI / 180;
     if (prop.kind === 'door') model('kenney-gate').then(m => { holder.add(fit(m, 1.6, true)); render(); });
     else if (prop.kind === 'chest') model('kenney-chest').then(m => { holder.add(fit(m, .8, true)); render(); });
+    else if (prop.kind === 'obstacle') {
+      // One block per hex the obstacle covers, placed relative to the holder.
+      for (const hex of prop.hexes ?? [prop.hex]) {
+        const block = propLook.obstacle();
+        const w = at(hex);
+        block.position.set(w.x - x, block.position.y, w.z - z).applyAxisAngle(new T.Vector3(0, 1, 0), prop.rotation * Math.PI / 180);
+        holder.add(block);
+      }
+    }
     else holder.add((propLook[prop.kind] ?? propLook.prop)());
     board.add(holder);
     pickables.push({ object: holder, text: `${prop.prefab} (${prop.kind}) in ${prop.room}` });

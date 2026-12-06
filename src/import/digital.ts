@@ -5,12 +5,12 @@ import { parse as parseYaml } from 'yaml';
 import { parseNrbf, type NrbfObject, type NrbfValue } from './nrbf';
 import type { Hex } from '../hex';
 
-export const IMPORTER_VERSION = 1;
+export const IMPORTER_VERSION = 2;
 
 export type Placement = 'normal' | 'elite' | null;
-export interface ImportedRoom { id: string; name: string; parent: string | null; revealed: boolean; tiles: Hex[] }
+export interface ImportedRoom { id: string; name: string; parent: string | null; revealed: boolean; tiles: Hex[]; walls: Hex[] }
 export interface ImportedMonster { classId: string; hex: Hex; room: string; byPartySize: [Placement, Placement, Placement, Placement] }
-export interface ImportedProp { kind: string; prefab: string; hex: Hex; room: string; rotation: number; byPartySize: [Placement, Placement, Placement, Placement] }
+export interface ImportedProp { kind: string; prefab: string; hex: Hex; hexes: Hex[]; room: string; rotation: number; byPartySize: [Placement, Placement, Placement, Placement] }
 export interface ImportedScenario {
   id: string; file: string; title: string;
   rooms: ImportedRoom[]; monsters: ImportedMonster[]; props: ImportedProp[];
@@ -57,13 +57,24 @@ export function readLevel(file: string, bytes: Uint8Array, text: Localizer): Imp
   const state = obj(level.ScenarioState);
   const maps = (state.Maps as NrbfValue[]).map(obj);
   const byGuid = new Map(maps.map(m => [String(m.MapGuid), String(m.RoomName)]));
+  // Each map tile carries a Flags field. Flags 2 marks the cut-off half hexes
+  // along a tile's border, which are wall in the board game. A door sits on
+  // such a hex between two rooms, and rooms overlap at doorways, so a hex is
+  // wall only when no room has it as floor and no door stands on it.
+  const keyOf = (h: Hex) => `${h.q},${h.r}`;
+  const doors = new Set(((state.Props as NrbfValue[] | null) ?? []).map(obj)
+    .filter(p => propKind(String(p.PrefabName), Number(p.ObjectType)) === 'door').map(p => keyOf(tile(p.ArrayIndex))));
+  const floor = new Set<string>(doors);
+  for (const m of maps) for (const t of m.MapTiles as NrbfValue[]) if (Number(obj(t).Flags) !== 2) floor.add(keyOf(tile(obj(t).ArrayIndex)));
   const rooms = maps.map((m): ImportedRoom => {
-    const seen = new Set<string>();
-    const tiles = (m.MapTiles as NrbfValue[]).map(t => tile(obj(t).ArrayIndex)).filter(h => {
-      const k = `${h.q},${h.r}`; if (seen.has(k)) return false; seen.add(k); return true;
-    });
+    const tiles: Hex[] = []; const walls: Hex[] = []; const seen = new Set<string>();
+    for (const t of m.MapTiles as NrbfValue[]) {
+      const h = tile(obj(t).ArrayIndex); const k = keyOf(h);
+      if (seen.has(k)) continue; seen.add(k);
+      (floor.has(k) ? tiles : walls).push(h);
+    }
     const parent = m.ParentName ? String(m.ParentName) : null;
-    return { id: String(m.RoomName), name: String(m.ScenarioRoomName || m.RoomName), parent, revealed: m.Revealed === true, tiles };
+    return { id: String(m.RoomName), name: String(m.ScenarioRoomName || m.RoomName), parent, revealed: m.Revealed === true, tiles, walls };
   });
   const room = (guid: NrbfValue) => byGuid.get(String(guid)) ?? rooms[0]?.id ?? '';
   const monsters = (['Monsters', 'AllyMonsters', 'Enemy2Monsters', 'NeutralMonsterStates'] as const)
@@ -74,6 +85,8 @@ export function readLevel(file: string, bytes: Uint8Array, text: Localizer): Imp
   const props = ((state.Props as NrbfValue[] | null) ?? []).map(obj).map((p): ImportedProp => ({
     kind: propKind(String(p.PrefabName), Number(p.ObjectType)), prefab: String(p.PrefabName),
     hex: tile(p.ArrayIndex), room: room(p.StartingMapGuid),
+    // Multi-hex obstacles list every hex they block; others block only their own.
+    hexes: ((p.PathingBlockers as NrbfValue[] | null)?.length ? (p.PathingBlockers as NrbfValue[]) : [p.ArrayIndex]).map(tile),
     rotation: Number(obj(p.Rotation).Y) || 0, byPartySize: byParty(p.ConfigPerPartySize),
   }));
   const objectives = (list: NrbfValue) => ((list as NrbfValue[] | null) ?? []).map(o => {
@@ -85,7 +98,8 @@ export function readLevel(file: string, bytes: Uint8Array, text: Localizer): Imp
   return {
     id, file, title: text.scenarioTitle(id),
     rooms, monsters, props,
-    starts: ((level.StartingTileIndexes as NrbfValue[] | null) ?? []).map(tile),
+    // A few levels list stray start hexes outside every room (scenario 44 has five).
+    starts: ((level.StartingTileIndexes as NrbfValue[] | null) ?? []).map(tile).filter(h => floor.has(keyOf(h))),
     winObjectives: objectives(state.WinObjectives), loseObjectives: objectives(state.LoseObjectives),
     scaleToPartyLevel: level.EnemyLevelsScaleToPartyLevel !== false,
   };
