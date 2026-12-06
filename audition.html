@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Libregloom · Asset audition</title>
+</head>
+<body class="audition">
+  <header><a class="wordmark" href="./">◇ Libregloom</a><a href="./">Return to table</a></header>
+  <main>
+    <section class="table" aria-label="Asset audition">
+      <div class="title"><h1>Asset audition</h1><p id="board-caption"></p></div>
+      <div id="stage" aria-label="3D asset preview"></div>
+    </section>
+    <aside>
+      <h2>On the board</h2>
+      <label>Environment<select id="environment"></select></label>
+      <label>Hero<select id="hero"></select></label>
+      <label>Enemy<select id="enemy"></select></label>
+      <label>Table size<select id="scale">
+        <option value="sample">Salt Vault</option>
+        <option value="typical">Typical campaign scale</option>
+        <option value="dense">Dense campaign scale</option>
+      </select></label>
+      <p class="help">Drag to orbit. Scroll to zoom.</p>
+      <h2>Campaign pack</h2>
+      <button id="download">Download sample pack</button>
+      <label>Open a pack<input id="archive" type="file" accept=".lgcampaign,.zip,application/zip"></label>
+      <label id="scenarios-label" hidden>Encounter<select id="scenarios"></select></label>
+      <p id="pack-status" aria-live="polite"></p>
+      <details id="cards" hidden><summary>Card catalog</summary><ol id="card-list"></ol></details>
+      <details id="figures"><summary id="roster-summary">Figures</summary><ol id="audition-roster"></ol></details>
+    </aside>
+  </main>
+  <script type="module" src="/src/audition.ts"></script>
+</body>
+</html>

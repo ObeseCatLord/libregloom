@@ -10,6 +10,7 @@
     "verify": "playwright test"
   },
   "dependencies": {
+    "fflate": "0.8.3",
     "three": "0.179.1",
     "trystero": "0.27.0"
   },

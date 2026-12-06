@@ -1,0 +1,14 @@
+.audition header a { color: inherit; text-decoration: none; }
+.audition main { grid-template-columns: minmax(0, 1fr) 286px; }
+.audition aside { display: flex; flex-direction: column; gap: 12px; }
+.audition aside label:not([hidden]) { display: grid; gap: 4px; font-size: .85rem; }
+.audition aside input, .audition aside select { width: 100%; }
+.audition aside select { padding: 7px; color: inherit; background: #262b27; border: 1px solid #42483e; border-radius: 4px; }
+.audition #board-caption { margin-top: 12px; }
+.audition #card-list { font-size: .8rem; padding-left: 20px; }
+.audition #card-list li { padding-bottom: 9px; }
+.audition #pack-status { margin: 0; font-size: .85rem; }
+@media (max-width: 720px) { .audition main { grid-template-columns: 1fr; } }
+.audition #card-list, .audition #audition-roster { max-height: 230px; overflow: auto; }
+.audition #audition-roster { font-size: .8rem; padding-left: 22px; }
+.audition #audition-roster li { padding-bottom: 5px; }

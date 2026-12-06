@@ -99,3 +99,12 @@ starting positions, and readable rules for both card halves. The viewer
 and encounter use the same validated room data. Each card's prose is
 displayed as text. Numeric fields still define the prototype's supported
 Strike and Stride actions.
+
+## Asset audition and campaign archives
+
+Open [Asset audition](./audition.html) from the table header. Environment,
+hero and enemy selections can be mixed from the Kenney and KayKit samples.
+The larger layouts are synthetic rendering and roster fixtures.
+
+Use Download sample pack to inspect a `.lgcampaign` archive and Open a pack
+to preview it. See [campaign format and scale targets](docs/campaign-packs.md).
