@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Libregloom · Play a scenario</title>
+</head>
+<body class="play">
+  <header>
+    <a class="wordmark" href="./play.html"><span aria-hidden="true">◇</span> Libregloom</a>
+    <div id="round" aria-live="polite"></div>
+    <div id="elements" aria-label="Elements"></div>
+    <nav class="header-note"><a href="./campaign.html">Campaign viewer</a> · <a href="./">Salt Vault</a></nav>
+  </header>
+  <main>
+    <section class="table" aria-label="Scenario table">
+      <div id="stage" data-ready="loading"></div>
+      <div class="overlay">
+        <h1 id="title"></h1>
+        <ol id="order" aria-label="Initiative order"></ol>
+        <p id="result" hidden></p>
+      </div>
+      <p id="hint" aria-live="polite"></p>
+      <div class="camera"><button id="top-view" aria-pressed="false">Top view</button></div>
+      <section id="tray" aria-label="Your cards"></section>
+    </section>
+    <aside>
+      <section id="lobby" hidden></section>
+      <p id="message" role="status" aria-live="polite"></p>
+      <section id="seats" aria-label="Seats"></section>
+      <section id="you" aria-label="Your character"></section>
+      <section id="turn" aria-label="Current turn"></section>
+      <section id="inspect" aria-label="Selected figure"></section>
+      <details id="monsters-panel" open><summary>Monsters</summary><div id="monsters"></div></details>
+      <details id="party-panel"><summary>Party</summary><div id="party"></div></details>
+      <details id="history-panel" open>
+        <summary>Game log</summary>
+        <div id="log-tools"></div>
+        <ol id="game-log"></ol>
+      </details>
+    </aside>
+  </main>
+  <script type="module" src="/src/play/main.ts"></script>
+</body>
+</html>

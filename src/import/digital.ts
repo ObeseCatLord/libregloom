@@ -5,8 +5,8 @@ import { parse as parseYaml } from 'yaml';
 import { parseNrbf, type NrbfObject, type NrbfValue } from './nrbf';
 import type { Hex } from '../hex';
 
-// 3 is taken by the play-imported branch (card text); 4 adds items, perks, modifiers and campaign fields.
-export const IMPORTER_VERSION = 4;
+// 3 rewrote card text (layoutRows), 4 added items, perks, modifiers and campaign fields; 5 is both.
+export const IMPORTER_VERSION = 5;
 
 export type Placement = 'normal' | 'elite' | null;
 export interface ImportedRoom { id: string; name: string; parent: string | null; revealed: boolean; tiles: Hex[]; walls: Hex[] }
@@ -18,7 +18,7 @@ export interface ImportedScenario {
   starts: Hex[]; winObjectives: string[]; loseObjectives: string[];
   scaleToPartyLevel: boolean;
 }
-export interface CardHalf { rows: string[]; abilities: unknown; xp: number; lost: boolean }
+export interface CardHalf { rows: string[]; abilities: unknown; xp: number; lost: boolean; infuse?: string[]; active?: 'Round' | 'Persistent' }
 export interface ImportedCard { id: number; key: string; name: string; classId: string; level: number | string; initiative: number; top: CardHalf; bottom: CardHalf }
 export interface ImportedClass { id: string; name: string; health: number[]; handSize: number; cardIds: number[] }
 export interface ImportedMonsterClass {
@@ -203,6 +203,7 @@ export function cardRow(row: string, values: Record<string, unknown>, text: Loca
     .replace(/\*([A-Za-z0-9_.]+)\*/g, (_, path: string) => String(lookup(values, path) ?? ''))
     .replace(/@[A-Za-z0-9_.]+@/g, '')
     .replace(/<sprite name="?([A-Za-z0-9_]+)"?[^>]*>/g, (_, icon: string) => `[${icon}]`)
+    .replace(/£([A-Za-z0-9_]+)£/g, '[$1]')
     .replace(/<[^>]+>/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -215,11 +216,61 @@ function lookup(abilities: Record<string, unknown>, path: string): unknown {
   if (node === undefined) return undefined;
   const leaf = node as Record<string, unknown>;
   const inner = Object.values(leaf).find(v => v && typeof v === 'object' && !Array.isArray(v)) as Record<string, unknown> | undefined;
-  if (field) return (inner?.[field] ?? leaf[field]);
+  if (field) return amount(inner?.[field] ?? leaf[field]);
   if (inner && 'Amount' in inner) return inner.Amount;
   const first = Object.values(leaf)[0];
   return typeof first === 'object' && first ? (first as Record<string, unknown>).Amount ?? first : first;
 }
+// Enhanceable values are { Amount, Enhancements }; show the amount.
+const amount = (v: unknown) => (v && typeof v === 'object' && 'Amount' in v ? (v as { Amount: unknown }).Amount : v);
+
+/**
+ * Flattens a card half's Layout tree into text rows. Rows may nest in
+ * columns, active-bonus boxes and summon blocks; importer 2 kept only
+ * top-level string rows, so many halves came out empty or as "[object Object]".
+ */
+/** Element names in an Infuse/Consume entry: a name or a list of names. */
+function elementsIn(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(elementsIn);
+  return [];
+}
+
+function layoutRows(entries: unknown, abilities: Record<string, unknown>, text: Localizer): string[] {
+  if (typeof entries === 'string') return [cardRow(entries, abilities, text)].filter(Boolean);
+  if (!Array.isArray(entries)) return [];
+  const out: string[] = [];
+  for (const entry of entries) {
+    if (typeof entry === 'string') { out.push(...layoutRows(entry, abilities, text)); continue; }
+    if (!entry || typeof entry !== 'object') continue;
+    for (const [key, value] of Object.entries(entry)) {
+      const v = value as Record<string, unknown>;
+      if (key === 'Row' || key === 'Column') out.push(...layoutRows(value, abilities, text));
+      else if (key === 'Active' && v) out.push(...layoutRows(v.Layout ?? v.ListLayout, abilities, text));
+      else if (key === 'Summon' && v) out.push(`Summon ${text.get(String(v.SummonName ?? v.Ability ?? ''))}`);
+      else if (key === 'Consume' && value && typeof value === 'object' && !Array.isArray(value) && 'Name' in value) {
+        // JotL: { Name: "TCAir" | "BCFireAny" | …, Text: "<bonus>" }: consume the named elements for the bonus.
+        const v = value as { Name: unknown; Text?: unknown };
+        const elements = String(v.Name).match(/Fire|Ice|Air|Earth|Light|Dark|Any/g);
+        const bonus = typeof v.Text === 'string' ? cardRow(v.Text, abilities, text) : '';
+        // Some bonuses cost something else ("TCDamage": suffer damage for the bonus).
+        out.push(elements ? `Consume ${elements.map(e => `[${e}]`).join(' ')}${bonus ? `: ${bonus}` : ''}` : `Bonus: ${bonus}`);
+      }
+      else if (key === 'Infuse' || key === 'Consume') out.push(`${key} ${elementsIn(value).map(e => `[${e}]`).join(' ')}`);
+      else if (key === 'Duration') out.push(`Active bonus (${String(value)})`);
+      else if (key === 'XP') out.push(`[XP] ${String(value)}`);
+      else if (v && typeof v === 'object' && 'Layout' in v) out.push(...layoutRows(v.Layout, abilities, text));
+    }
+  }
+  return out.filter(Boolean);
+}
+const activeDuration = (abilities: Record<string, unknown>): CardHalf['active'] => {
+  for (const a of Object.values(abilities)) {
+    const d = (a as { ActiveBonus?: { Duration?: string } } | null)?.ActiveBonus?.Duration;
+    if (d === 'Round' || d === 'Persistent') return d;
+  }
+  return undefined;
+};
 function findKey(tree: unknown, key: string): unknown {
   if (!tree || typeof tree !== 'object') return undefined;
   for (const [k, v] of Object.entries(tree)) {
@@ -236,12 +287,16 @@ export function readAbilityCard(doc: Record<string, unknown>, file: string, text
   const discard = Array.isArray(doc.Discard) ? doc.Discard.map(String) : [];
   const half = (side: 'Top' | 'Bottom', index: number): CardHalf => {
     const abilities = (data[side]?.Abilities ?? {}) as Record<string, unknown>;
+    const infuse = data[side]?.Infuse;
+    const rows = layoutRows(layout[side], abilities, text);
+    const active = activeDuration(abilities) ?? rows.map(r => r.match(/^Active bonus \((Round|Persistent)\)$/)?.[1]).find(Boolean) as CardHalf['active'];
     return {
-      rows: (layout[side] ?? []).filter((r): r is { Row: string } => !!r && typeof r === 'object' && 'Row' in r)
-        .map(r => cardRow(String(r.Row), abilities, text)).filter(Boolean),
+      rows,
       abilities,
       xp: Number(data[side]?.XP ?? 0),
       lost: discard[index] === 'Lost',
+      ...(infuse ? { infuse: [infuse].flat().map(String) } : {}),
+      ...(active ? { active } : {}),
     };
   };
   return {

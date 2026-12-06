@@ -23,5 +23,5 @@ function privateImport(): Plugin {
 
 export default defineConfig({
   plugins: [privateImport()],
-  build: { rollupOptions: { input: { table: 'index.html', audition: 'audition.html', campaign: 'campaign.html', zoo: 'zoo.html', party: 'party.html' } } },
+  build: { rollupOptions: { input: { table: 'index.html', audition: 'audition.html', campaign: 'campaign.html', zoo: 'zoo.html', party: 'party.html', play: 'play.html' } } },
 });
