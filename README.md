@@ -109,6 +109,30 @@ The larger layouts are synthetic rendering and roster fixtures.
 Use Download sample pack to inspect a `.lgcampaign` archive and Open a pack
 to preview it. See [campaign format and scale targets](docs/campaign-packs.md).
 
+## Playing from your own Gloomhaven Digital install
+
+If you own Gloomhaven Digital, import its rules data once on your machine:
+
+    npm run import-digital                      # finds the Steam install and newest campaign save
+    npm run import-digital -- --install DIR --save PATH/Campaign_X.dat
+
+This reads the game's own modding-format data, without decompiling or
+extracting art: the `Rulebase/*.ruleset` archives (YAML cards, classes and
+monsters, plus the `.lvldat` scenario maps), `LanguageExport.csv`, and
+optionally a campaign save for your party. Base and DLC rulesets are merged.
+The result goes to a private, CACHEDIR-tagged cache, by default
+`~/.cache/libregloom/digital`, staged and then swapped in. The dev server
+serves it to [Campaign import](./campaign.html) at `/private/digital/`. It is
+never built into `dist`. Every player imports from their own copy. Never commit
+or share the cache.
+
+Levels and saves are .NET BinaryFormatter streams, read by
+`src/import/nrbf.ts`. Map tiles use pointy-top odd-r offset coordinates and
+are mirrored from Unity's left-handed axes. Monster and prop placements
+carry a per-party-size code: 0 normal, 1 absent, 2 elite. This was confirmed
+against a three-player spawn Digital recorded in a scenario checkpoint. The
+campaign tests run only where a private import exists.
+
 ## License and content
 
 Libregloom's code is released into the public domain under the

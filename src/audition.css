@@ -12,3 +12,12 @@
 .audition #card-list, .audition #audition-roster { max-height: 230px; overflow: auto; }
 .audition #audition-roster { font-size: .8rem; padding-left: 22px; }
 .audition #audition-roster li { padding-bottom: 5px; }
+.campaign .table { position: relative; }
+.campaign .hover { position: absolute; left: 24px; bottom: 16px; margin: 0; padding: 6px 10px; font-size: .85rem; background: #161a17cc; border-radius: 4px; pointer-events: none; }
+.campaign .hover:empty { display: none; }
+.campaign aside label.check { display: flex; gap: 8px; align-items: center; }
+.campaign aside label.check input { width: auto; }
+.campaign #monster-list, .campaign .hand { font-size: .78rem; padding-left: 20px; max-height: 260px; overflow: auto; }
+.campaign #monster-list li, .campaign .hand li { padding-bottom: 8px; }
+.campaign #party details summary { cursor: pointer; padding: 4px 0; }
+.campaign #import-status { margin: 0; font-size: .8rem; opacity: .8; }

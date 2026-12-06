@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Libregloom · Campaign import</title>
+</head>
+<body class="audition campaign">
+  <header><a class="wordmark" href="./">◇ Libregloom</a><a href="./">Return to table</a></header>
+  <main>
+    <section class="table" aria-label="Imported scenario">
+      <div class="title"><h1 id="scenario-title">Campaign import</h1><p id="board-caption"></p></div>
+      <div id="stage" aria-label="Imported scenario map"></div>
+      <p id="hover" class="hover" aria-live="polite"></p>
+    </section>
+    <aside>
+      <p id="import-status" aria-live="polite"></p>
+      <label>Scenario<select id="scenario"></select></label>
+      <label>Party size<select id="party-size">
+        <option value="2">2</option><option value="3">3</option><option value="4">4</option>
+      </select></label>
+      <label class="check"><input id="reveal" type="checkbox"> Reveal every room</label>
+      <p class="help">Drag to orbit. Scroll to zoom. Hover a figure or hex for details.</p>
+      <details id="monster-panel" open><summary id="monster-summary">Monsters</summary><ol id="monster-list"></ol></details>
+      <h2 id="party-title">Party</h2>
+      <div id="party"></div>
+    </aside>
+  </main>
+  <script type="module" src="/src/campaign-view.ts"></script>
+</body>
+</html>

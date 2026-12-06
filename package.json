@@ -8,16 +8,19 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "verify": "playwright test"
+    "verify": "playwright test",
+    "import-digital": "tsx tools/import-digital.ts"
   },
   "dependencies": {
     "fflate": "0.8.3",
     "three": "0.179.1",
-    "trystero": "0.27.0"
+    "trystero": "0.27.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
     "@types/three": "0.179.0",
+    "tsx": "^4.23.15",
     "typescript": "5.9.2",
     "vite": "7.3.8"
   }
