@@ -2,8 +2,7 @@
 // and flat highlight layers for previews.
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { buildFigure, type Recipe } from '../art/kit';
 import { hexKey, hexToWorld, worldToHex, type Hex } from '../hex';
 import { revealed, type Condition, type Figure, type Sandbox } from './sandbox';
 
@@ -22,25 +21,27 @@ export type Layer = { hexes: Hex[]; color: string; opacity?: number; outline?: b
 /** Label alternatives, chosen with ?labels=: full chips, round pips, or compact tags at the base. */
 export type LabelStyle = 'chips' | 'pips' | 'compact';
 
-const modelFiles: Record<string, string> = {
-  knight: 'kaykit-knight', mage: 'kaykit-mage', human: 'kenney-human', orc: 'kenney-orc', skeleton: 'kaykit-skeleton',
+// Figures are kitbashed from the shared CC0 kit (src/art/kit.ts). Zoo monsters
+// get their own recipes; anything else falls back on its `look`.
+const groupRecipes: Record<string, Recipe> = {
+  'Gravel Hound': { creature: 'hound', tint: '#a89880' },
+  'Mire Crawler': { creature: 'crab', tint: '#7d9460' },
+  'Lantern Wisp': { base: 'skeleton-mage', tint: '#fff0b8', glow: '#ffd27a', opacity: .75, scale: .85 },
+  'Salt Ghoul': { base: 'skeleton-warrior', hold: { r: 'skeleton-axe' }, tint: '#e8e2d6' },
+  'Brine Archer': { base: 'skeleton-rogue', hold: { r: 'skeleton-crossbow' }, tint: '#9cc0c8' },
 };
-const loads = new Map<string, Promise<T.Object3D>>();
-const model = (file: string) => {
-  if (!loads.has(file)) loads.set(file, new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/audition/${file}.glb`).then(g => g.scene));
-  return loads.get(file)!;
+const heroRecipes: Record<string, Recipe> = {
+  rope: { base: 'rogue', gear: ['Knife', 'Rogue_Cape'], tint: '#bfe8dc' },
+  scribe: { base: 'mage', gear: ['2H_Staff', 'Mage_Hat'], tint: '#f0c890' },
+  monk: { base: 'barbarian', gear: ['Barbarian_Hat'], tint: '#c8c8f0' },
 };
-function fit(source: T.Object3D, height: number) {
-  const copy = clone(source);
-  copy.updateMatrixWorld(true);
-  const box = new T.Box3().setFromObject(copy, true);
-  const size = box.getSize(new T.Vector3());
-  const center = box.getCenter(new T.Vector3());
-  const group = new T.Group();
-  group.add(copy);
-  group.scale.setScalar(height / size.y);
-  copy.position.sub(new T.Vector3(center.x, box.min.y, center.z));
-  return group;
+const lookRecipes: Record<string, Recipe> = {
+  knight: { base: 'knight', gear: ['1H_Sword', 'Round_Shield'] }, mage: { base: 'mage', gear: ['2H_Staff'] },
+  human: { base: 'kenney-character-human' }, orc: { base: 'kenney-character-orc' }, skeleton: { base: 'skeleton-minion' },
+};
+function recipeFor(f: Figure): Recipe {
+  if (f.kind === 'summon') return { creature: 'golem', tint: '#b8a890', scale: .75 };
+  return (f.group && groupRecipes[f.group]) || heroRecipes[f.id] || lookRecipes[f.look ?? ''] || lookRecipes[f.kind === 'monster' ? 'orc' : 'knight'];
 }
 
 const flatHex = new T.CircleGeometry(.93, 6).rotateX(-Math.PI / 2).rotateY(Math.PI / 6);
@@ -233,8 +234,10 @@ export function createBoard(stage: HTMLElement, labelStyle: LabelStyle) {
         }
         const ghost = f.conditions.includes('invisible') || !revealed(s, tile);
         const height = f.kind === 'summon' ? 1 : f.kind === 'monster' ? 1.3 : 1.45;
-        void model(modelFiles[look] ?? modelFiles.orc).then(source => {
-          const figure = fit(source, height);
+        const recipe = recipeFor(f);
+        void buildFigure(recipe, height).then(({ object: figure }) => {
+          // Long-bodied creatures read as pillars nose-on; show their profile.
+          if (recipe.creature) figure.rotation.y = Math.PI / 2;
           if (ghost) figure.traverse(o => {
             if (o instanceof T.Mesh) {
               o.material = (o.material as T.Material).clone();
