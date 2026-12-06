@@ -1,8 +1,10 @@
 import { apply, replay, seats, viewFor, type Action, type Command, type Journal, type Seat, type View } from './session';
 import { localLinks, type Link } from './link';
 
-type GuestPacket = { type: 'join'; token: string } | { type: 'command'; id: string; revision: number; action: Action };
-type HostPacket = { type: 'snapshot'; view: View; seat: Seat; ack?: string; error?: string };
+type GuestPacket = { type: 'join'; token: string; instance: string } | { type: 'command'; id: string; revision: number; action: Action };
+type HostPacket =
+  | { type: 'snapshot'; view: View; seat: Seat; ack?: string; error?: string }
+  | { type: 'superseded' };
 const changed = (view: View | null, message?: string) => ({ view, message });
 type Render = (state: ReturnType<typeof changed>) => void;
 
@@ -27,6 +29,13 @@ export function startHost(hostCode: string, render: Render) {
     localStorage.setItem(key, JSON.stringify(journal));
     const history = replay(journal);
     const guests = new Map<Seat, Link>();
+    const owners = new Map<Seat, string>();
+    const retired = new Set<string>();
+    function supersede(link: Link) {
+      link.send({ type: 'superseded' } satisfies HostPacket);
+      // Allow the terminal notice to arrive before closing the channel.
+      setTimeout(() => link.close(), 1000);
+    }
     const publish = (seat: Seat, ack?: string, error?: string) => {
       const view = viewFor(history, seat);
       if (seat === 0) render(changed(view, error));
@@ -58,10 +67,18 @@ export function startHost(hostCode: string, render: Render) {
           const input = packet as GuestPacket;
           if (input?.type === 'join' && seat === undefined) {
             seat = ([1, 2] as const).find(candidate => input.token === invitation(hostCode, candidate));
-            if (seat === undefined) { link.close(); return; }
+            if (seat === undefined || typeof input.instance !== 'string') { link.close(); return; }
+            if (retired.has(input.instance)) { supersede(link); return; }
             const previous = guests.get(seat);
+            const owner = owners.get(seat);
+            owners.set(seat, input.instance);
             guests.set(seat, link);
-            previous?.close();
+            if (owner !== undefined && owner !== input.instance) {
+              retired.add(owner);
+              if (previous) supersede(previous);
+            } else {
+              previous?.close();
+            }
             publish(seat);
           } else if (input?.type === 'command' && seat !== undefined && guests.get(seat) === link) {
             accept({ id: input.id, revision: input.revision, action: input.action, seat });
@@ -88,15 +105,24 @@ export function joinGuest(token: string, render: Render) {
   const [room, seatText, secret] = token.split('.');
   const seat = Number(seatText);
   if (!/^[\da-f-]{36}$/i.test(room) || !/^[\da-f-]{36}$/i.test(secret) || (seat !== 1 && seat !== 2)) throw Error('Invalid seat invitation.');
+  const instance = crypto.randomUUID();
   let active: Link | undefined;
   let view: View | null = null;
   let pending: GuestPacket | undefined;
   const stop = localLinks(room, false, link => {
     active = link;
-    link.send({ type: 'join', token } satisfies GuestPacket);
+    link.send({ type: 'join', token, instance } satisfies GuestPacket);
     return {
       receive(packet) {
         const next = packet as HostPacket;
+        if (next?.type === 'superseded') {
+          active = undefined;
+          view = null;
+          pending = undefined;
+          stop();
+          render(changed(null, 'This seat was opened in another tab.'));
+          return;
+        }
         if (next?.type !== 'snapshot' || next.seat !== seat) return;
         const reconnect = view === null;
         view = next.view;

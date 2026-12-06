@@ -74,3 +74,22 @@ test('three seats can reconnect, rewind and restore a committed table over WebRT
   expect(viewFor(replay(journal), 1)).not.toHaveProperty('plans');
   expect(viewFor(replay(journal), 1)).not.toHaveProperty('rng');
 });
+
+test('reopening a seat while the former tab lingers gives it one stable owner', async ({ page, context }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Host a local table' }).click();
+  await expect(page.locator('#multiplayer')).toContainText('Revision 0');
+  const openSeat = async () => {
+    const popup = page.waitForEvent('popup');
+    await page.getByRole('link', { name: 'Open seat 2' }).click();
+    const tab = await popup;
+    await expect(tab.locator('#multiplayer')).toContainText('Revision 0');
+    return tab;
+  };
+  const former = await openSeat();
+  const replacement = await openSeat();
+  await expect(former.locator('#multiplayer')).toContainText('This seat was opened in another tab.');
+  await replacement.getByRole('button', { name: 'Commit Guard' }).click();
+  await expect(replacement.locator('#multiplayer')).toContainText('Your card: Guard');
+  await expect(page.locator('#multiplayer')).toContainText('Revision 1');
+});
