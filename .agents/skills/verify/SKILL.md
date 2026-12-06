@@ -17,3 +17,7 @@ reconnect during an overflow ruling and a rewind that preserves the draw.
 The online test uses three separate browser profiles with real WebRTC
 channels and a controlled Nostr signaling relay. It verifies guest
 reconnection, host identity after reload, and group turn advancement.
+
+The encounter test also loads the glTF prop and restores an earlier action
+from the shared log after victory. The restored choice keeps its draw and the
+abandoned branch stays visible.

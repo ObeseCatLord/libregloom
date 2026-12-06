@@ -174,5 +174,13 @@ export function playEncounter(previous: Encounter, seat: number, action: Encount
 
 export function encounterView(state: Encounter, seat: number) {
   const { heroes, plans, rng: _rng, ...visible } = state;
-  return { ...visible, hero: heroes[seat], plan: plans[seat], ready: plans.map((plan, i) => Boolean(plan) || state.hp[i] === 0) };
+  const plan = plans[seat];
+  const acting = state.order[0] === seat && plan && plan !== 'rest' && !state.effect && !state.result;
+  const moveTiles = acting && !state.moved
+    ? reachable(state, seat, cards[plan.stride].stride) : new Set<string>();
+  moveTiles.delete(hexKey(state.positions[seat]));
+  const targets = acting && !state.struck ? [3, 4].filter(i =>
+    state.hp[i] > 0 && distance(state.positions[seat], state.positions[i]) <= 3) : [];
+  return { ...visible, hero: heroes[seat], plan, ready: plans.map((entry, i) => Boolean(entry) || state.hp[i] === 0),
+    moveTiles: room.filter(hex => moveTiles.has(hexKey(hex))), targets };
 }

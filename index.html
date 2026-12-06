@@ -28,10 +28,12 @@
       <div id="figures"></div>
       <h2>Selected hex</h2>
       <p id="selection" aria-live="polite">Choose a hex on the table.</p>
+      <details id="history-panel" hidden><summary>Game log</summary><ol id="game-log" aria-label="Game log"></ol></details>
       <p class="help">Choose a figure, then an empty hex to move it. Drag to orbit. Scroll to zoom.</p>
       <section id="multiplayer" aria-label="Multiplayer"></section>
     </aside>
   </main>
+  <dialog id="restore-dialog"><form method="dialog"><h2>Restore this point?</h2><p id="restore-message"></p><button value="cancel" autofocus>Cancel</button> <button value="restore">Restore table</button></form></dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

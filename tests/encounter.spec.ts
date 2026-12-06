@@ -4,6 +4,7 @@ import { parsePack, saltVault } from '../src/content/pack';
 import { replay, viewFor, type Journal } from '../src/session';
 
 test('the original encounter reaches victory with a reconnect and a revised ruling', async ({ page, context }) => {
+  test.setTimeout(60_000);
   const codes = Array.from({ length: 3 }, () => globalThis.crypto.randomUUID());
   await context.addInitScript(room => {
     const key = 'libregloom-session:' + room;
@@ -12,6 +13,7 @@ test('the original encounter reaches victory with a reconnect and a revised ruli
     }
   }, codes[0]);
   await page.goto('/?encounter=1#host=' + codes.join('.'));
+  await expect(page.locator('#stage')).toHaveAttribute('data-prop', 'loaded');
   const panel = (tab: typeof page) => tab.locator('#multiplayer');
   const hostUrl = page.url();
   await expect(panel(page)).toContainText('Defeat the two vault guardians');
@@ -42,7 +44,7 @@ test('the original encounter reaches victory with a reconnect and a revised ruli
   await adept.close();
   adept = await context.newPage();
   await adept.goto(adeptUrl);
-  await expect(panel(adept)).toContainText('Assign or waive 4 overflow (draw 1).');
+  await expect(panel(adept)).toContainText('Assign or waive 4 overflow (draw 1).', { timeout: 16_000 });
   await panel(adept).getByRole('button', { name: 'Waive overflow' }).click();
   await panel(page).getByRole('button', { name: 'Rewind overflow ruling' }).click();
   await expect(panel(adept)).toContainText('Assign or waive 4 overflow (draw 1).');
@@ -55,6 +57,20 @@ test('the original encounter reaches victory with a reconnect and a revised ruli
   expect(viewFor(replay(journal), 0).encounter).toMatchObject({ result: 'victory', hp: [9, 8, 8, 0, 0] });
   await page.reload();
   await expect(panel(page)).toContainText('Victory · Vault secured');
+  await page.getByText('Game log', { exact: true }).click();
+  const log = page.getByRole('list', { name: 'Game log' });
+  await expect(log).toContainText('Lantern Adept committed a plan.');
+  await expect(log).toContainText('Lantern Adept hits Vault Sentinel');
+  await expect(log).not.toContainText('Quickstep');
+  await log.getByRole('button', { name: 'Restore revision 6', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Restore table' }).click();
+  await expect(panel(adept)).toContainText('Assign or waive 4 overflow (draw 1).');
+  await expect(log).toContainText('Host restored revision 6.');
+  await expect(log.locator('.undone')).toHaveCount(5);
+  if (process.env.LIBREGLOOM_LOG_SCREENSHOT) {
+    await log.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await page.screenshot({ path: process.env.LIBREGLOOM_LOG_SCREENSHOT });
+  }
 });
 
 test('content validation preserves card order and rejects unknown schemas and duplicate IDs', () => {

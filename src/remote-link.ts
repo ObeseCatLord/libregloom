@@ -49,7 +49,7 @@ export function remoteLinks(options: RemoteOptions, connected: Connect) {
     }
 
     wire.onMessage((message, { peerId, userId }) => {
-      if (typeof message !== 'string' || message.length > 32_768) return;
+      if (typeof message !== 'string' || message.length > 524_288) return;
       try { peer(peerId, userId)?.receive(JSON.parse(message)); } catch { /* Ignore malformed packets. */ }
     });
     room.onPeerJoin(({ peerId, userId }) => { peer(peerId, userId); });

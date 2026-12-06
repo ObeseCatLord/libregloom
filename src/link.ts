@@ -12,11 +12,13 @@ export function localLinks(room: string, host: boolean, connected: Connect) {
   const signal = new BroadcastChannel(`libregloom-signal:${room}`);
   const id = crypto.randomUUID();
   const peers = new Map<string, RTCPeerConnection>();
+  const opening = new WeakMap<RTCPeerConnection, ReturnType<typeof setTimeout>>();
   let stopped = false;
 
   function attach(remote: string, pc: RTCPeerConnection, channel: RTCDataChannel) {
     let callbacks: ReturnType<typeof connected> | undefined;
     function activate() {
+      clearTimeout(opening.get(pc));
       callbacks ??= connected({
         send(packet) {
           if (channel.readyState === 'open') channel.send(JSON.stringify(packet));
@@ -38,12 +40,15 @@ export function localLinks(room: string, host: boolean, connected: Connect) {
   function drop(remote: string, pc: RTCPeerConnection) {
     if (peers.get(remote) !== pc) return;
     peers.delete(remote);
+    clearTimeout(opening.get(pc));
     pc.close();
   }
 
   function peer(remote: string) {
     const pc = new RTCPeerConnection();
     peers.set(remote, pc);
+    // If signaling or ICE stalls, release this attempt so discovery can restart.
+    opening.set(pc, setTimeout(() => drop(remote, pc), 8000));
     pc.onconnectionstatechange = () => {
       if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) drop(remote, pc);
     };

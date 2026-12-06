@@ -76,3 +76,14 @@ may fail to connect with the current configuration.
 The standard browser suite uses a controlled relay for reproducibility.
 To try the online check against public relays, run
 `LIBREGLOOM_PUBLIC_RELAYS=1 npm run verify -- tests/online.spec.ts`.
+
+The encounter marks legal destinations in mint and valid strike targets in
+coral. Open **Game log** to follow moves, attacks, rulings and restores.
+The host can restore the state after a logged action. Later actions stay
+in the log as a rewound branch. Restoring an unresolved attack preserves
+its draw. The log records that a player committed a plan without exposing
+the other seats' card choices.
+
+The Salt Vault also loads its original salt-seal prop as a glTF mesh with
+an embedded PNG and a base-color material. The standalone board still
+runs if the optional prop fails to load.

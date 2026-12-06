@@ -6,6 +6,8 @@ import { invitation, joinGuest, roomCode, startHost } from './multiplayer';
 import { opening, type Action, type View } from './session';
 import { cards, encounterOpening, names } from './encounter';
 import { drawHand } from './card-hand';
+import { showLog } from "./game-log";
+import { loadProp } from './load-prop';
 
 const encounterMode = new URLSearchParams(location.search).has('encounter');
 
@@ -86,6 +88,10 @@ const markerPoints = Array.from({ length: 7 }, (_, i) => {
 const marker = new T.Line(new T.BufferGeometry().setFromPoints(markerPoints), new T.LineBasicMaterial({ color: '#ffc580' }));
 scene.add(marker);
 marker.visible = false;
+const ranges = new T.Group();
+scene.add(ranges);
+const moveOutline = new T.LineBasicMaterial({ color: '#9beddd' });
+const targetOutline = new T.LineBasicMaterial({ color: '#ff947d' });
 
 const brass = material('#d7ad65');
 const skin = material('#c99570');
@@ -166,6 +172,18 @@ function updateSelection() {
   } else {
     status.textContent = 'Choose a hex on the table.';
   }
+  ranges.clear();
+  const encounter = sharedView?.encounter;
+  if (encounter) {
+    const outline = (hex: Hex, surface: T.LineBasicMaterial) => {
+      const { x, z } = hexToWorld(hex);
+      const ring = new T.Line(marker.geometry, surface);
+      ring.position.set(x, .02, z);
+      ranges.add(ring);
+    };
+    for (const hex of encounter.moveTiles) outline(hex, moveOutline);
+    for (const target of encounter.targets) outline(encounter.positions[target], targetOutline);
+  }
   render();
 }
 
@@ -245,6 +263,14 @@ button('reset', () => {
 });
 new ResizeObserver(render).observe(stage);
 updateSelection();
+if (encounterMode) {
+  void loadProp(import.meta.env.BASE_URL + 'models/salt-seal.gltf').then(prop => {
+    prop.position.set(5.65, -.67, 1.8);
+    scene.add(prop);
+    stage.dataset.prop = 'loaded';
+    render();
+  }).catch(() => { stage.dataset.prop = 'unavailable'; });
+}
 
 // The browser smoke test projects board points through the same camera a player sees.
 if (import.meta.env.DEV) {
@@ -261,6 +287,25 @@ if (import.meta.env.DEV) {
 
 const multiplayer = document.querySelector<HTMLElement>('#multiplayer')!;
 const hand = document.querySelector<HTMLElement>('#hand')!;
+const historyPanel = document.querySelector<HTMLDetailsElement>("#history-panel")!;
+const logList = document.querySelector<HTMLOListElement>("#game-log")!;
+const restoreDialog = document.querySelector<HTMLDialogElement>("#restore-dialog")!;
+let restorePoint: number | undefined;
+let restoreFrom: number | undefined;
+restoreDialog.addEventListener("close", () => {
+  if (restoreDialog.returnValue === 'restore' && restorePoint !== undefined) {
+    if (sharedView?.revision === restoreFrom) session?.submit({ type: 'table-rollback', to: restorePoint });
+    else note('The table advanced. Choose a restore point again.');
+  }
+  restorePoint = undefined;
+});
+function askRestore(revision: number) {
+  restorePoint = revision;
+  restoreFrom = sharedView?.revision;
+  restoreDialog.returnValue = 'cancel';
+  document.querySelector("#restore-message")!.textContent = `Return everyone to revision ${revision}. Later actions stay visible in the log.`;
+  restoreDialog.showModal();
+}
 const route = new URLSearchParams(location.hash.slice(1));
 const hosting = route.get('host');
 const joining = route.get('join');
@@ -323,6 +368,7 @@ function showEncounter(view: View, encounter: NonNullable<View['encounter']>) {
     return;
   }
   note(`Turn: ${names[encounter.order[0]]}`);
+  if (encounter.order.length > 1) note(`Next: ${encounter.order.slice(1).map(i => names[i]).join(', ')}`);
   if (encounter.order[0] !== seat) return;
   if (encounter.effect) {
     note(`Assign or waive ${encounter.effect.amount} overflow (draw ${encounter.effect.draw}).`);
@@ -333,7 +379,7 @@ function showEncounter(view: View, encounter: NonNullable<View['encounter']>) {
   if (encounter.plan !== 'rest') {
     if (!encounter.moved) note('Select your hero and click a destination to move.');
     if (!encounter.struck) {
-      for (const target of [3, 4]) {
+      for (const target of encounter.targets) {
         if (encounter.hp[target] > 0) send(`Strike ${names[target]}`, { type: 'encounter-attack', target });
       }
     }
@@ -342,6 +388,8 @@ function showEncounter(view: View, encounter: NonNullable<View['encounter']>) {
 }
 function showSession({ view, message }: { view: View | null; message?: string }) {
   sharedView = view;
+  historyPanel.hidden = !view?.log;
+  showLog(logList, view?.log ?? [], view?.revision ?? 0, hosting ? askRestore : undefined);
   multiplayer.replaceChildren();
   hand.replaceChildren();
   if (hosting && (!onlineHost || hostIdentity)) {

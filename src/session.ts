@@ -1,5 +1,5 @@
 import { hexKey, room, type Hex } from './hex';
-import { encounterView, newEncounter, playEncounter, type Encounter, type EncounterAction } from './encounter';
+import { encounterView, names, newEncounter, playEncounter, type Encounter, type EncounterAction } from './encounter';
 
 export const seats = [0, 1, 2] as const;
 export type Seat = typeof seats[number];
@@ -13,9 +13,13 @@ type State = {
   outcome: { draw: number; target: number } | null;
   rng: number;
   encounter?: Encounter;
+  branchStart?: number;
+  parentRevision?: number;
+  event?: string;
 };
 
 export type Action = EncounterAction
+  | { type: 'table-rollback'; to: number }
   | { type: 'move'; figure: number; hex: Hex }
   | { type: 'plan'; card: string }
   | { type: 'open'; seat: Seat }
@@ -31,7 +35,9 @@ export type View = Omit<State, 'rng' | 'plans' | 'encounter'> & {
   rewindTo: number | null;
   encounter?: ReturnType<typeof encounterView>;
   canRewindEffect?: boolean;
+  log?: LogEntry[];
 };
+export type LogEntry = { revision: number; text: string; active: boolean };
 
 function initial(seed: number): State {
   return { positions: [...opening], plans: [null, null, null], choice: null, outcome: null, rng: seed };
@@ -43,19 +49,47 @@ export function apply(history: readonly State[], command: Command): State {
   const { action, seat } = command;
   if (!seats.includes(seat)) throw Error('Unknown seat.');
   if (state.encounter) {
-    const previous = history[revision - 1]?.encounter;
+    if (action.type === 'table-rollback') {
+      const prior = history[action.to];
+      if (seat !== 0 || command.revision !== revision || !Number.isSafeInteger(action.to)
+        || !prior?.encounter || action.to >= revision) throw Error('Choose an earlier point in the game log.');
+      return { ...prior, branchStart: revision + 1, parentRevision: action.to, event: `Host restored revision ${action.to}.` };
+    }
+    const parent = state.parentRevision ?? revision - 1;
+    const previous = history[parent]?.encounter;
     if (action.type === 'encounter-plan') {
       const known = history[command.revision]?.encounter;
-      if (!known || known.round !== state.encounter.round || known.order.length) throw Error('Planning has closed.');
+      if (!known || command.revision < (state.branchStart ?? 0)
+        || known.round !== state.encounter.round || known.order.length) throw Error('Planning has closed.');
     } else if (command.revision !== revision) throw Error('The table has advanced. Try again.');
     if (action.type === 'encounter-rewind') {
       if (seat !== 0 || !previous?.effect || state.encounter.effect) throw Error('There is no effect to rewind.');
-      return { ...state, encounter: previous };
+      return { ...state, encounter: previous, branchStart: revision + 1,
+        parentRevision: parent, event: 'Host restored the pending overflow ruling.' };
     }
     if (!['encounter-plan', 'encounter-move', 'encounter-attack', 'encounter-effect', 'encounter-end'].includes(action.type)) {
       throw Error('Unknown encounter action.');
     }
-    return { ...state, encounter: playEncounter(state.encounter, seat, action as EncounterAction) };
+    const encounter = playEncounter(state.encounter, seat, action as EncounterAction);
+    let event = encounter.last;
+    if (action.type === 'encounter-plan') {
+      event = `${names[seat]} committed a plan.`;
+      if (encounter.order.length) event += ' Initiative revealed.';
+    } else if (action.type === 'encounter-move') {
+      const from = state.encounter.positions[seat];
+      event = `${names[seat]} moved (${from.q}, ${from.r}) → (${action.hex.q}, ${action.hex.r}).`;
+    } else if (action.type === 'encounter-end') {
+      event = `${names[seat]} ${state.encounter.plans[seat] === 'rest' ? 'rested' : 'ended their turn'}.`;
+      for (const [i, position] of encounter.positions.entries()) {
+        if (i >= 3 && hexKey(position) !== hexKey(state.encounter.positions[i])) {
+          event += ` ${names[i]} moved to (${position.q}, ${position.r}).`;
+        }
+        if (encounter.hp[i] !== state.encounter.hp[i]) event += ` ${names[i]} has ${encounter.hp[i]} HP.`;
+      }
+      if (encounter.round !== state.encounter.round) event += ` Round ${encounter.round} began.`;
+    }
+    if (encounter.result) event += encounter.result === 'victory' ? ' Vault secured.' : ' Party defeated.';
+    return { ...state, encounter, parentRevision: revision, event };
   }
   if (action.type === 'plan') {
     if (action.card !== 'Guard' && action.card !== 'Advance') throw Error('Choose a valid card.');
@@ -117,9 +151,15 @@ export function viewFor(history: readonly State[], seat: Seat): View {
   const { positions, plans, choice, outcome, encounter } = history[revision];
   if (encounter) {
     const visible = encounterView(encounter, seat);
+    const active = new Set<number>();
+    for (let index = revision; index >= 0; index = history[index].parentRevision ?? index - 1) active.add(index);
     return { positions: encounter.positions, choice: null, outcome: null, revision,
       ownPlan: null, ready: visible.ready, rewindTo: null, encounter: visible,
-      canRewindEffect: seat === 0 && !encounter.effect && Boolean(history[revision - 1]?.encounter?.effect) };
+      log: history.map((entry, index) => ({
+        revision: index, text: entry.event ?? 'The encounter began.', active: active.has(index),
+      })),
+      canRewindEffect: seat === 0 && !encounter.effect
+        && Boolean(history[history[revision].parentRevision ?? revision - 1]?.encounter?.effect) };
   }
   return { positions, choice, outcome, revision, ownPlan: plans[seat], ready: plans.map(Boolean),
     rewindTo: seat === 0 && outcome ? rewindPoint(history) : null };
