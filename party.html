@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Libregloom · Party</title>
+</head>
+<body class="party-page">
+  <header>
+    <a class="wordmark" href="./">◇ Libregloom</a>
+    <nav><a href="./campaign.html">Scenario viewer</a><a href="./">Table</a></nav>
+  </header>
+  <main id="party-main">
+    <aside id="campaign-panel" aria-label="Campaign">
+      <h1 id="campaign-name">Party</h1>
+      <p id="campaign-summary"></p>
+      <p id="party-status" role="status" aria-live="polite"></p>
+      <nav id="members" aria-label="Characters"></nav>
+      <section id="scenario-panel" aria-labelledby="scenario-heading">
+        <h2 id="scenario-heading">Next scenario</h2>
+        <div id="scenario-list"></div>
+        <button id="record-open" type="button">Record an outcome…</button>
+      </section>
+      <details id="log-panel">
+        <summary>Campaign log</summary>
+        <ol id="campaign-log"></ol>
+      </details>
+      <details id="file-panel">
+        <summary>Share and back up</summary>
+        <div id="share"></div>
+        <div class="row">
+          <button id="export" type="button">Export file</button>
+          <label class="file-button">Import file<input id="import" type="file" accept=".json,application/json"></label>
+        </div>
+        <button id="reseed" type="button">Start over from the Digital import</button>
+      </details>
+    </aside>
+    <section id="sheet" aria-live="off"></section>
+  </main>
+  <dialog id="level-dialog" aria-labelledby="level-title"></dialog>
+  <dialog id="record-dialog" aria-labelledby="record-title"></dialog>
+  <script type="module" src="/src/campaign/party-page.ts"></script>
+</body>
+</html>

@@ -1,0 +1,451 @@
+// Party page: character sheets and campaign state between scenarios.
+import type { ImportedCard, ImportedPerk } from '../import/digital';
+import { invitation, roomCode } from '../multiplayer';
+import { showLog } from '../game-log';
+import { buildRules, fetchImport, type CampaignRules, type ImportFiles } from './data';
+import {
+  XP_FOR_LEVEL, cardLevel, deckSummary, equipProblems, handProblems, levelUpChoices, maxHp, nextLevelXp,
+  prosperityLevel, sellPrice, smallItemSlots,
+} from './rules';
+import {
+  activeRevisions, seedFromImport, type CampaignAction, type CampaignJournal, type CampaignState, type Member,
+} from './state';
+import { exportFile, hostCampaign, importFile, joinCampaign, loadJournal, type CampaignView } from './store';
+import '../style.css';
+import './party.css';
+
+const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!;
+type Child = Node | string | null | undefined | false;
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<Record<string, unknown>> = {}, ...children: Child[]) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v as EventListener);
+    else if (k === 'class') el.className = String(v);
+    else if (k in el && typeof v !== 'string') (el as unknown as Record<string, unknown>)[k] = v;
+    else el.setAttribute(k, v === true ? '' : String(v));
+  }
+  el.append(...children.filter((c): c is Node | string => c !== null && c !== undefined && c !== false));
+  return el;
+}
+
+const status = $('#party-status');
+const sheet = $('#sheet');
+const layout = new URLSearchParams(location.search).get('layout') === 'b' ? 'b' : 'a';
+document.body.dataset.layout = layout;
+const route = new URLSearchParams(location.hash.slice(1));
+const hosting = route.get('host');
+const joining = route.get('join');
+
+let rules: CampaignRules;
+let files: ImportFiles;
+let view: CampaignView | null = null;
+let submit: (action: CampaignAction) => void = () => {};
+let host: ReturnType<typeof hostCampaign> | undefined;
+let hostIdentity: string | undefined;
+let selected = sessionStorage.getItem('libregloom-party-selected') ?? '';
+/** Hand being edited, per member; dropped once saved or on switching members. */
+const drafts = new Map<string, number[]>();
+
+const say = (text: string, error = false) => { status.textContent = text; status.classList.toggle('error', error); };
+const state = () => view!.history[view!.history.length - 1].state;
+const revision = () => view!.history.length - 1;
+const member = () => state().members.find(m => m.id === selected) ?? state().members.find(m => m.active) ?? state().members[0];
+
+async function start() {
+  try {
+    files = await fetchImport();
+    rules = buildRules(files);
+  } catch (error) {
+    say((error as Error).message, true);
+    return;
+  }
+  const render = (next: CampaignView | null, message?: string) => {
+    view = next;
+    if (message) say(message, !next);
+    if (next) paint(next.error);
+  };
+  if (joining) {
+    try {
+      const guest = joinCampaign(joining, rules, render);
+      submit = guest.submit;
+      say('Joining the host’s campaign…');
+      window.addEventListener('pagehide', () => guest.close(), { once: true });
+    } catch (error) { say((error as Error).message, true); }
+    return;
+  }
+  let journal = loadJournal();
+  if (!journal) {
+    if (!files.party) { say('No campaign save in the import. Import a campaign file instead.', true); }
+    const base = files.party ? seedFromImport(files.party, files.campaign, files.importedAt) : emptyState();
+    journal = { base, commands: [] };
+  }
+  try {
+    host = hostCampaign(journal, rules, render);
+  } catch (error) {
+    say(`The saved campaign no longer replays (${(error as Error).message}). Export it, then start over.`, true);
+    return;
+  }
+  submit = host.submit;
+  if (hosting) {
+    ($('#file-panel') as HTMLDetailsElement).open = true;
+    host.share(hosting, identity => { hostIdentity = identity; paint(); });
+    window.addEventListener('pagehide', () => host?.close(), { once: true });
+  }
+}
+
+function emptyState(): CampaignState {
+  return {
+    format: 'libregloom-campaign', version: 1, name: 'New campaign', prosperityXp: 0, reputation: 0, donations: 0, partyGold: 0,
+    scenarios: {}, achievements: [], members: [], source: { kind: 'empty', campaign: '' }, notes: '',
+  };
+}
+
+// ---- painting ----------------------------------------------------------------
+
+function paint(error?: string) {
+  if (!view) return;
+  const s = state();
+  $('#campaign-name').textContent = s.name;
+  const level = prosperityLevel(s.prosperityXp);
+  $('#campaign-summary').replaceChildren(
+    h('span', {}, `Prosperity ${level} `, h('small', {}, `(${s.prosperityXp} ✓)`)), ' · ',
+    h('span', {}, `Reputation ${s.reputation > 0 ? '+' : ''}${s.reputation}`),
+    h('span', { class: 'achievements' }, s.achievements.length ? ` · ${s.achievements.map(a => a.name).join(', ')}` : ''),
+  );
+  if (error) say(error, true);
+  else if (view.seat) say(`Seat ${view.seat + 1} · revision ${revision()}`);
+  else say(`Saved in this browser · revision ${revision()}`);
+  paintMembers(s);
+  paintScenarios(s);
+  paintLog();
+  paintShare();
+  paintSheet();
+}
+
+function paintMembers(s: CampaignState) {
+  const nav = $('#members');
+  const groups = [['Party', s.members.filter(m => m.active && !m.retired)], ['Bench', s.members.filter(m => !m.active && !m.retired)],
+    ['Retired', s.members.filter(m => m.retired)]] as const;
+  const current = member();
+  nav.replaceChildren(...groups.filter(([, list]) => list.length).map(([label, list]) => h('div', { class: 'member-group' },
+    h('h2', {}, label),
+    ...list.map(m => {
+      const ready = nextLevelXp(m.level) !== null && m.xp >= nextLevelXp(m.level)!;
+      return h('button', {
+        type: 'button', class: 'member', 'aria-pressed': String(m.id === current?.id),
+        onclick: () => { selected = m.id; sessionStorage.setItem('libregloom-party-selected', m.id); paint(); },
+      }, h('strong', {}, m.name), h('span', {}, `${rules.className(m.classId)} ${m.level}`), ready ? h('em', { class: 'badge' }, 'Level up') : null);
+    }))));
+}
+
+function paintScenarios(s: CampaignState) {
+  const list = $('#scenario-list');
+  const available = Object.entries(s.scenarios).filter(([, st]) => st === 'available').map(([id]) => id)
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  if (!available.length) { list.replaceChildren(h('p', { class: 'muted' }, 'No scenario is open. Record an outcome to unlock one.')); return; }
+  list.replaceChildren(h('ul', {}, ...available.map(id => h('li', {},
+    h('span', {}, rules.scenarioTitle(id) ?? id),
+    h('a', { href: `./play.html?scenario=${encodeURIComponent(id)}`, class: 'play' }, 'Play'),
+    h('a', { href: `./campaign.html?scenario=${encodeURIComponent(id)}` }, 'View'),
+  ))));
+}
+
+function paintLog() {
+  const active = activeRevisions(view!.history);
+  showLog($<HTMLOListElement>('#campaign-log'), view!.history.map((r, i) => ({ revision: i, text: r.event, active: active.has(i) })), revision(),
+    view!.seat === 0 ? to => { if (confirm(`Restore the campaign to revision ${to}? Later entries stay in the log.`)) submit({ type: 'rollback', to }); } : undefined);
+}
+
+function paintShare() {
+  const box = $('#share');
+  if (joining) { box.replaceChildren(h('p', { class: 'muted' }, 'You are a seat at someone else’s campaign. Their browser keeps the state.')); return; }
+  if (!hosting) {
+    const go = (online: boolean) => { location.hash = 'host=' + roomCode(online); location.reload(); };
+    box.replaceChildren(h('div', { class: 'row' },
+      h('button', { type: 'button', onclick: () => go(false) }, 'Share with seats on this computer'),
+      h('button', { type: 'button', onclick: () => go(true) }, 'Share online')));
+    return;
+  }
+  const online = hosting.split('.').length === 4;
+  if (online && !hostIdentity) { box.replaceChildren(h('p', { class: 'muted' }, 'Preparing private seat invitations…')); return; }
+  box.replaceChildren(...([1, 2] as const).map(seat => {
+    const href = `${location.pathname}#join=${invitation(hosting, seat, hostIdentity)}`;
+    return h('div', { class: 'row' },
+      h('a', { href, target: '_blank', rel: 'noopener' }, `Open seat ${seat + 1}`),
+      h('button', { type: 'button', onclick: () => void navigator.clipboard.writeText(new URL(href, location.href).href).then(() => say(`Seat ${seat + 1} invite copied.`)) }, 'Copy invite'));
+  }));
+}
+
+function paintSheet() {
+  const m = member();
+  if (!m) { sheet.replaceChildren(h('p', { class: 'muted' }, 'No characters yet.')); return; }
+  const cls = rules.classes.get(m.classId);
+  const next = nextLevelXp(m.level);
+  const canLevel = next !== null && m.xp >= next;
+  const deck = rules.deckFor(m.classId, m.perks);
+  const prev = XP_FOR_LEVEL[m.level] ?? 0;
+  sheet.replaceChildren(
+    h('header', { class: 'sheet-head' },
+      h('div', {},
+        h('p', { class: 'eyebrow' }, `${rules.className(m.classId)} · ${m.active ? 'in the party' : m.retired ? 'retired' : 'on the bench'}`),
+        h('h2', { id: 'sheet-name' }, m.name)),
+      h('dl', { class: 'stats' },
+        stat('Level', String(m.level)),
+        stat('XP', next === null ? `${m.xp}` : `${m.xp} / ${next}`, next === null ? null
+          : h('progress', { max: String(next - prev), value: String(Math.max(0, Math.min(next - prev, m.xp - prev))), 'aria-label': 'XP to next level' })),
+        stat('HP', String(cls ? maxHp(cls, m.level) : '?')),
+        stat('Gold', String(m.gold)),
+        stat('Checks', `${m.checks} / 3`),
+        stat('Perks to spend', String(m.perkPoints))),
+      h('div', { class: 'head-actions' },
+        h('button', { type: 'button', id: 'level-up', class: canLevel ? 'primary' : '', disabled: !canLevel,
+          title: canLevel ? '' : next === null ? 'Level 9 is the top.' : `Needs ${next} XP.`, onclick: () => openLevelUp(m) },
+        canLevel ? `Level up to ${m.level + 1}…` : next === null ? 'Max level' : `Level ${m.level + 1} at ${next} XP`))),
+    handSection(m),
+    h('div', { class: 'split' }, perkSection(m, deck), itemSection(m)),
+    overrideSection(m),
+  );
+}
+
+const stat = (label: string, value: string, extra?: Child) => h('div', {}, h('dt', {}, label), h('dd', {}, value, extra ?? null));
+
+function cardFace(card: ImportedCard, opts: { chosen?: boolean; onclick?: () => void; disabled?: boolean; radio?: string } = {}) {
+  const half = (rows: string[], lost: boolean, label: string) => h('div', { class: `half${lost ? ' lost' : ''}`, 'aria-label': label },
+    ...rows.map(r => h('p', {}, r)), lost ? h('p', { class: 'lost-mark' }, 'Lost') : null);
+  const body = [
+    h('header', {}, h('strong', {}, card.name), h('span', { class: 'meta' }, `L${card.level} · ${card.initiative}`)),
+    half(card.top.rows, card.top.lost, 'Top action'), h('hr'), half(card.bottom.rows, card.bottom.lost, 'Bottom action'),
+  ];
+  if (opts.radio) {
+    return h('label', { class: 'card pickable' }, h('input', { type: 'radio', name: opts.radio, value: String(card.id), class: 'visually-hidden' }), ...body);
+  }
+  return h('button', {
+    type: 'button', class: 'card', 'data-card': String(card.id), 'aria-pressed': String(!!opts.chosen),
+    disabled: opts.disabled, onclick: opts.onclick,
+  }, ...body);
+}
+
+function handSection(m: Member) {
+  const cls = rules.classes.get(m.classId);
+  const size = cls?.handSize ?? 0;
+  const draft = drafts.get(m.id) ?? m.hand;
+  const owned = m.ownedCards.map(id => rules.cards.get(id)).filter((c): c is ImportedCard => !!c)
+    .sort((a, b) => cardLevel(a) - cardLevel(b) || String(a.level).localeCompare(String(b.level)) || a.initiative - b.initiative);
+  const problems = handProblems(draft, m.ownedCards, rules.cards, size, m.level);
+  const dirty = draft.join() !== m.hand.join();
+  const toggle = (id: number) => {
+    const now = drafts.get(m.id) ?? [...m.hand];
+    drafts.set(m.id, now.includes(id) ? now.filter(x => x !== id) : [...now, id]);
+    paintSheet();
+  };
+  return h('section', { class: 'hand', 'aria-labelledby': 'hand-heading' },
+    h('div', { class: 'section-head' },
+      h('h3', { id: 'hand-heading' }, 'Cards and hand'),
+      h('p', { class: `count${draft.length === size ? ' ok' : ''}`, id: 'hand-count' }, `${draft.length} / ${size} in hand`),
+      h('button', { type: 'button', id: 'save-hand', class: dirty && !problems.length ? 'primary' : '', disabled: !dirty || problems.length > 0,
+        onclick: () => { drafts.delete(m.id); submit({ type: 'set-hand', member: m.id, cards: draft }); } }, 'Save hand'),
+      dirty ? h('button', { type: 'button', onclick: () => { drafts.delete(m.id); paintSheet(); } }, 'Discard changes') : null,
+      dirty && problems.length ? h('p', { class: 'warn' }, problems[0]) : null),
+    h('div', { class: 'cards' }, ...owned.map(card => cardFace(card, {
+      chosen: draft.includes(card.id), disabled: cardLevel(card) > m.level, onclick: () => toggle(card.id),
+    }))));
+}
+
+function perkSection(m: Member, deck: ReturnType<CampaignRules['deckFor']>) {
+  const perks = rules.classPerks(m.classId);
+  const ticks = Object.values(m.perks).reduce((a, b) => a + b, 0);
+  return h('section', { class: 'perks', 'aria-labelledby': 'perk-heading' },
+    h('div', { class: 'section-head' }, h('h3', { id: 'perk-heading' }, 'Perks'), h('p', { class: 'count' }, `${ticks} ticked · ${m.perkPoints} to spend`)),
+    h('ul', { class: 'perk-list' }, ...perks.map(p => perkRow(m, p))),
+    h('h4', {}, `Attack modifier deck · ${deck.cards.length} cards`),
+    deckList(deck.cards),
+    deck.problems.length ? h('p', { class: 'warn' }, ...deck.problems) : null,
+    deck.ignoreScenarioEffects ? h('p', { class: 'muted' }, 'Ignores negative scenario effects.') : null,
+    deck.ignoreItemEffects ? h('p', { class: 'muted' }, 'Ignores negative item effects.') : null);
+}
+
+function deckList(cards: string[]) {
+  return h('ul', { class: 'deck', 'aria-label': 'Attack modifier deck' },
+    ...deckSummary(cards, rules.modifiers).map(({ label, count }) => h('li', {}, h('span', { class: 'n' }, `${count}×`), ' ', label)));
+}
+
+function perkRow(m: Member, p: ImportedPerk) {
+  const ticked = m.perks[p.id] ?? 0;
+  const boxes = Array.from({ length: p.available }, (_, i) => h('span', { class: `box${i < ticked ? ' on' : ''}`, 'aria-hidden': 'true' }));
+  const canTick = ticked < p.available && m.perkPoints > 0;
+  return h('li', { 'data-perk': p.id },
+    h('span', { class: 'boxes', 'aria-label': `${ticked} of ${p.available} ticked` }, ...boxes),
+    h('span', { class: 'perk-text' }, p.text),
+    canTick ? h('button', { type: 'button', class: 'small', onclick: () => submit({ type: 'tick-perk', member: m.id, perk: p.id }) }, 'Tick') : null,
+    ticked ? h('button', { type: 'button', class: 'small quiet', title: 'Correction: refunds the perk',
+      onclick: () => submit({ type: 'untick-perk', member: m.id, perk: p.id }) }, 'Untick') : null);
+}
+
+function itemSection(m: Member) {
+  const owned = m.items.map(id => rules.items.get(id)).filter((i): i is NonNullable<typeof i> => !!i);
+  const equipped = owned.filter(i => m.equipped.includes(i.id));
+  const problems = equipProblems(equipped, m.level);
+  const slotName: Record<string, string> = { Head: 'Head', Body: 'Body', Legs: 'Legs', OneHand: 'One hand', TwoHand: 'Two hands', SmallItem: 'Small', QuestItem: 'Quest' };
+  const input = h('input', { list: 'item-options', id: 'item-search', placeholder: 'Find an item by name or number', autocomplete: 'off' }) as HTMLInputElement;
+  const options = h('datalist', { id: 'item-options' }, ...[...rules.items.values()].map(i => h('option', { value: `${i.name} (#${i.id})` })));
+  const pick = () => {
+    const text = input.value.trim();
+    const byNumber = text.match(/#?(\d+)\)?$/)?.[1];
+    return [...rules.items.values()].find(i => i.id === byNumber) ?? [...rules.items.values()].find(i => i.name.toLowerCase() === text.toLowerCase());
+  };
+  const act = (type: 'buy' | 'add-item') => {
+    const item = pick();
+    if (!item) { say('Pick an item from the list.', true); return; }
+    submit({ type, member: m.id, item: item.id });
+  };
+  const goldInput = h('input', { type: 'number', id: 'gold-delta', value: '0', step: '1', 'aria-label': 'Gold change' }) as HTMLInputElement;
+  return h('section', { class: 'items', 'aria-labelledby': 'item-heading' },
+    h('div', { class: 'section-head' }, h('h3', { id: 'item-heading' }, 'Items'), h('p', { class: 'count' }, `${smallItemSlots(m.level)} small slots`)),
+    owned.length ? h('table', { class: 'item-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Slot'), h('th', {}, 'Use'), h('th', {}, 'Equipped'), h('th', {}, ''))),
+      h('tbody', {}, ...owned.map(i => h('tr', { 'data-item': i.id },
+        h('td', {}, h('strong', {}, i.name), h('small', {}, ` #${i.id} · ${i.cost}g`), h('p', { class: 'muted' }, i.rows.join(' '))),
+        h('td', {}, slotName[i.slot] ?? i.slot), h('td', {}, i.usage),
+        h('td', {}, h('input', { type: 'checkbox', checked: m.equipped.includes(i.id), 'aria-label': `Equip ${i.name}`,
+          onchange: (e: Event) => submit({ type: 'equip', member: m.id, item: i.id, on: (e.target as HTMLInputElement).checked }) })),
+        h('td', { class: 'item-actions' },
+          h('button', { type: 'button', class: 'small', onclick: () => submit({ type: 'sell', member: m.id, item: i.id }) }, `Sell ${sellPrice(i)}g`),
+          h('button', { type: 'button', class: 'small quiet', title: 'Remove without gold', onclick: () => submit({ type: 'remove-item', member: m.id, item: i.id }) }, 'Remove')))))) : h('p', { class: 'muted' }, 'No items.'),
+    problems.length ? h('p', { class: 'warn' }, ...problems) : null,
+    h('div', { class: 'row add-item' }, input, options,
+      h('button', { type: 'button', onclick: () => act('buy') }, 'Buy'),
+      h('button', { type: 'button', class: 'quiet', title: 'Add without paying', onclick: () => act('add-item') }, 'Add')),
+    h('div', { class: 'row gold' }, h('label', { for: 'gold-delta' }, 'Gold ±'), goldInput,
+      h('button', { type: 'button', onclick: () => { const d = Number(goldInput.value); if (d) submit({ type: 'gold', member: m.id, delta: d }); } }, 'Apply')));
+}
+
+function overrideSection(m: Member) {
+  const index = state().members.indexOf(m);
+  const path = h('input', { id: 'override-path', value: `members/${index}/`, 'aria-label': 'Field path' }) as HTMLInputElement;
+  const value = h('input', { id: 'override-value', placeholder: 'JSON value, e.g. 12 or "text"', 'aria-label': 'New value' }) as HTMLInputElement;
+  return h('details', { class: 'override' },
+    h('summary', {}, 'Manual override'),
+    h('p', { class: 'muted' }, 'For anything the sheet does not model: set any field of the campaign state. It is logged and can be restored like any other change.'),
+    h('div', { class: 'row' }, path, value, h('button', { type: 'button', onclick: () => {
+      let parsed: unknown;
+      try { parsed = JSON.parse(value.value); } catch { parsed = value.value; }
+      submit({ type: 'override', path: path.value, value: parsed });
+    } }, 'Set')),
+    h('details', {}, h('summary', {}, 'Current fields'), h('pre', {}, JSON.stringify({ ...m, ownedCards: m.ownedCards.length + ' cards' }, null, 1))));
+}
+
+// ---- level up -------------------------------------------------------------------
+
+function openLevelUp(m: Member) {
+  const dialog = $<HTMLDialogElement>('#level-dialog');
+  const level = m.level + 1;
+  const cls = rules.classes.get(m.classId)!;
+  const choices = levelUpChoices([...rules.cards.values()], m.classId, m.ownedCards, level)
+    .sort((a, b) => cardLevel(b) - cardLevel(a) || a.initiative - b.initiative);
+  const perks = rules.classPerks(m.classId).filter(p => (m.perks[p.id] ?? 0) < p.available
+    && !rules.deckFor(m.classId, { ...m.perks, [p.id]: (m.perks[p.id] ?? 0) + 1 }).problems.length);
+  const preview = h('div', { class: 'deck-preview' });
+  const confirmButton = h('button', { type: 'submit', class: 'primary', id: 'level-confirm', disabled: true }, `Reach level ${level}`) as HTMLButtonElement;
+  const form = h('form', { method: 'dialog' },
+    h('h2', { id: 'level-title' }, `${m.name} reaches level ${level}`),
+    h('p', {}, `Max HP ${maxHp(cls, m.level)} → ${maxHp(cls, level)}. Add one card of level ${level} or lower, and tick one perk.`),
+    h('h3', {}, 'New card'),
+    h('div', { class: 'cards choices' }, ...choices.map(c => cardFace(c, { radio: 'card' }))),
+    h('h3', {}, 'Perk'),
+    h('div', { class: 'perk-pick' },
+      h('ul', { class: 'perk-list' }, ...perks.map(p => h('li', {}, h('label', {}, h('input', { type: 'radio', name: 'perk', value: p.id }), ' ', p.text)))),
+      preview),
+    h('div', { class: 'row end' },
+      h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), confirmButton));
+  const update = () => {
+    const data = new FormData(form);
+    const perk = data.get('perk') as string | null;
+    const deck = rules.deckFor(m.classId, perk ? { ...m.perks, [perk]: (m.perks[perk] ?? 0) + 1 } : m.perks);
+    preview.replaceChildren(h('h4', {}, perk ? 'Deck with this perk' : 'Current deck'), deckList(deck.cards));
+    confirmButton.disabled = !data.get('card') || (!perk && perks.length > 0);
+  };
+  form.addEventListener('change', update);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const data = new FormData(form);
+    submit({ type: 'level-up', member: m.id, card: Number(data.get('card')), perk: (data.get('perk') as string | null) ?? null });
+    dialog.close();
+  });
+  dialog.replaceChildren(form);
+  update();
+  dialog.showModal();
+}
+
+// ---- record a scenario --------------------------------------------------------------
+
+function openRecord() {
+  const dialog = $<HTMLDialogElement>('#record-dialog');
+  const s = state();
+  const party = s.members.filter(m => m.active && !m.retired);
+  const scenarios = [...rules.scenarios].sort((a, b) => a[0].localeCompare(b[0], 'en', { numeric: true }));
+  const open = scenarios.filter(([id]) => s.scenarios[id] === 'available');
+  const select = h('select', { name: 'scenario', id: 'record-scenario' },
+    h('optgroup', { label: 'Open' }, ...open.map(([id, title]) => h('option', { value: id }, title))),
+    h('optgroup', { label: 'Every scenario' }, ...scenarios.filter(([id]) => s.scenarios[id] !== 'available').map(([id, title]) => h('option', { value: id }, `${title}${s.scenarios[id] === 'completed' ? ' ✓' : ''}`))));
+  const num = (name: string, label: string, value = 0) => h('label', {}, label, h('input', { type: 'number', name, value: String(value), step: '1', min: name.includes('.') ? '0' : undefined }));
+  const unlockList = h('datalist', { id: 'unlock-options' }, ...scenarios.map(([id, title]) => h('option', { value: title, 'data-id': id })));
+  const unlock = h('input', { name: 'unlock', list: 'unlock-options', placeholder: 'Scenario names, comma separated', autocomplete: 'off' });
+  const form = h('form', { method: 'dialog' },
+    h('h2', { id: 'record-title' }, 'Record a scenario outcome'),
+    h('label', {}, 'Scenario', select),
+    h('fieldset', { class: 'row' }, h('legend', {}, 'Result'),
+      h('label', {}, h('input', { type: 'radio', name: 'success', value: '1', checked: true }), ' Won'),
+      h('label', {}, h('input', { type: 'radio', name: 'success', value: '0' }), ' Lost')),
+    h('table', { class: 'rewards' },
+      h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'XP'), h('th', {}, 'Gold'), h('th', {}, 'Battle-goal ✓'))),
+      h('tbody', {}, ...party.map(m => h('tr', {}, h('th', {}, m.name),
+        ...(['xp', 'gold', 'checks'] as const).map(k => h('td', {}, h('input', { type: 'number', min: '0', step: '1', value: '0', name: `${m.id}.${k}`, 'aria-label': `${m.name} ${k}` }))))))),
+    h('p', { class: 'muted' }, 'Enter totals from the table: XP from cards plus the success bonus (4 + 2 × scenario level), and gold from looted coins.'),
+    h('label', {}, 'Unlocked scenarios', unlock, unlockList),
+    h('div', { class: 'row' }, num('prosperity', 'Prosperity ±'), num('reputation', 'Reputation ±')),
+    h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), h('button', { type: 'submit', class: 'primary', id: 'record-confirm' }, 'Record')));
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const byTitle = new Map(scenarios.map(([id, title]) => [title.toLowerCase(), id]));
+    const unlockIds = String(data.get('unlock') ?? '').split(',').map(x => x.trim()).filter(Boolean)
+      .map(x => byTitle.get(x.toLowerCase()) ?? (rules.scenarios.has(x) ? x : `?${x}`));
+    const unknown = unlockIds.filter(x => x.startsWith('?'));
+    if (unknown.length) { say(`Unknown scenario: ${unknown[0].slice(1)}`, true); return; }
+    const results = Object.fromEntries(party.map(m => [m.id, {
+      xp: Number(data.get(`${m.id}.xp`)) || 0, gold: Number(data.get(`${m.id}.gold`)) || 0, checks: Number(data.get(`${m.id}.checks`)) || 0,
+    }]));
+    submit({ type: 'record-scenario', scenario: String(data.get('scenario')), success: data.get('success') === '1', results,
+      unlock: unlockIds, prosperity: Number(data.get('prosperity')) || 0, reputation: Number(data.get('reputation')) || 0 });
+    dialog.close();
+  });
+  dialog.replaceChildren(form);
+  dialog.showModal();
+}
+
+$('#record-open').addEventListener('click', () => { if (view) openRecord(); });
+$('#export').addEventListener('click', () => {
+  if (!view) return;
+  const blob = new Blob([exportFile(view.journal)], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `${state().name.replace(/\W+/g, '-').toLowerCase()}-campaign.json` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+$<HTMLInputElement>('#import').addEventListener('change', async event => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file || !host) return;
+  try {
+    const journal: CampaignJournal = importFile(await file.text(), rules);
+    if (confirm(`Replace this browser’s campaign with ${journal.base.name} (${journal.commands.length} logged changes)? Export first if you want a copy.`)) host.replace(journal);
+  } catch (error) { say((error as Error).message, true); }
+  (event.target as HTMLInputElement).value = '';
+});
+$('#reseed').addEventListener('click', () => {
+  if (!host || !files.party) return;
+  if (confirm('Start over from the Digital import? This browser’s campaign log is replaced. Export first if you want a copy.')) {
+    host.replace({ base: seedFromImport(files.party, files.campaign, files.importedAt), commands: [] });
+  }
+});
+
+void start();

@@ -5,7 +5,8 @@ import { parse as parseYaml } from 'yaml';
 import { parseNrbf, type NrbfObject, type NrbfValue } from './nrbf';
 import type { Hex } from '../hex';
 
-export const IMPORTER_VERSION = 2;
+// 3 is taken by the play-imported branch (card text); 4 adds items, perks, modifiers and campaign fields.
+export const IMPORTER_VERSION = 4;
 
 export type Placement = 'normal' | 'elite' | null;
 export interface ImportedRoom { id: string; name: string; parent: string | null; revealed: boolean; tiles: Hex[]; walls: Hex[] }
@@ -26,9 +27,23 @@ export interface ImportedMonsterClass {
 }
 export interface PartyMember {
   classId: string; name: string; level: number; xp: number; gold: number;
-  ownedCards: number[]; handCards: number[]; perks: string[]; items: string[];
+  ownedCards: number[]; handCards: number[];
+  /** Ticked perk boxes, one entry per tick (importer 4; earlier importers listed every box). */
+  perks: string[];
+  /** Equipped item IDs. */
+  items: string[];
+  /** Owned but unequipped item IDs (importer 4). */
+  boundItems?: string[];
+  /** Unspent perks and battle-goal checks toward the next one (importer 4). */
+  perkPoints?: number; perkChecks?: number;
+  /** Lifetime battle-goal perk count as Digital records it (importer 4). */
+  battleGoalPerks?: number;
 }
-export interface ImportedParty { campaign: string; members: PartyMember[]; reputation: number | null; prosperityXp: number | null }
+export interface ImportedParty {
+  campaign: string; members: PartyMember[]; reputation: number | null; prosperityXp: number | null;
+  /** Importer 4 additions. */
+  roster?: PartyMember[]; partyGold?: number; goldMode?: number;
+}
 
 // Digital lays tiles out on a pointy-top grid in "odd-r" offset coordinates,
 // with row Y running along Unity's forward (+Z) axis. Unity is left-handed and
@@ -121,11 +136,19 @@ function propKind(prefab: string, type: number) {
 
 export class Localizer {
   private readonly table = new Map<string, string>();
+  // The JotL string table spells some keys in lower case (item_name_throwinghammer).
+  private readonly folded = new Map<string, string>();
   constructor(csvs: string[]) {
-    for (const csv of csvs) for (const row of parseCsv(csv)) if (row[0] && row[1] !== undefined) this.table.set(row[0], row[1]);
+    for (const csv of csvs) for (const row of parseCsv(csv)) if (row[0] && row[1] !== undefined) {
+      this.table.set(row[0], row[1]); this.folded.set(row[0].toLowerCase(), row[1]);
+    }
   }
   has(key: string) { return this.table.has(key); }
-  get(key: string) { return this.table.get(key.replace(/^\$|\$$/g, '')) ?? key.replace(/^\$|\$$/g, ''); }
+  /** Exact lookup; `anyCase` also tries the key case-folded (only safe for whole-string keys like item names). */
+  get(key: string, anyCase = false) {
+    const bare = key.replace(/^\$|\$$/g, '');
+    return this.table.get(bare) ?? (anyCase ? this.folded.get(bare.toLowerCase()) : undefined) ?? bare;
+  }
   /** Replaces $Keys$ with English text. */
   expand(text: string) { return text.replace(/\$([A-Za-z0-9_]+)\$/g, (_, k: string) => this.get(k)); }
   scenarioTitle(levelName: string) {
@@ -254,17 +277,167 @@ export function readParty(name: string, bytes: Uint8Array): ImportedParty {
   const state = obj(parseNrbf(bytes));
   if (state.$type !== 'CMapState') throw Error(`${name} is not a campaign save.`);
   const party = obj(state.MapParty);
-  const members = ((party.SelectedCharactersArray as NrbfValue[]) ?? []).filter(Boolean).map(obj).map((c): PartyMember => ({
-    classId: String(c.CharacterID), name: String(c.CharacterName), level: Number(c.Level), xp: Number(c.EXP),
-    gold: Number(c.m_CharacterGold ?? 0),
-    ownedCards: ((c.OwnedAbilityCardIDs as number[] | null) ?? []).map(Number),
-    handCards: ((c.HandAbilityCardIDs as number[] | null) ?? []).map(Number),
-    perks: ((c.Perks as NrbfValue[] | null) ?? []).map(p => (typeof p === 'object' && p ? String(obj(p).PerkID ?? obj(p).ID ?? '') : String(p))).filter(Boolean),
-    items: ((c.EquippedItems as NrbfValue[] | null) ?? []).map(i => (typeof i === 'object' && i ? String(obj(i).ID ?? obj(i).ItemID ?? obj(i).Name ?? '') : String(i))).filter(Boolean),
-  }));
+  const members = ((party.SelectedCharactersArray as NrbfValue[]) ?? []).filter(Boolean).map(obj).map(readMember);
   return {
     campaign: name, members,
     reputation: typeof party.Reputation === 'number' ? party.Reputation : null,
     prosperityXp: typeof party.ProsperityXP === 'number' ? party.ProsperityXP : null,
+    roster: ((party.Characters as NrbfValue[] | null) ?? []).filter(Boolean).map(obj).map(readMember),
+    partyGold: Number(party.m_PartyGold ?? 0), goldMode: Number(state.GoldMode ?? 0),
+  };
+}
+
+// ---- items, perks and attack modifiers (importer 4) ---------------------
+
+export interface ImportedItem {
+  id: string; key: string; name: string; slot: string; cost: number; count: number;
+  /** How the item is used up: Spent, Consumed or Unrestricted. Digital has no use-circle count. */
+  usage: string; rarity: string; prosperity: number; rows: string[];
+}
+export interface ImportedPerk {
+  id: string; classId: string; name: string; text: string; available: number;
+  add: string[]; remove: string[]; ignoreScenarioEffects: boolean; ignoreItemEffects: boolean;
+}
+export interface ImportedModifier { id: string; value: string; label: string; rolling: boolean; shuffle: boolean }
+export interface ImportedModifierDeck { id: string; monster: boolean; reducedRandomness: boolean; cards: string[] }
+
+const strip = (s: string) => s.replace(/<sprite name="?([A-Za-z0-9_]+)"?[^>]*>/g, (_, icon: string) => `[${icon}]`)
+  .replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+
+export function readItem(doc: Record<string, unknown>, file: string, text: Localizer): ImportedItem {
+  const layout = Array.isArray(doc.Layout) ? doc.Layout as Record<string, unknown>[] : [];
+  const abilities = ((doc.Data as Record<string, unknown> | undefined)?.Abilities ?? {}) as Record<string, unknown>;
+  const rows = layout.flatMap(r => {
+    if (!r || typeof r !== 'object') return [];
+    if ('Row' in r) return [String(r.Row)];
+    const active = (r as { Active?: Record<string, unknown> }).Active;
+    return active?.Layout ? [String(active.Layout)] : [];
+  }).map(row => {
+    // A row that is a single string key may only exist in JotL's lower-case table.
+    const whole = row.trim().match(/^\$([A-Za-z0-9_]+)\$$/);
+    return cardRow(whole && !text.has(whole[1]) ? text.get(whole[1], true) : row, abilities, text);
+  }).filter(Boolean);
+  return {
+    id: String(doc.ID), key: String(doc.StringID ?? file), name: text.get(String(doc.Name ?? file), true),
+    slot: String(doc.Slot ?? '').trim(), cost: Number(doc.Cost ?? 0), count: Number(doc.TotalInGame ?? 1),
+    usage: String(doc.Usage ?? '').trim(), rarity: String(doc.Rarity ?? '').trim(),
+    prosperity: Number(doc.ProsperityRequirement ?? 1), rows,
+  };
+}
+
+export function readPerk(doc: Record<string, unknown>, text: Localizer): ImportedPerk {
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+  return {
+    id: String(doc.ID), classId: String(doc.CharacterID), name: text.get(String(doc.Name ?? doc.ID)),
+    text: strip(text.get(String(doc.Description ?? ''))), available: Number(doc.Available ?? 1),
+    add: list(doc.CardsToAdd), remove: list(doc.CardsToRemove),
+    ignoreScenarioEffects: doc.IgnoreNegativeScenarioEffects === true,
+    ignoreItemEffects: doc.IgnoreNegativeItemEffects === true,
+  };
+}
+
+/** Summarises an attack modifier card: "+1 Wound", "Rolling +0 Muddle", "x2". */
+export function readModifier(doc: Record<string, unknown>): ImportedModifier {
+  const raw = String(doc.MathModifier ?? '+0');
+  const value = raw === '*2' ? 'x2' : raw === '*0' ? 'null' : raw;
+  const effects: string[] = [];
+  const skip = new Set(['ParentName', 'Filter', 'Targets', 'Range', 'Duration', 'Behaviour', 'AttackType']);
+  const walk = (node: unknown) => {
+    if (!node || typeof node !== 'object') return;
+    for (const [k, v] of Object.entries(node)) {
+      if (skip.has(k)) continue;
+      if ((k === 'Conditions' || k === 'Infuse') && Array.isArray(v)) effects.push(...v.map(String));
+      else if (typeof v === 'number' && /^(Heal|Push|Pull|Pierce|Shield|Retaliate|Target|Damage)$/.test(k)) effects.push(`${k} ${v}`);
+      else if (v === true && /^(Stun|Invisible|Strengthen|Bless|Curse)$/.test(k)) effects.push(k);
+      else walk(v);
+    }
+  };
+  walk(doc.Abilities); walk(doc.AbilityOverrides);
+  if (doc.AddTarget === true) effects.push('Add target');
+  if (doc.IsBless === true) effects.push('Bless');
+  if (doc.IsCurse === true) effects.push('Curse');
+  const rolling = doc.Rolling === true;
+  const label = [rolling ? 'Rolling' : '', value === '+0' && rolling && effects.length ? '' : value, ...effects].filter(Boolean).join(' ');
+  return { id: String(doc.Name), value, label, rolling, shuffle: doc.Shuffle === true };
+}
+
+export function readModifierDeck(doc: Record<string, unknown>): ImportedModifierDeck {
+  const cards = ((doc.AttackModifierCards ?? []) as [string, number][]).flatMap(([id, n]) => Array(Number(n)).fill(String(id)) as string[]);
+  return { id: String(doc.Name), monster: doc.IsMonsterDeck === true, reducedRandomness: doc.IsReducedRandomnessDeck === true, cards };
+}
+
+// ---- campaign fields (importer 4) ----------------------------------------
+
+/**
+ * Quest states as Digital's save stores them. Inferred from the Buck Breakers
+ * save against the group's play history (Black Barrow and JotL 1-6 done, JotL
+ * 7-8 open): 1 locked, 2 available, 4 completed. 3 has not been seen; it is
+ * read as available.
+ */
+export type QuestStatus = 'locked' | 'available' | 'completed';
+export const questStatus = (n: number): QuestStatus => (n === 4 ? 'completed' : n === 2 || n === 3 ? 'available' : 'locked');
+
+export interface ImportedAchievement { id: string; name: string; type: string; achieved: boolean; state: number }
+export interface ImportedCampaign {
+  campaign: string; prosperityXp: number; reputation: number; partyGold: number; donations: number;
+  quests: { quest: string; scenario: string | null; status: QuestStatus }[];
+  achievements: ImportedAchievement[];
+  retired: { name: string; classId: string }[];
+  partyItems: string[];
+  merchantStock: string[];
+}
+
+/** Quest YAML → its scenario level, from the first ScenarioPool entry. */
+export function questScenario(doc: Record<string, unknown>): { quest: string; scenario: string | null } {
+  const pool = ((doc.Scenario as Record<string, unknown> | undefined)?.ScenarioPool ?? []) as [string, number][];
+  return { quest: String(doc.ID), scenario: pool[0]?.[0] ? String(pool[0][0]) : null };
+}
+
+const achievementName = (id: string) => id.replace(/^Achievement_/, '').replace(/_/g, ' ')
+  .replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/\s+/g, ' ').trim();
+
+/**
+ * Achievement states: 3 is the only one Digital shows as earned on the
+ * campaign sheet (A Map To Treasure in Buck Breakers); 1 is not earned and
+ * 2 shows up only on trophies, where it means unlocked but not finished.
+ */
+export function readCampaign(name: string, bytes: Uint8Array, types: Map<string, string>, scenarioOf: Map<string, string | null>): ImportedCampaign {
+  const state = obj(parseNrbf(bytes));
+  if (state.$type !== 'CMapState') throw Error(`${name} is not a campaign save.`);
+  const party = obj(state.MapParty);
+  const hq = obj(state.HeadquartersState);
+  const ids = (list: NrbfValue) => ((list as NrbfValue[] | null) ?? []).filter(Boolean).map(i => String(obj(i).ID));
+  return {
+    campaign: name,
+    prosperityXp: Number(party.ProsperityXP ?? 0), reputation: Number(party.Reputation ?? 0),
+    partyGold: Number(party.m_PartyGold ?? 0), donations: Number(state.TempleState ? obj(state.TempleState).GoldDonated ?? 0 : 0),
+    quests: ((hq.QuestStates as NrbfValue[] | null) ?? []).map(obj).map(q => ({
+      quest: String(q.ID), scenario: scenarioOf.get(String(q.ID)) ?? null, status: questStatus(Number(q.QuestState)),
+    })),
+    achievements: ((party.Achievements as NrbfValue[] | null) ?? []).map(obj).map(a => ({
+      id: String(a.ID), name: achievementName(String(a.ID)), type: types.get(String(a.ID)) ?? 'Unknown',
+      state: Number(a.State), achieved: Number(a.State) === 3,
+    })),
+    retired: ((party.RetiredCharacterRecords as NrbfValue[] | null) ?? []).map(obj)
+      .map(r => ({ name: String(r.CharacterName ?? r.Name ?? ''), classId: String(r.CharacterID ?? '') })),
+    partyItems: ids(party.UnboundItems),
+    merchantStock: ids(hq.MerchantStock),
+  };
+}
+
+export function readMember(c: NrbfObject): PartyMember {
+  const itemIds = (list: NrbfValue) => ((list as NrbfValue[] | null) ?? []).filter(Boolean)
+    .map(i => (typeof i === 'object' && i ? String(obj(i).ID ?? obj(i).ItemID ?? obj(i).Name ?? '') : String(i))).filter(Boolean);
+  // Digital keeps one CharacterPerk per perk box on the class sheet, ticked or
+  // not; IsActive marks the ticked boxes.
+  const perks = ((c.Perks as NrbfValue[] | null) ?? []).filter(Boolean).map(obj)
+    .filter(p => p.IsActive === true).map(p => String(p.PerkID));
+  return {
+    classId: String(c.CharacterID), name: String(c.CharacterName), level: Number(c.Level), xp: Number(c.EXP),
+    gold: Number(c.m_CharacterGold ?? 0),
+    ownedCards: ((c.OwnedAbilityCardIDs as number[] | null) ?? []).map(Number),
+    handCards: ((c.HandAbilityCardIDs as number[] | null) ?? []).map(Number),
+    perks, items: itemIds(c.EquippedItems), boundItems: itemIds(c.BoundItems),
+    perkPoints: Number(c.PerkPoints ?? 0), perkChecks: Number(c.PerkChecks ?? 0), battleGoalPerks: Number(c.BattleGoalPerks ?? 0),
   };
 }
