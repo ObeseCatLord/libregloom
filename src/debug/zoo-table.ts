@@ -20,7 +20,7 @@ import {
 const params = new URLSearchParams(location.search);
 const fixtureParam = params.get('fixture') ?? '';
 const labelParam = params.get('labels');
-const labelStyle = labelParam === 'pips' || labelParam === 'compact' ? labelParam : 'chips';
+const labelStyle = labelParam === 'pips' || labelParam === 'chips' ? labelParam : 'compact';
 const route = new URLSearchParams(location.hash.slice(1));
 let hosting = route.get('host');
 const joining = route.get('join');
