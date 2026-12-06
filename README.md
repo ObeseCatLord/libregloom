@@ -108,3 +108,12 @@ The larger layouts are synthetic rendering and roster fixtures.
 
 Use Download sample pack to inspect a `.lgcampaign` archive and Open a pack
 to preview it. See [campaign format and scale targets](docs/campaign-packs.md).
+
+## License and content
+
+Libregloom's code is released into the public domain under the
+[Unlicense](UNLICENSE). The bundled sample models are CC0 (see
+`public/models/audition/CREDITS.md`). The repository contains no content
+from Gloomhaven or Gloomhaven Digital. The optional importer reads a copy you
+own from your own install into a private local cache. Never commit or
+share that cache.
