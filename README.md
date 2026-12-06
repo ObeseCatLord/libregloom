@@ -109,6 +109,17 @@ The larger layouts are synthetic rendering and roster fixtures.
 Use Download sample pack to inspect a `.lgcampaign` archive and Open a pack
 to preview it. See [campaign format and scale targets](docs/campaign-packs.md).
 
+## Rules zoo and GM mode
+
+Open [Rules zoo](./zoo.html) from the table header. Each fixture isolates one
+mechanic (forced movement, jump and flying, AoE, range and line of sight,
+every condition, shield and retaliate, elements, summons, doors, loot,
+persistent and lost cards, long rest, exhaustion, initiative ties, elites and
+a dense board) and opens a sandbox table with a preview ready. GM mode lets
+the table change anything, and every change is a game log entry the host can
+roll back. Load any fixture with `?fixture=zoo/<id>`; save the current table
+as a fixture from the sidebar. See [rules zoo and fixture format](docs/rules-zoo.md).
+
 ## Playing from your own Gloomhaven Digital install
 
 If you own Gloomhaven Digital, import its rules data once on your machine:

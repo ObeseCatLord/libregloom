@@ -1,5 +1,8 @@
 import { hexKey, room, type Hex } from './hex';
 import { encounterView, names, newEncounter, playEncounter, type Encounter, type EncounterAction } from './encounter';
+import { playSandbox, type Sandbox, type SandboxAction } from './debug/sandbox';
+import { fromFixture, type Fixture } from './debug/fixture';
+import { zooDeck } from './debug/zoo';
 
 export const seats = [0, 1, 2] as const;
 export type Seat = typeof seats[number];
@@ -13,12 +16,13 @@ type State = {
   outcome: { draw: number; target: number } | null;
   rng: number;
   encounter?: Encounter;
+  sandbox?: Sandbox;
   branchStart?: number;
   parentRevision?: number;
   event?: string;
 };
 
-export type Action = EncounterAction
+export type Action = EncounterAction | SandboxAction
   | { type: 'table-rollback'; to: number }
   | { type: 'move'; figure: number; hex: Hex }
   | { type: 'plan'; card: string }
@@ -27,7 +31,7 @@ export type Action = EncounterAction
   | { type: 'rewind'; to: number };
 
 export type Command = { id: string; revision: number; seat: Seat; action: Action };
-export type Journal = { seed: number; commands: Command[]; mode?: 'encounter' };
+export type Journal = { seed: number; commands: Command[]; mode?: 'encounter' | 'sandbox'; fixture?: Fixture };
 export type View = Omit<State, 'rng' | 'plans' | 'encounter'> & {
   revision: number;
   ownPlan: string | null;
@@ -48,13 +52,22 @@ export function apply(history: readonly State[], command: Command): State {
   const state = history[revision];
   const { action, seat } = command;
   if (!seats.includes(seat)) throw Error('Unknown seat.');
-  if (state.encounter) {
+  if (state.encounter || state.sandbox) {
     if (action.type === 'table-rollback') {
       const prior = history[action.to];
       if (seat !== 0 || command.revision !== revision || !Number.isSafeInteger(action.to)
-        || !prior?.encounter || action.to >= revision) throw Error('Choose an earlier point in the game log.');
+        || !(prior?.encounter || prior?.sandbox) || action.to >= revision) throw Error('Choose an earlier point in the game log.');
       return { ...prior, branchStart: revision + 1, parentRevision: action.to, event: `Host restored revision ${action.to}.` };
     }
+  }
+  if (state.sandbox) {
+    if (command.revision !== revision) throw Error('The table has advanced. Try again.');
+    if (action.type !== 'sandbox-gm' && action.type !== 'sandbox-edit') throw Error('Unknown sandbox action.');
+    const hero = state.sandbox.figures.find(f => f.kind === 'hero' && f.seat === seat);
+    const sandbox = playSandbox(state.sandbox, seat, action, hero?.name ?? `Seat ${seat + 1}`);
+    return { ...state, sandbox, parentRevision: revision, event: sandbox.last };
+  }
+  if (state.encounter) {
     const parent = state.parentRevision ?? revision - 1;
     const previous = history[parent]?.encounter;
     if (action.type === 'encounter-plan') {
@@ -138,23 +151,35 @@ function rewindPoint(history: readonly State[]) {
 export function replay(journal: Journal) {
   const start = initial(journal.seed);
   if (journal.mode === 'encounter') start.encounter = newEncounter(journal.seed);
+  if (journal.mode === 'sandbox') start.sandbox = fromFixture(journal.fixture!, zooDeck);
   const history = [start];
   for (const command of journal.commands) history.push(apply(history, command));
   return history;
 }
 
+function gameLog(history: readonly State[]): LogEntry[] {
+  const revision = history.length - 1;
+  const active = new Set<number>();
+  for (let index = revision; index >= 0; index = history[index].parentRevision ?? index - 1) active.add(index);
+  return history.map((entry, index) => ({
+    revision: index, active: active.has(index),
+    text: entry.event ?? (entry.sandbox ? `Loaded ${entry.sandbox.fixture.title}.` : 'The encounter began.'),
+  }));
+}
+
 export function viewFor(history: readonly State[], seat: Seat): View {
   const revision = history.length - 1;
-  const { positions, plans, choice, outcome, encounter } = history[revision];
+  const { positions, plans, choice, outcome, encounter, sandbox } = history[revision];
+  if (sandbox) {
+    // The sandbox is a debugging table: every seat sees every hand.
+    return { positions: sandbox.figures.map(f => f.hex), choice: null, outcome: null, revision, ownPlan: null,
+      ready: [], rewindTo: null, sandbox, log: gameLog(history) };
+  }
   if (encounter) {
     const visible = encounterView(encounter, seat);
-    const active = new Set<number>();
-    for (let index = revision; index >= 0; index = history[index].parentRevision ?? index - 1) active.add(index);
     return { positions: encounter.positions, choice: null, outcome: null, revision,
       ownPlan: null, ready: visible.ready, rewindTo: null, encounter: visible,
-      log: history.map((entry, index) => ({
-        revision: index, text: entry.event ?? 'The encounter began.', active: active.has(index),
-      })),
+      log: gameLog(history),
       canRewindEffect: seat === 0 && !encounter.effect
         && Boolean(history[history[revision].parentRevision ?? revision - 1]?.encounter?.effect) };
   }

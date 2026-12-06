@@ -21,3 +21,11 @@ reconnection, host identity after reload, and group turn advancement.
 The encounter test also loads the glTF prop and restores an earlier action
 from the shared log after victory. The restored choice keeps its draw and the
 abandoned branch stays visible.
+
+The zoo test parses every rules-zoo fixture and round-trips it through save,
+checks the sandbox rule helpers (push into a trap, jump, line of sight, AoE,
+initiative ties, shield, retaliate, elements, long rest), loads every fixture
+in the browser, and checks that a GM edit survives reload, appears in the log
+and rolls back. For legibility, screenshot a few fixtures
+(`?fixture=zoo/conditions-gallery`, `zoo/aoe-wedge`, `zoo/dense-p90`) and
+look at labels, previews and the card zones.
