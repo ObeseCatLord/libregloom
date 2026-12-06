@@ -14,6 +14,11 @@
     <section class="table" aria-label="The Salt Vault tabletop">
       <div class="title"><p>Original encounter</p><h1>The Salt Vault</h1></div>
       <div id="stage"></div>
+      <section id="action-preview" aria-label="Action preview" hidden>
+        <p id="preview-summary" aria-live="polite"></p>
+        <p id="preview-rules" class="preview-rules" hidden></p>
+        <div><button id="preview-cancel">Cancel</button> <button id="preview-confirm" disabled>Confirm</button></div>
+      </section>
       <section id="hand" aria-label="Your hand"></section>
       <div class="controls" aria-label="Camera controls">
         <button id="left" aria-label="Orbit left" title="Orbit left">↶</button>

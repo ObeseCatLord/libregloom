@@ -87,3 +87,15 @@ the other seats' card choices.
 The Salt Vault also loads its original salt-seal prop as a glTF mesh with
 an embedded PNG and a base-color material. The standalone board still
 runs if the optional prop fails to load.
+
+During your turn click a committed card half, then choose a destination or strike target. A movement preview
+shows a legal shortest route, and a strike preview shows the target, its
+health, and its distance from the active hero. Confirm to commit the action,
+or press Escape to discard the preview. Previewing consumes neither a move
+nor a modifier draw.
+
+The authored content pack now includes the objective, axial room tiles,
+starting positions, and readable rules for both card halves. The viewer
+and encounter use the same validated room data. Each card's prose is
+displayed as text. Numeric fields still define the prototype's supported
+Strike and Stride actions.

@@ -4,12 +4,17 @@ import { hexKey, hexToWorld, room, worldToHex, type Hex } from './hex';
 import './style.css';
 import { invitation, joinGuest, roomCode, startHost } from './multiplayer';
 import { opening, type Action, type View } from './session';
-import { cards, encounterOpening, names } from './encounter';
+import { cards, distance, encounterOpening, names } from './encounter';
 import { drawHand } from './card-hand';
 import { showLog } from "./game-log";
 import { loadProp } from './load-prop';
+import { saltVault } from './content/pack';
 
 const encounterMode = new URLSearchParams(location.search).has('encounter');
+document.querySelector('h1')!.textContent = saltVault.room.title;
+if (encounterMode) {
+  document.querySelector('.help')!.textContent = 'Use your committed card halves to preview actions. Drag to orbit. Scroll to zoom.';
+}
 
 const stage = document.querySelector<HTMLDivElement>('#stage')!;
 const status = document.querySelector<HTMLParagraphElement>('#selection')!;
@@ -71,7 +76,7 @@ const hexShape = new T.CylinderGeometry(.973, .985, .54, 6);
 const tiles = new Map<string, T.Mesh>();
 for (const hex of room) {
   const { x, z } = hexToWorld(hex);
-  const surface = paving[(hex.q * hex.q + 11 * hex.r + 32) % paving.length];
+  const surface = paving[((hex.q * hex.q + 11 * hex.r + 32) % paving.length + paving.length) % paving.length];
   const tile = mesh(scene, hexShape, surface, x, -.27, z);
   tiles.set(hexKey(hex), tile);
   if (hex.r === -2 || (hex.q === -3 && hex.r >= 0)) {
@@ -92,6 +97,11 @@ const ranges = new T.Group();
 scene.add(ranges);
 const moveOutline = new T.LineBasicMaterial({ color: '#9beddd' });
 const targetOutline = new T.LineBasicMaterial({ color: '#ff947d' });
+const previewOutline = new T.LineBasicMaterial({ color: '#fff0bb', depthTest: false });
+const routeLine = new T.Line(new T.BufferGeometry(), previewOutline);
+routeLine.frustumCulled = false;
+routeLine.visible = false;
+scene.add(routeLine);
 
 const brass = material('#d7ad65');
 const skin = material('#c99570');
@@ -140,6 +150,8 @@ const figures = (encounterMode ? encounterFigures : previewFigures).map(def => {
 let selected: number | undefined;
 let session: ReturnType<typeof startHost> | undefined;
 let sharedView: View | null = null;
+type PreviewMode = 'move' | 'strike' | 'overflow';
+let preview: { mode: PreviewMode; revision: number; path?: Hex[]; target?: number } | undefined;
 let activeHex: Hex | undefined;
 let azimuth = .22;
 let elevation = .89;
@@ -181,20 +193,45 @@ function updateSelection() {
       ring.position.set(x, .02, z);
       ranges.add(ring);
     };
-    for (const hex of encounter.moveTiles) outline(hex, moveOutline);
-    for (const target of encounter.targets) outline(encounter.positions[target], targetOutline);
+    if (preview?.mode === 'move') {
+      for (const path of Object.values(encounter.movePaths)) outline(path.at(-1)!, moveOutline);
+      if (preview.path) outline(preview.path.at(-1)!, previewOutline);
+    } else if (preview) {
+      for (const target of availableTargets()) outline(encounter.positions[target], targetOutline);
+      if (preview.target !== undefined) outline(encounter.positions[preview.target], previewOutline);
+    }
+  }
+  routeLine.visible = Boolean(preview?.path);
+  if (preview?.path) {
+    routeLine.geometry.dispose();
+    routeLine.geometry = new T.BufferGeometry().setFromPoints(preview.path.map(hex => {
+      const { x, z } = hexToWorld(hex);
+      return new T.Vector3(x, .06, z);
+    }));
   }
   render();
 }
 
 function choose(hex: Hex) {
   const occupied = figures.findIndex(figure => figure.model.visible && hexKey(figure.at) === hexKey(hex));
-  if (occupied >= 0) selected = occupied;
-  else if (selected !== undefined) {
-    if (sharedView?.encounter) {
-      if (selected === currentSeat()) session?.submit({ type: 'encounter-move', hex });
+  if (sharedView?.encounter) {
+    if (preview?.mode === 'move') {
+      preview.path = sharedView.encounter.movePaths[hexKey(hex)];
+      showPreview();
       return;
     }
+    if (preview && availableTargets().includes(occupied)) {
+      preview.target = occupied;
+      showPreview();
+      return;
+    }
+    selected = occupied < 0 ? undefined : occupied;
+    activeHex = hex;
+    updateSelection();
+    return;
+  }
+  if (occupied >= 0) selected = occupied;
+  else if (selected !== undefined) {
     if (session) { session.submit({ type: "move", figure: selected, hex }); return; }
     figures[selected].at = hex;
   }
@@ -232,6 +269,11 @@ canvas.addEventListener('pointerup', event => {
     (event.clientX - bounds.left) / bounds.width * 2 - 1,
     1 - (event.clientY - bounds.top) / bounds.height * 2,
   ), camera);
+  if (preview && preview.mode !== 'move') {
+    const targets = availableTargets().map(id => ({ id, hit: ray.intersectObject(figures[id].model, true)[0] }));
+    const hit = targets.filter(entry => entry.hit).sort((a, b) => a.hit.distance - b.hit.distance)[0];
+    if (hit) { choose(figures[hit.id].at); return; }
+  }
   const point = ray.ray.intersectPlane(tablePlane, new T.Vector3());
   if (!point) return;
   const hex = worldToHex(point.x, point.z);
@@ -312,6 +354,79 @@ const joining = route.get('join');
 const onlineHost = hosting?.split('.').length === 4;
 let hostIdentity: string | undefined;
 const currentSeat = () => hosting ? 0 : Number(joining?.split('.')[1]);
+const previewPanel = document.querySelector<HTMLElement>('#action-preview')!;
+const previewSummary = document.querySelector<HTMLElement>('#preview-summary')!;
+const previewRules = document.querySelector<HTMLElement>('#preview-rules')!;
+const previewConfirm = document.querySelector<HTMLButtonElement>('#preview-confirm')!;
+
+function availableTargets() {
+  const encounter = sharedView?.encounter;
+  if (!encounter || encounter.order[0] !== currentSeat()) return [];
+  return preview?.mode === 'overflow' ? (encounter.effect?.targets ?? []) : encounter.targets;
+}
+
+function planningPreview(mode: PreviewMode, target?: number) {
+  if (!sharedView?.encounter || sharedView.encounter.order[0] !== currentSeat()) return;
+  preview = { mode, revision: sharedView.revision, target };
+  showPreview();
+}
+
+function showPreview() {
+  const encounter = sharedView?.encounter;
+  previewPanel.hidden = !preview || !encounter;
+  if (preview && encounter) {
+    const plan = encounter.plan;
+    const rules = plan && plan !== 'rest'
+      ? preview.mode === 'move' ? cards[plan.stride].strideText
+        : preview.mode === 'strike' ? cards[plan.strike].strikeText : ''
+      : '';
+    previewRules.hidden = !rules;
+    previewRules.textContent = rules;
+    previewConfirm.disabled = !preview.path && preview.target === undefined;
+    if (preview.mode === 'move') {
+      const end = preview.path?.at(-1);
+      previewConfirm.textContent = 'Confirm move';
+      const steps = (preview.path?.length ?? 1) - 1;
+      previewSummary.textContent = end
+        ? `Move ${steps} ${steps === 1 ? 'hex' : 'hexes'} to (${end.q}, ${end.r})`
+        : 'Choose a highlighted destination.';
+    } else if (preview.target === undefined) {
+      previewConfirm.textContent = preview.mode === 'overflow' ? 'Confirm ruling' : 'Confirm strike';
+      previewSummary.textContent = 'Choose a highlighted figure.';
+    } else {
+      const target = preview.target;
+      const name = names[target];
+      previewConfirm.textContent = preview.mode === 'overflow' ? 'Confirm ruling' : 'Confirm strike';
+      previewSummary.textContent = preview.mode === 'overflow'
+        ? `Assign ${encounter.effect!.amount} overflow to ${name}`
+        : `Strike ${name} · ${encounter.hp[target]} HP · range ${distance(encounter.positions[currentSeat()], encounter.positions[target])}`;
+    }
+  }
+  updateSelection();
+}
+
+function cancelPreview() {
+  preview = undefined;
+  showPreview();
+}
+document.querySelector('#preview-cancel')!.addEventListener('click', cancelPreview);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && preview && !restoreDialog.open) cancelPreview();
+});
+previewConfirm.addEventListener('click', () => {
+  if (!preview || sharedView?.revision !== preview.revision) return;
+  const destination = preview.path?.at(-1);
+  const target = preview.target;
+  const action: Action | undefined = preview.mode === 'move' && destination
+    ? { type: 'encounter-move', hex: destination }
+    : target !== undefined && availableTargets().includes(target)
+      ? preview.mode === 'overflow' ? { type: 'encounter-effect', target } : { type: 'encounter-attack', target }
+      : undefined;
+  if (action) {
+    cancelPreview();
+    session?.submit(action);
+  }
+});
 function control(label: string, action: () => void) {
   const element = document.createElement('button');
   element.textContent = label;
@@ -341,7 +456,10 @@ function showEncounter(view: View, encounter: NonNullable<View['encounter']>) {
   if (view.canRewindEffect) send('Rewind overflow ruling', { type: 'encounter-rewind' });
   if (encounter.result) { note(encounter.result === 'victory' ? 'Victory · Vault secured' : 'Defeat · Party exhausted'); return; }
   if (encounter.plan && encounter.plan !== 'rest') {
-    drawHand(hand, [encounter.plan.strike, encounter.plan.stride], encounter.plan);
+    drawHand(hand, [encounter.plan.strike, encounter.plan.stride], encounter.plan, undefined, {
+      stride: Object.keys(encounter.movePaths).length ? () => planningPreview('move') : undefined,
+      strike: encounter.targets.length ? () => planningPreview('strike') : undefined,
+    });
   }
   if (!encounter.order.length) {
     note(`${encounter.ready.filter(Boolean).length}/3 ready`);
@@ -372,22 +490,21 @@ function showEncounter(view: View, encounter: NonNullable<View['encounter']>) {
   if (encounter.order[0] !== seat) return;
   if (encounter.effect) {
     note(`Assign or waive ${encounter.effect.amount} overflow (draw ${encounter.effect.draw}).`);
-    for (const target of encounter.effect.targets) send(`Overflow to ${names[target]}`, { type: 'encounter-effect', target });
+    for (const target of encounter.effect.targets) control(`Overflow to ${names[target]}`, () => planningPreview('overflow', target));
     send('Waive overflow', { type: 'encounter-effect', target: null });
     return;
   }
   if (encounter.plan !== 'rest') {
-    if (!encounter.moved) note('Select your hero and click a destination to move.');
-    if (!encounter.struck) {
-      for (const target of encounter.targets) {
-        if (encounter.hp[target] > 0) send(`Strike ${names[target]}`, { type: 'encounter-attack', target });
-      }
+    for (const target of encounter.targets) {
+      control(`Strike ${names[target]}`, () => planningPreview('strike', target));
     }
   }
   send(encounter.plan === 'rest' ? 'Resolve rest' : 'End turn', { type: 'encounter-end' });
 }
 function showSession({ view, message }: { view: View | null; message?: string }) {
   sharedView = view;
+  if (!view || preview?.revision !== view.revision) preview = undefined;
+  previewPanel.hidden = !preview;
   historyPanel.hidden = !view?.log;
   showLog(logList, view?.log ?? [], view?.revision ?? 0, hosting ? askRestore : undefined);
   multiplayer.replaceChildren();

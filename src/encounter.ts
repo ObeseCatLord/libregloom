@@ -1,7 +1,7 @@
 import { hexKey, room, type Hex } from './hex';
 import { saltVault } from './content/pack';
 
-export const encounterOpening = [{ q: -2, r: 1 }, { q: -1, r: 2 }, { q: 0, r: 1 }, { q: 1, r: -1 }, { q: 2, r: 0 }];
+export const encounterOpening = saltVault.room.starts;
 export const names = ['Salt Warden', 'Lantern Adept', 'Tide Runner', 'Vault Sentinel', 'Ash Husk'];
 export const cards = saltVault.cards;
 const neighbors: Hex[] = [{ q: 1, r: 0 }, { q: 0, r: 1 }, { q: -1, r: 1 }, { q: -1, r: 0 }, { q: 0, r: -1 }, { q: 1, r: -1 }];
@@ -38,7 +38,7 @@ export function newEncounter(seed: number): Encounter {
     positions: [...encounterOpening], hp: [9, 8, 8, 5, 7],
     heroes: Array.from({ length: 3 }, () => ({ hand: cards.map((_, index) => index), discard: [] })),
     plans: [null, null, null], round: 1, order: [], moved: false, struck: false,
-    effect: null, last: 'Defeat the two vault guardians.', result: null, rng: seed,
+    effect: null, last: saltVault.room.objective, result: null, rng: seed,
   };
 }
 
@@ -48,17 +48,18 @@ export function distance(a: Hex, b: Hex) {
   return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
 }
 
-function reachable(state: Encounter, figure: number, budget: number): Set<string> {
+function routes(state: Encounter, figure: number, budget: number): Map<string, Hex[]> {
   const occupied = new Set(state.positions.filter((_, i) => i !== figure && state.hp[i] > 0).map(hexKey));
-  const seen = new Set([hexKey(state.positions[figure])]);
-  let frontier = [state.positions[figure]];
+  const origin = state.positions[figure];
+  const seen = new Map([[hexKey(origin), [origin]]]);
+  let frontier = [origin];
   for (let step = 0; step < budget; step++) {
     const next: Hex[] = [];
     for (const hex of frontier) for (const offset of neighbors) {
       const adjacent = { q: hex.q + offset.q, r: hex.r + offset.r };
       const key = hexKey(adjacent);
       if (seen.has(key) || occupied.has(key) || !board.has(key)) continue;
-      seen.add(key);
+      seen.set(key, [...seen.get(hexKey(hex))!, adjacent]);
       next.push(adjacent);
     }
     frontier = next;
@@ -78,7 +79,7 @@ function takeEnemyTurns(state: Encounter) {
     if (state.hp[enemy] === 0) continue;
     const hero = [0, 1, 2].filter(i => state.hp[i] > 0).sort((a, b) =>
       distance(state.positions[enemy], state.positions[a]) - distance(state.positions[enemy], state.positions[b]))[0];
-    const legal = reachable(state, enemy, 1);
+    const legal = routes(state, enemy, 1);
     state.positions[enemy] = room.filter(hex => legal.has(hexKey(hex))).sort((a, b) =>
       distance(a, state.positions[hero]) - distance(b, state.positions[hero]))[0];
     if (distance(state.positions[enemy], state.positions[hero]) === 1) {
@@ -125,12 +126,15 @@ export function playEncounter(previous: Encounter, seat: number, action: Encount
   const plan = state.plans[seat];
   if (!plan) throw Error('This seat has no plan.');
   switch (action.type) {
-    case 'encounter-move':
-      if (plan === 'rest' || state.moved || distance(state.positions[seat], action.hex) === 0
-        || !reachable(state, seat, cards[plan.stride].stride).has(hexKey(action.hex))) throw Error('Choose a reachable empty hex.');
+    case 'encounter-move': {
+      const from = state.positions[seat];
+      if (plan === 'rest' || state.moved || distance(from, action.hex) === 0
+        || !routes(state, seat, cards[plan.stride].stride).has(hexKey(action.hex))) throw Error('Choose a reachable empty hex.');
       state.positions[seat] = { q: action.hex.q, r: action.hex.r };
       state.moved = true;
+      state.last = `${names[seat]} moved (${from.q}, ${from.r}) → (${action.hex.q}, ${action.hex.r}).`;
       return state;
+    }
     case 'encounter-attack': {
       const target = action.target;
       if (plan === 'rest' || state.struck || ![3, 4].includes(target) || state.hp[target] <= 0
@@ -176,11 +180,11 @@ export function encounterView(state: Encounter, seat: number) {
   const { heroes, plans, rng: _rng, ...visible } = state;
   const plan = plans[seat];
   const acting = state.order[0] === seat && plan && plan !== 'rest' && !state.effect && !state.result;
-  const moveTiles = acting && !state.moved
-    ? reachable(state, seat, cards[plan.stride].stride) : new Set<string>();
-  moveTiles.delete(hexKey(state.positions[seat]));
+  const movePaths = acting && !state.moved
+    ? routes(state, seat, cards[plan.stride].stride) : new Map<string, Hex[]>();
+  movePaths.delete(hexKey(state.positions[seat]));
   const targets = acting && !state.struck ? [3, 4].filter(i =>
     state.hp[i] > 0 && distance(state.positions[seat], state.positions[i]) <= 3) : [];
   return { ...visible, hero: heroes[seat], plan, ready: plans.map((entry, i) => Boolean(entry) || state.hp[i] === 0),
-    moveTiles: room.filter(hex => moveTiles.has(hexKey(hex))), targets };
+    movePaths: Object.fromEntries(movePaths), targets };
 }

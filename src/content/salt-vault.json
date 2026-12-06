@@ -2,11 +2,203 @@
   "schema": 1,
   "id": "salt-vault",
   "cards": [
-    { "id": "quickstep", "name": "Quickstep", "initiative": 12, "strike": 1, "stride": 3 },
-    { "id": "salt-lance", "name": "Salt Lance", "initiative": 30, "strike": 4, "stride": 1 },
-    { "id": "lantern-flare", "name": "Lantern Flare", "initiative": 44, "strike": 3, "stride": 2 },
-    { "id": "crosscurrent", "name": "Crosscurrent", "initiative": 57, "strike": 2, "stride": 3 },
-    { "id": "breakwater", "name": "Breakwater", "initiative": 72, "strike": 4, "stride": 2 },
-    { "id": "last-light", "name": "Last Light", "initiative": 86, "strike": 5, "stride": 1 }
-  ]
+    {
+      "id": "quickstep",
+      "name": "Quickstep",
+      "initiative": 12,
+      "strike": 1,
+      "stride": 3,
+      "strikeText": "Choose a guardian within 3 hexes. Draw a modifier on confirmation.",
+      "strideText": "Move up to 3 hexes."
+    },
+    {
+      "id": "salt-lance",
+      "name": "Salt Lance",
+      "initiative": 30,
+      "strike": 4,
+      "stride": 1,
+      "strikeText": "Choose a guardian within 3 hexes. Draw a modifier on confirmation.",
+      "strideText": "Move up to 1 hex."
+    },
+    {
+      "id": "lantern-flare",
+      "name": "Lantern Flare",
+      "initiative": 44,
+      "strike": 3,
+      "stride": 2,
+      "strikeText": "Choose a guardian within 3 hexes. Draw a modifier on confirmation.",
+      "strideText": "Move up to 2 hexes."
+    },
+    {
+      "id": "crosscurrent",
+      "name": "Crosscurrent",
+      "initiative": 57,
+      "strike": 2,
+      "stride": 3,
+      "strikeText": "Choose a guardian within 3 hexes. Draw a modifier on confirmation.",
+      "strideText": "Move up to 3 hexes."
+    },
+    {
+      "id": "breakwater",
+      "name": "Breakwater",
+      "initiative": 72,
+      "strike": 4,
+      "stride": 2,
+      "strikeText": "Choose a guardian within 3 hexes. Draw a modifier on confirmation.",
+      "strideText": "Move up to 2 hexes."
+    },
+    {
+      "id": "last-light",
+      "name": "Last Light",
+      "initiative": 86,
+      "strike": 5,
+      "stride": 1,
+      "strikeText": "Choose a guardian within 3 hexes. Draw a modifier on confirmation.",
+      "strideText": "Move up to 1 hex."
+    }
+  ],
+  "room": {
+    "title": "The Salt Vault",
+    "objective": "Defeat the two vault guardians.",
+    "tiles": [
+      {
+        "q": -1,
+        "r": -2
+      },
+      {
+        "q": 0,
+        "r": -2
+      },
+      {
+        "q": 1,
+        "r": -2
+      },
+      {
+        "q": 2,
+        "r": -2
+      },
+      {
+        "q": 3,
+        "r": -2
+      },
+      {
+        "q": -2,
+        "r": -1
+      },
+      {
+        "q": -1,
+        "r": -1
+      },
+      {
+        "q": 0,
+        "r": -1
+      },
+      {
+        "q": 1,
+        "r": -1
+      },
+      {
+        "q": 2,
+        "r": -1
+      },
+      {
+        "q": 3,
+        "r": -1
+      },
+      {
+        "q": -3,
+        "r": 0
+      },
+      {
+        "q": -2,
+        "r": 0
+      },
+      {
+        "q": -1,
+        "r": 0
+      },
+      {
+        "q": 0,
+        "r": 0
+      },
+      {
+        "q": 1,
+        "r": 0
+      },
+      {
+        "q": 2,
+        "r": 0
+      },
+      {
+        "q": 3,
+        "r": 0
+      },
+      {
+        "q": -3,
+        "r": 1
+      },
+      {
+        "q": -2,
+        "r": 1
+      },
+      {
+        "q": -1,
+        "r": 1
+      },
+      {
+        "q": 0,
+        "r": 1
+      },
+      {
+        "q": 1,
+        "r": 1
+      },
+      {
+        "q": 2,
+        "r": 1
+      },
+      {
+        "q": -3,
+        "r": 2
+      },
+      {
+        "q": -2,
+        "r": 2
+      },
+      {
+        "q": -1,
+        "r": 2
+      },
+      {
+        "q": 0,
+        "r": 2
+      },
+      {
+        "q": 1,
+        "r": 2
+      }
+    ],
+    "starts": [
+      {
+        "q": -2,
+        "r": 1
+      },
+      {
+        "q": -1,
+        "r": 2
+      },
+      {
+        "q": 0,
+        "r": 1
+      },
+      {
+        "q": 1,
+        "r": -1
+      },
+      {
+        "q": 2,
+        "r": 0
+      }
+    ]
+  }
 }

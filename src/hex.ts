@@ -1,3 +1,5 @@
+import { saltVault } from "./content/pack";
+
 export interface Hex { q: number; r: number }
 
 export function hexToWorld({ q, r }: Hex) {
@@ -21,6 +23,4 @@ export function worldToHex(x: number, z: number): Hex {
 
 export const hexKey = ({ q, r }: Hex) => `${q},${r}`;
 
-export const room = Array.from({ length: 5 }, (_, row) => row - 2)
-  .flatMap(r => Array.from({ length: 7 }, (_, col) => ({ q: col - 3, r })))
-  .filter(({ q, r }) => Math.abs(q + r) <= 3);
+export const room = saltVault.room.tiles;

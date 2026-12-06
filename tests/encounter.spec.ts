@@ -12,9 +12,28 @@ test('the original encounter reaches victory with a reconnect and a revised ruli
       localStorage.setItem(key, JSON.stringify({ seed: 3, mode: 'encounter', commands: [] }));
     }
   }, codes[0]);
+  await context.addInitScript(() => {
+    if (!location.hash.includes('.1.')) return;
+    const native = RTCDataChannel.prototype.send;
+    let dropped = false;
+    RTCDataChannel.prototype.send = function (value: string) {
+      if (!dropped && typeof value === 'string' && JSON.parse(value).type === 'join') {
+        dropped = true;
+        return;
+      }
+      native.call(this, value);
+    };
+  });
   await page.goto('/?encounter=1#host=' + codes.join('.'));
   await expect(page.locator('#stage')).toHaveAttribute('data-prop', 'loaded');
   const panel = (tab: typeof page) => tab.locator('#multiplayer');
+  const actionPreview = (tab: typeof page) => tab.getByRole('region', { name: 'Action preview' });
+  async function pickHex(tab: typeof page, q: number, r: number) {
+    const point = await tab.evaluate(hex => (
+      window as unknown as { boardPoint(hex: { q: number; r: number }): { x: number; y: number } }
+    ).boardPoint(hex), { q, r });
+    await tab.mouse.click(point.x, point.y);
+  }
   const hostUrl = page.url();
   await expect(panel(page)).toContainText('Defeat the two vault guardians');
   const seatUrl = async (seat: number) =>
@@ -36,10 +55,31 @@ test('the original encounter reaches victory with a reconnect and a revised ruli
     }
     await panel(tab).getByRole('button', { name: 'Commit two cards' }).click();
   }
-  await panel(page).getByRole('button', { name: 'Strike Vault Sentinel' }).click();
+  await page.getByRole('button', { name: 'Preview Quickstep stride' }).click();
+  await expect(actionPreview(page).getByRole('button', { name: 'Confirm move' })).toBeDisabled();
+  await pickHex(page, -1, 1);
+  await expect(actionPreview(page)).toContainText('Move 1 hex to (-1, 1)');
+  await expect(panel(page)).toContainText('Revision 3');
+  if (process.env.LIBREGLOOM_MOVE_SCREENSHOT) {
+    await page.screenshot({ path: process.env.LIBREGLOOM_MOVE_SCREENSHOT });
+  }
+  await page.keyboard.press('Escape');
+  await expect(actionPreview(page)).toBeHidden();
+  await expect(panel(page)).toContainText('Revision 3');
+  await page.getByRole('button', { name: 'Preview Quickstep stride' }).click();
+  await pickHex(page, -1, 1);
+  await actionPreview(page).getByRole('button', { name: 'Confirm move' }).click();
+  await expect(panel(adept)).toContainText('Salt Warden moved');
+  await page.getByRole('button', { name: 'Preview Salt Lance strike' }).click();
+  await pickHex(page, 1, -1);
+  await expect(actionPreview(page)).toContainText('Strike Vault Sentinel · 5 HP · range 2');
+  await expect(actionPreview(page)).toContainText('Draw a modifier on confirmation.');
+  await expect(page.getByRole('button', { name: 'Vault Sentinel · 5 HP' })).toBeVisible();
+  await actionPreview(page).getByRole('button', { name: 'Confirm strike' }).click();
   await expect(page.getByRole('button', { name: 'Vault Sentinel · 1 HP' })).toBeVisible();
   await panel(page).getByRole('button', { name: 'End turn' }).click();
   await panel(adept).getByRole('button', { name: 'Strike Vault Sentinel' }).click();
+  await actionPreview(adept).getByRole('button', { name: 'Confirm strike' }).click();
   await expect(panel(adept)).toContainText('Assign or waive 4 overflow (draw 1).');
   await adept.close();
   adept = await context.newPage();
@@ -49,8 +89,11 @@ test('the original encounter reaches victory with a reconnect and a revised ruli
   await panel(page).getByRole('button', { name: 'Rewind overflow ruling' }).click();
   await expect(panel(adept)).toContainText('Assign or waive 4 overflow (draw 1).');
   await panel(adept).getByRole('button', { name: 'Overflow to Ash Husk' }).click();
+  await expect(actionPreview(adept)).toContainText('Assign 4 overflow to Ash Husk');
+  await actionPreview(adept).getByRole('button', { name: 'Confirm ruling' }).click();
   await panel(adept).getByRole('button', { name: 'End turn' }).click();
   await panel(runner).getByRole('button', { name: 'Strike Ash Husk' }).click();
+  await actionPreview(runner).getByRole('button', { name: 'Confirm strike' }).click();
   for (const tab of [page, adept, runner]) await expect(panel(tab)).toContainText('Victory · Vault secured');
   const stored = await page.evaluate(room => localStorage.getItem('libregloom-session:' + room), codes[0]);
   const journal: Journal = JSON.parse(stored!);
@@ -62,10 +105,10 @@ test('the original encounter reaches victory with a reconnect and a revised ruli
   await expect(log).toContainText('Lantern Adept committed a plan.');
   await expect(log).toContainText('Lantern Adept hits Vault Sentinel');
   await expect(log).not.toContainText('Quickstep');
-  await log.getByRole('button', { name: 'Restore revision 6', exact: true }).click();
+  await log.getByRole('button', { name: 'Restore revision 7', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Restore table' }).click();
   await expect(panel(adept)).toContainText('Assign or waive 4 overflow (draw 1).');
-  await expect(log).toContainText('Host restored revision 6.');
+  await expect(log).toContainText('Host restored revision 7.');
   await expect(log.locator('.undone')).toHaveCount(5);
   if (process.env.LIBREGLOOM_LOG_SCREENSHOT) {
     await log.evaluate(element => { element.scrollTop = element.scrollHeight; });
@@ -77,6 +120,8 @@ test('content validation preserves card order and rejects unknown schemas and du
   expect(parsePack(structuredClone(saltVault))).toEqual(saltVault);
   expect(() => parsePack({ ...saltVault, schema: 2 })).toThrow('Unsupported content pack');
   expect(() => parsePack({ ...saltVault, cards: [saltVault.cards[0], saltVault.cards[0]] })).toThrow('duplicate card');
+  expect(() => parsePack({ ...saltVault, room: { ...saltVault.room, tiles: [saltVault.room.tiles[0]] } }))
+    .toThrow('five distinct starting positions');
 });
 
 test('movement, enemy initiative, resting and exhaustion advance deterministically', () => {

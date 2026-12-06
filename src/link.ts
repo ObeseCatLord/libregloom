@@ -10,7 +10,7 @@ type Signal = { from: string; to?: string; description?: RTCSessionDescriptionIn
 
 export function localLinks(room: string, host: boolean, connected: Connect) {
   const signal = new BroadcastChannel(`libregloom-signal:${room}`);
-  const id = crypto.randomUUID();
+  let id = crypto.randomUUID();
   const peers = new Map<string, RTCPeerConnection>();
   const opening = new WeakMap<RTCPeerConnection, ReturnType<typeof setTimeout>>();
   let stopped = false;
@@ -41,6 +41,7 @@ export function localLinks(room: string, host: boolean, connected: Connect) {
     if (peers.get(remote) !== pc) return;
     peers.delete(remote);
     clearTimeout(opening.get(pc));
+    if (!host && !stopped) id = crypto.randomUUID();
     pc.close();
   }
 

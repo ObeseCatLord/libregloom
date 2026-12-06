@@ -4,7 +4,8 @@ type Role = 'strike' | 'stride';
 type Draft = Partial<Record<Role, number>>;
 const roles: Role[] = ['strike', 'stride'];
 
-export function drawHand(container: HTMLElement, available: number[], draft: Draft, onChange?: () => void) {
+export function drawHand(container: HTMLElement, available: number[], draft: Draft,
+  onChange?: () => void, actions?: Partial<Record<Role, () => void>>) {
   container.replaceChildren();
   const choices: { button: HTMLButtonElement; id: number; role: Role }[] = [];
   function refresh() {
@@ -24,14 +25,16 @@ export function drawHand(container: HTMLElement, available: number[], draft: Dra
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'card-half';
-      button.setAttribute('aria-label', `Use ${card.name} to ${role}`);
-      button.disabled = !onChange;
+      const action = draft[role] === id ? actions?.[role] : undefined;
+      button.setAttribute('aria-label', action ? `Preview ${card.name} ${role}` : `Use ${card.name} to ${role}`);
+      button.disabled = !onChange && !action;
       const title = document.createElement('strong');
       title.textContent = role === 'strike' ? `Strike ${card.strike}` : `Stride ${card.stride}`;
       const detail = document.createElement('span');
-      detail.textContent = role === 'strike' ? `Range 3 · Initiative ${card.initiative}` : `Move up to ${card.stride} ${card.stride === 1 ? 'hex' : 'hexes'}`;
+      detail.textContent = role === 'strike' ? `Range 3 · Initiative ${card.initiative}` : card.strideText;
       button.append(title, detail);
       button.addEventListener('click', () => {
+        if (action) { action(); return; }
         if (draft[role] === id) delete draft[role];
         else {
           const otherRole = role === 'strike' ? 'stride' : 'strike';

@@ -68,3 +68,19 @@ dialog::backdrop { background: #121512bb; }
   main { height: calc(100svh - 68px); }
   aside { overflow-y: auto; }
 }
+#action-preview {
+  position: absolute;
+  right: clamp(12px, 3vw, 38px);
+  bottom: 20px;
+  max-width: min(320px, 82%);
+  border: 1px solid #71674f;
+  padding: 12px;
+  border-radius: 6px;
+  background: #20241f;
+  z-index: 2;
+}
+.table:has(#hand:not(:empty)) #action-preview { bottom: 166px; }
+#action-preview p { margin: 0 0 9px; font-size: .88rem; }
+#action-preview div { display: flex; gap: 6px; justify-content: flex-end; }
+#preview-confirm:enabled { border-color: #e6b575; color: #ffe1a9; }
+#action-preview .preview-rules { color: #c4baa7; font-size: .76rem; }

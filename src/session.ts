@@ -75,9 +75,6 @@ export function apply(history: readonly State[], command: Command): State {
     if (action.type === 'encounter-plan') {
       event = `${names[seat]} committed a plan.`;
       if (encounter.order.length) event += ' Initiative revealed.';
-    } else if (action.type === 'encounter-move') {
-      const from = state.encounter.positions[seat];
-      event = `${names[seat]} moved (${from.q}, ${from.r}) → (${action.hex.q}, ${action.hex.r}).`;
     } else if (action.type === 'encounter-end') {
       event = `${names[seat]} ${state.encounter.plans[seat] === 'rest' ? 'rested' : 'ended their turn'}.`;
       for (const [i, position] of encounter.positions.entries()) {

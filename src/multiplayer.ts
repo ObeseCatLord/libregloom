@@ -82,8 +82,9 @@ export function startHost(hostCode: string, render: Render, encounter = false, o
               previous?.close();
             }
             publish(seat);
-          } else if (input?.type === 'command' && seat !== undefined && guests.get(seat) === link) {
-            accept({ id: input.id, revision: input.revision, action: input.action, seat });
+          } else if (seat !== undefined && guests.get(seat) === link) {
+            if (input?.type === 'join') publish(seat);
+            if (input?.type === 'command') accept({ id: input.id, revision: input.revision, action: input.action, seat });
           }
         },
         closed() { if (seat !== undefined && guests.get(seat) === link) guests.delete(seat); },
@@ -120,9 +121,13 @@ export function joinGuest(invite: string, render: Render) {
   let active: Link | undefined;
   let view: View | null = null;
   let pending: GuestPacket | undefined;
+  let joinRetry: ReturnType<typeof setInterval> | undefined;
   const connect: Connect = link => {
     active = link;
-    link.send({ type: 'join', token, instance } satisfies GuestPacket);
+    const requestSeat = () => link.send({ type: 'join', token, instance } satisfies GuestPacket);
+    requestSeat();
+    clearInterval(joinRetry);
+    joinRetry = setInterval(requestSeat, 900);
     return {
       receive(packet) {
         const next = packet as HostPacket;
@@ -130,11 +135,13 @@ export function joinGuest(invite: string, render: Render) {
           active = undefined;
           view = null;
           pending = undefined;
+          clearInterval(joinRetry);
           stop();
           render(changed(null, 'This seat was opened in another tab.'));
           return;
         }
         if (next?.type !== 'snapshot' || next.seat !== seat) return;
+        clearInterval(joinRetry);
         const reconnect = view === null;
         view = next.view;
         if (pending?.type === 'command' && next.ack === pending.id) pending = undefined;
@@ -143,6 +150,7 @@ export function joinGuest(invite: string, render: Render) {
       },
       closed() {
         if (active !== link) return;
+        clearInterval(joinRetry);
         view = null;
         active = undefined;
         render(changed(null, 'Reconnecting…'));
@@ -158,6 +166,6 @@ export function joinGuest(invite: string, render: Render) {
       pending = { type: 'command', id: crypto.randomUUID(), revision: view.revision, action };
       active?.send(pending);
     },
-    close: stop,
+    close() { clearInterval(joinRetry); stop(); },
   };
 }
