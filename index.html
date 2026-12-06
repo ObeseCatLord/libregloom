@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Libregloom · The Salt Vault</title>
+</head>
+<body>
+  <header>
+    <div class="wordmark"><span aria-hidden="true">◇</span> Libregloom</div>
+    <div class="header-note">Local table preview</div>
+  </header>
+  <main>
+    <section class="table" aria-label="The Salt Vault tabletop">
+      <div class="title"><p>Original encounter</p><h1>The Salt Vault</h1></div>
+      <div id="stage"></div>
+      <div class="controls" aria-label="Camera controls">
+        <button id="left" aria-label="Orbit left" title="Orbit left">↶</button>
+        <button id="right" aria-label="Orbit right" title="Orbit right">↷</button>
+        <button id="out" aria-label="Zoom out" title="Zoom out">−</button>
+        <button id="in" aria-label="Zoom in" title="Zoom in">+</button>
+        <button id="reset">Reset table</button>
+      </div>
+    </section>
+    <aside>
+      <h2>Figures</h2>
+      <div id="figures"></div>
+      <h2>Selected hex</h2>
+      <p id="selection" aria-live="polite">Choose a hex on the table.</p>
+      <p class="help">Choose a figure, then an empty hex to move it. Drag to orbit. Scroll to zoom.</p>
+    </aside>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
