@@ -264,6 +264,8 @@ const hand = document.querySelector<HTMLElement>('#hand')!;
 const route = new URLSearchParams(location.hash.slice(1));
 const hosting = route.get('host');
 const joining = route.get('join');
+const onlineHost = hosting?.split('.').length === 4;
+let hostIdentity: string | undefined;
 const currentSeat = () => hosting ? 0 : Number(joining?.split('.')[1]);
 function control(label: string, action: () => void) {
   const element = document.createElement('button');
@@ -342,16 +344,23 @@ function showSession({ view, message }: { view: View | null; message?: string })
   sharedView = view;
   multiplayer.replaceChildren();
   hand.replaceChildren();
-  if (hosting) {
+  if (hosting && (!onlineHost || hostIdentity)) {
     for (const seat of [1, 2] as const) {
       const link = document.createElement('a');
-      link.href = '#join=' + invitation(hosting, seat);
+      link.href = '#join=' + invitation(hosting, seat, hostIdentity);
       link.target = '_blank';
       link.rel = 'noopener';
       link.textContent = `Open seat ${seat + 1}`;
       multiplayer.append(link);
+      if (onlineHost) control(`Copy seat ${seat + 1} invite`, () => {
+        void navigator.clipboard.writeText(link.href).then(
+          () => note(`Seat ${seat + 1} invite copied.`),
+          () => note('Use the seat link’s context menu to copy its address.'),
+        );
+      });
     }
   }
+  if (onlineHost && !hostIdentity) note('Preparing private seat invitations…');
   if (!view) { note(message || 'Connecting…'); return; }
   figures.forEach((figure, index) => { figure.at = view.positions[index]; });
   if (selected !== undefined) activeHex = figures[selected].at;
@@ -387,19 +396,24 @@ function showSession({ view, message }: { view: View | null; message?: string })
 if (hosting || joining) {
   showSession({ view: sharedView });
   try {
-    session = hosting ? startHost(hosting, showSession, encounterMode) : joinGuest(joining!, showSession);
-    // BroadcastChannel links close on navigation; the browser releases the host lock.
+    session = hosting ? startHost(hosting, showSession, encounterMode, identity => {
+      hostIdentity = identity;
+      showSession({ view: sharedView });
+    }) : joinGuest(joining!, showSession);
+    // Closing the page releases its transport and host lock.
     window.addEventListener('pagehide', () => session?.close(), { once: true });
   } catch (error) {
     showSession({ view: null, message: error instanceof Error ? error.message : 'Could not join.' });
   }
 } else if (location.protocol !== 'file:') {
-  control('Play The Salt Vault', () => {
+  function openEncounter(online: boolean) {
     const url = new URL(location.href);
     url.searchParams.set('encounter', '1');
-    url.hash = 'host=' + roomCode();
+    url.hash = 'host=' + roomCode(online);
     location.assign(url);
-  });
+  }
+  control('Play The Salt Vault', () => openEncounter(false));
+  control('Host an online table', () => openEncounter(true));
   control('Host a local table', () => {
     location.hash = 'host=' + roomCode();
     location.reload();

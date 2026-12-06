@@ -13,3 +13,7 @@ choice, injects duplicate and stale commands, then restarts the host.
 
 The encounter test plays through victory in three browser tabs, including
 reconnect during an overflow ruling and a rewind that preserves the draw.
+
+The online test uses three separate browser profiles with real WebRTC
+channels and a controlled Nostr signaling relay. It verifies guest
+reconnection, host identity after reload, and group turn advancement.

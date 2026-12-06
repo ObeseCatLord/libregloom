@@ -53,3 +53,26 @@ its previous assignment. Committed cards stay visible during the turn.
 The original card catalog lives in `src/content/salt-vault.json`. The loader
 validates schema version, unique IDs, and numeric fields before use. Keep the
 existing order within this pack because saved turns currently use card indices.
+
+## Online tables
+
+Serve the same build at a trusted HTTPS address that all players can
+reach. Choose **Host an online table** and send each player their own seat
+invite. Keep the host tab open during play. The host can reopen its URL in
+the same browser profile to restart the table with the existing journal
+and host identity. Treat links as private seat credentials. The host URL
+contains credentials for both guest seats.
+
+Online mode uses Trystero's Nostr relays for discovery. Game commands and
+seat-filtered snapshots go to the host or the named guest over WebRTC.
+Guest invitations pin the host's Trystero identity. The local table uses
+BroadcastChannel for discovery and works without any public relay.
+
+The localhost preview is useful for testing. An invite copied there
+still points at localhost. For a real game, create the table from the
+HTTPS address your party will use. Networks that require a TURN relay
+may fail to connect with the current configuration.
+
+The standard browser suite uses a controlled relay for reproducibility.
+To try the online check against public relays, run
+`LIBREGLOOM_PUBLIC_RELAYS=1 npm run verify -- tests/online.spec.ts`.

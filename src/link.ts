@@ -4,12 +4,11 @@ export interface Link {
   close(): void;
 }
 
+export type Connect = (link: Link) => { receive(packet: unknown): void; closed(): void };
+
 type Signal = { from: string; to?: string; description?: RTCSessionDescriptionInit };
 
-export function localLinks(room: string, host: boolean, connected: (link: Link) => {
-  receive(packet: unknown): void;
-  closed(): void;
-}) {
+export function localLinks(room: string, host: boolean, connected: Connect) {
   const signal = new BroadcastChannel(`libregloom-signal:${room}`);
   const id = crypto.randomUUID();
   const peers = new Map<string, RTCPeerConnection>();

@@ -1,5 +1,6 @@
 import { apply, replay, seats, viewFor, type Action, type Command, type Journal, type Seat, type View } from './session';
-import { localLinks, type Link } from './link';
+import { localLinks, type Connect, type Link } from './link';
+import { remoteLinks } from './remote-link';
 
 type GuestPacket = { type: 'join'; token: string; instance: string } | { type: 'command'; id: string; revision: number; action: Action };
 type HostPacket =
@@ -8,12 +9,12 @@ type HostPacket =
 const changed = (view: View | null, message?: string) => ({ view, message });
 type Render = (state: ReturnType<typeof changed>) => void;
 
-export function roomCode() {
-  return [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()].join(".");
+export function roomCode(online = false) {
+  return Array.from({ length: online ? 4 : 3 }, () => crypto.randomUUID()).join('.');
 }
 
-export function startHost(hostCode: string, render: Render, encounter = false) {
-  const [room] = hostCode.split(".");
+export function startHost(hostCode: string, render: Render, encounter = false, onHostIdentity?: (identity: string) => void) {
+  const [room, , , password] = hostCode.split('.');
   const key = `libregloom-session:${room}`;
   let stop = () => {};
   let submit: ((action: Action) => void) | undefined;
@@ -61,7 +62,7 @@ export function startHost(hostCode: string, render: Render, encounter = false) {
       for (const seat of seats) publish(seat, seat === command.seat ? command.id : undefined);
     }
     submit = action => accept({ id: crypto.randomUUID(), seat: 0, revision: history.length - 1, action });
-    stop = localLinks(room, true, link => {
+    const connect: Connect = link => {
       let seat: Seat | undefined;
       return {
         receive(packet) {
@@ -87,7 +88,10 @@ export function startHost(hostCode: string, render: Render, encounter = false) {
         },
         closed() { if (seat !== undefined && guests.get(seat) === link) guests.delete(seat); },
       };
-    });
+    };
+    stop = password ? remoteLinks({
+      room, password, onHostIdentity, onError: message => publish(0, undefined, message),
+    }, connect) : localLinks(room, true, connect);
     publish(0);
     await new Promise<void>(resolve => { release = resolve; });
   }).catch(error => render(changed(null, error.message)));
@@ -97,20 +101,26 @@ export function startHost(hostCode: string, render: Render, encounter = false) {
   };
 }
 
-export function invitation(hostCode: string, seat: 1 | 2) {
+export function invitation(hostCode: string, seat: 1 | 2, hostIdentity?: string) {
   const [room, ...tokens] = hostCode.split(".");
-  return `${room}.${seat}.${tokens[seat - 1]}`;
+  const token = `${room}.${seat}.${tokens[seat - 1]}`;
+  return tokens[2] && hostIdentity ? `${token}.${tokens[2]}.${hostIdentity}` : token;
 }
 
-export function joinGuest(token: string, render: Render) {
-  const [room, seatText, secret] = token.split('.');
+export function joinGuest(invite: string, render: Render) {
+  const [room, seatText, secret, password, hostId, ...extra] = invite.split('.');
   const seat = Number(seatText);
-  if (!/^[\da-f-]{36}$/i.test(room) || !/^[\da-f-]{36}$/i.test(secret) || (seat !== 1 && seat !== 2)) throw Error('Invalid seat invitation.');
+  const uuid = /^[\da-f-]{36}$/i;
+  if (!uuid.test(room) || !uuid.test(secret) || (seat !== 1 && seat !== 2) || extra.length
+    || (password !== undefined && (!uuid.test(password) || !hostId || !/^[\w-]+$/.test(hostId)))) {
+    throw Error('Invalid seat invitation.');
+  }
+  const token = [room, seatText, secret].join('.');
   const instance = crypto.randomUUID();
   let active: Link | undefined;
   let view: View | null = null;
   let pending: GuestPacket | undefined;
-  const stop = localLinks(room, false, link => {
+  const connect: Connect = link => {
     active = link;
     link.send({ type: 'join', token, instance } satisfies GuestPacket);
     return {
@@ -138,7 +148,10 @@ export function joinGuest(token: string, render: Render) {
         render(changed(null, 'Reconnecting…'));
       },
     };
-  });
+  };
+  const stop = password && hostId
+    ? remoteLinks({ room, password, hostId, onError: message => render(changed(view, message)) }, connect)
+    : localLinks(room, false, connect);
   return {
     submit(action: Action) {
       if (!view || pending) return;
