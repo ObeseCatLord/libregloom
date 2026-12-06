@@ -12,7 +12,7 @@ export function roomCode() {
   return [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()].join(".");
 }
 
-export function startHost(hostCode: string, render: Render) {
+export function startHost(hostCode: string, render: Render, encounter = false) {
   const [room] = hostCode.split(".");
   const key = `libregloom-session:${room}`;
   let stop = () => {};
@@ -25,6 +25,7 @@ export function startHost(hostCode: string, render: Render) {
     const raw = localStorage.getItem(key);
     let journal: Journal = raw ? JSON.parse(raw) : {
       seed: crypto.getRandomValues(new Uint32Array(1))[0], commands: [],
+      mode: encounter ? 'encounter' : undefined,
     };
     localStorage.setItem(key, JSON.stringify(journal));
     const history = replay(journal);

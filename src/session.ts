@@ -1,4 +1,5 @@
 import { hexKey, room, type Hex } from './hex';
+import { encounterView, newEncounter, playEncounter, type Encounter, type EncounterAction } from './encounter';
 
 export const seats = [0, 1, 2] as const;
 export type Seat = typeof seats[number];
@@ -11,9 +12,10 @@ type State = {
   choice: { id: number; seat: Seat; draw: number } | null;
   outcome: { draw: number; target: number } | null;
   rng: number;
+  encounter?: Encounter;
 };
 
-export type Action =
+export type Action = EncounterAction
   | { type: 'move'; figure: number; hex: Hex }
   | { type: 'plan'; card: string }
   | { type: 'open'; seat: Seat }
@@ -21,12 +23,14 @@ export type Action =
   | { type: 'rewind'; to: number };
 
 export type Command = { id: string; revision: number; seat: Seat; action: Action };
-export type Journal = { seed: number; commands: Command[] };
-export type View = Omit<State, 'rng' | 'plans'> & {
+export type Journal = { seed: number; commands: Command[]; mode?: 'encounter' };
+export type View = Omit<State, 'rng' | 'plans' | 'encounter'> & {
   revision: number;
   ownPlan: string | null;
   ready: boolean[];
   rewindTo: number | null;
+  encounter?: ReturnType<typeof encounterView>;
+  canRewindEffect?: boolean;
 };
 
 function initial(seed: number): State {
@@ -38,6 +42,21 @@ export function apply(history: readonly State[], command: Command): State {
   const state = history[revision];
   const { action, seat } = command;
   if (!seats.includes(seat)) throw Error('Unknown seat.');
+  if (state.encounter) {
+    const previous = history[revision - 1]?.encounter;
+    if (action.type === 'encounter-plan') {
+      const known = history[command.revision]?.encounter;
+      if (!known || known.round !== state.encounter.round || known.order.length) throw Error('Planning has closed.');
+    } else if (command.revision !== revision) throw Error('The table has advanced. Try again.');
+    if (action.type === 'encounter-rewind') {
+      if (seat !== 0 || !previous?.effect || state.encounter.effect) throw Error('There is no effect to rewind.');
+      return { ...state, encounter: previous };
+    }
+    if (!['encounter-plan', 'encounter-move', 'encounter-attack', 'encounter-effect', 'encounter-end'].includes(action.type)) {
+      throw Error('Unknown encounter action.');
+    }
+    return { ...state, encounter: playEncounter(state.encounter, seat, action as EncounterAction) };
+  }
   if (action.type === 'plan') {
     if (action.card !== 'Guard' && action.card !== 'Advance') throw Error('Choose a valid card.');
     if (!history[command.revision] || state.choice || state.outcome || state.plans[seat] !== null
@@ -86,14 +105,22 @@ function rewindPoint(history: readonly State[]) {
 }
 
 export function replay(journal: Journal) {
-  const history = [initial(journal.seed)];
+  const start = initial(journal.seed);
+  if (journal.mode === 'encounter') start.encounter = newEncounter(journal.seed);
+  const history = [start];
   for (const command of journal.commands) history.push(apply(history, command));
   return history;
 }
 
 export function viewFor(history: readonly State[], seat: Seat): View {
   const revision = history.length - 1;
-  const { positions, plans, choice, outcome } = history[revision];
+  const { positions, plans, choice, outcome, encounter } = history[revision];
+  if (encounter) {
+    const visible = encounterView(encounter, seat);
+    return { positions: encounter.positions, choice: null, outcome: null, revision,
+      ownPlan: null, ready: visible.ready, rewindTo: null, encounter: visible,
+      canRewindEffect: seat === 0 && !encounter.effect && Boolean(history[revision - 1]?.encounter?.effect) };
+  }
   return { positions, choice, outcome, revision, ownPlan: plans[seat], ready: plans.map(Boolean),
     rewindTo: seat === 0 && outcome ? rewindPoint(history) : null };
 }

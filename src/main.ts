@@ -4,6 +4,9 @@ import { hexKey, hexToWorld, room, worldToHex, type Hex } from './hex';
 import './style.css';
 import { invitation, joinGuest, roomCode, startHost } from './multiplayer';
 import { opening, type Action, type View } from './session';
+import { cards, encounterOpening, names } from './encounter';
+
+const encounterMode = new URLSearchParams(location.search).has('encounter');
 
 const stage = document.querySelector<HTMLDivElement>('#stage')!;
 const status = document.querySelector<HTMLParagraphElement>('#selection')!;
@@ -87,12 +90,18 @@ const brass = material('#d7ad65');
 const skin = material('#c99570');
 const dark = material('#272c30');
 const steel = material('#98a7a2');
-const figures = [
+const previewFigures = [
   { name: 'Salt Warden', color: '#54b6ab', home: opening[0], type: 'shield' },
   { name: 'Lantern Adept', color: '#edb75f', home: opening[1], type: 'staff' },
   { name: 'Vault Sentinel', color: '#bf747a', home: opening[2], type: 'spear' },
   { name: 'Ash Husk', color: '#b19bc5', home: opening[3], type: 'axe' },
-].map(def => {
+];
+const encounterFigures = [
+  previewFigures[0], previewFigures[1],
+  { name: names[2], color: '#7198d6', home: encounterOpening[2], type: 'spear' },
+  previewFigures[2], previewFigures[3],
+].map((figure, index) => ({ ...figure, home: encounterOpening[index] }));
+const figures = (encounterMode ? encounterFigures : previewFigures).map(def => {
   const model = new T.Group();
   model.rotation.y = def.home.q < 0 ? .52 : -.6;
   scene.add(model);
@@ -160,9 +169,13 @@ function updateSelection() {
 }
 
 function choose(hex: Hex) {
-  const occupied = figures.findIndex(figure => hexKey(figure.at) === hexKey(hex));
+  const occupied = figures.findIndex(figure => figure.model.visible && hexKey(figure.at) === hexKey(hex));
   if (occupied >= 0) selected = occupied;
   else if (selected !== undefined) {
+    if (sharedView?.encounter) {
+      if (selected === currentSeat()) session?.submit({ type: 'encounter-move', hex });
+      return;
+    }
     if (session) { session.submit({ type: "move", figure: selected, hex }); return; }
     figures[selected].at = hex;
   }
@@ -249,6 +262,7 @@ const multiplayer = document.querySelector<HTMLElement>('#multiplayer')!;
 const route = new URLSearchParams(location.hash.slice(1));
 const hosting = route.get('host');
 const joining = route.get('join');
+const currentSeat = () => hosting ? 0 : Number(joining?.split('.')[1]);
 function control(label: string, action: () => void) {
   const element = document.createElement('button');
   element.textContent = label;
@@ -262,6 +276,72 @@ function note(text: string) {
 }
 function send(label: string, action: Action) {
   control(label, () => session?.submit(action));
+}
+let draftRound = 0;
+let draftCards: number[] = [];
+function showEncounter(view: View, encounter: NonNullable<View['encounter']>) {
+  const seat = currentSeat();
+  figures.forEach((figure, i) => {
+    figure.model.visible = encounter.hp[i] > 0;
+    figure.button.disabled = !figure.model.visible;
+    figure.button.lastChild!.textContent = `${figure.name} · ${encounter.hp[i]} HP`;
+  });
+  note(`Round ${encounter.round} · Revision ${view.revision}`);
+  note(encounter.last);
+  if (view.canRewindEffect) send('Rewind overflow ruling', { type: 'encounter-rewind' });
+  if (encounter.result) { note(encounter.result === 'victory' ? 'Victory · Vault secured' : 'Defeat · Party exhausted'); return; }
+  if (!encounter.order.length) {
+    note(`${encounter.ready.filter(Boolean).length}/3 ready`);
+    if (encounter.hp[seat] === 0) { note('Your hero is exhausted.'); return; }
+    if (encounter.plan) {
+      note(encounter.plan === 'rest' ? 'Rest committed.' :
+        `Committed: ${cards[encounter.plan.strike].name} and ${cards[encounter.plan.stride].name}`);
+      return;
+    }
+    if (draftRound !== encounter.round) {
+      draftRound = encounter.round;
+      draftCards = encounter.hero.hand.slice(0, 2);
+    }
+    if (encounter.hero.hand.length >= 2) {
+      for (const [index, role] of ['Strike', 'Stride'].entries()) {
+        const label = document.createElement('label');
+        label.textContent = role;
+        const select = document.createElement('select');
+        for (const id of encounter.hero.hand) {
+          const card = cards[id];
+          select.add(new Option(
+            role === 'Strike' ? `${card.name} · ${card.attack} ATK / ${card.initiative} init` : `${card.name} · ${card.move} move`, String(id),
+          ));
+        }
+        select.value = String(draftCards[index]);
+        select.addEventListener('change', () => { draftCards[index] = Number(select.value); });
+        label.append(select);
+        multiplayer.append(label);
+      }
+      control('Commit two cards', () => session?.submit({
+        type: 'encounter-plan', plan: { strike: draftCards[0], stride: draftCards[1] },
+      }));
+    }
+    if (encounter.hero.discard.length >= 2) send('Commit rest', { type: 'encounter-plan', plan: 'rest' });
+    return;
+  }
+  note(`Turn: ${names[encounter.order[0]]}`);
+  if (encounter.order[0] !== seat) return;
+  if (encounter.effect) {
+    note(`Assign or waive ${encounter.effect.amount} overflow (draw ${encounter.effect.draw}).`);
+    for (const target of encounter.effect.targets) send(`Overflow to ${names[target]}`, { type: 'encounter-effect', target });
+    send('Waive overflow', { type: 'encounter-effect', target: null });
+    return;
+  }
+  if (encounter.plan !== 'rest') {
+    if (!encounter.moved) note('Select your hero and click a destination to move.');
+    if (!encounter.struck) {
+      for (const target of [3, 4]) {
+        if (encounter.hp[target] > 0) send(`Strike ${names[target]}`, { type: 'encounter-attack', target });
+      }
+    }
+  }
+  send(encounter.plan === 'rest' ? 'Resolve rest' : 'End turn', { type: 'encounter-end' });
 }
 function showSession({ view, message }: { view: View | null; message?: string }) {
   sharedView = view;
@@ -280,6 +360,12 @@ function showSession({ view, message }: { view: View | null; message?: string })
   figures.forEach((figure, index) => { figure.at = view.positions[index]; });
   if (selected !== undefined) activeHex = figures[selected].at;
   updateSelection();
+  if (view.encounter) {
+    showEncounter(view, view.encounter);
+    if (message) note(message);
+    render();
+    return;
+  }
   note(`Revision ${view.revision} · ${view.ready.filter(Boolean).length}/3 ready`);
   if (view.ownPlan) note(`Your card: ${view.ownPlan}`);
   else if (!view.choice && !view.outcome) {
@@ -289,7 +375,7 @@ function showSession({ view, message }: { view: View | null; message?: string })
   if (hosting && view.ready.every(Boolean) && !view.choice && !view.outcome) {
     send('Ask seat 2 for a target', { type: 'open', seat: 1 });
   }
-  const seat = hosting ? 0 : Number(joining?.split('.')[1]);
+  const seat = currentSeat();
   if (view.choice) {
     const { id, draw } = view.choice;
     note(`Seat ${view.choice.seat + 1} chooses · Modifier ${draw >= 0 ? '+' : ''}${draw}`);
@@ -305,13 +391,19 @@ function showSession({ view, message }: { view: View | null; message?: string })
 if (hosting || joining) {
   showSession({ view: sharedView });
   try {
-    session = hosting ? startHost(hosting, showSession) : joinGuest(joining!, showSession);
+    session = hosting ? startHost(hosting, showSession, encounterMode) : joinGuest(joining!, showSession);
     // BroadcastChannel links close on navigation; the browser releases the host lock.
     window.addEventListener('pagehide', () => session?.close(), { once: true });
   } catch (error) {
     showSession({ view: null, message: error instanceof Error ? error.message : 'Could not join.' });
   }
 } else if (location.protocol !== 'file:') {
+  control('Play The Salt Vault', () => {
+    const url = new URL(location.href);
+    url.searchParams.set('encounter', '1');
+    url.hash = 'host=' + roomCode();
+    location.assign(url);
+  });
   control('Host a local table', () => {
     location.hash = 'host=' + roomCode();
     location.reload();

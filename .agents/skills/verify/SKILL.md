@@ -10,3 +10,6 @@ Inspect the browser screenshot separately for legibility and composition.
 
 The session test runs a host and two guests, reconnects during a target
 choice, injects duplicate and stale commands, then restarts the host.
+
+The encounter test plays through victory in three browser tabs, including
+reconnect during an overflow ruling and a rewind that preserves the draw.

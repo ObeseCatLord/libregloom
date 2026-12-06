@@ -28,3 +28,6 @@ h2 { margin: 0 0 12px; font: 400 20px Georgia,serif; }
 #multiplayer:empty { display: none; }
 #multiplayer p { margin: 0; color: #bdb7a9; font-size: .85rem; }
 #multiplayer a { color: #e6b575; font-size: .87rem; }
+#multiplayer label { display: grid; gap: 4px; color: #bdb7a9; font-size: .83rem; }
+#multiplayer select { width: 100%; background: #262b27; color: inherit; border: 1px solid #42483e; padding: 6px; border-radius: 4px; }
+button:disabled { opacity: .55; cursor: default; }

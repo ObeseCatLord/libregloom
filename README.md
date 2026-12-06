@@ -32,3 +32,16 @@ The current transport needs all tabs on the same browser profile and
 origin. A Trystero transport can implement the same link interface for
 remote play. Remote signaling and cross-network connectivity still
 need their own integration test.
+
+## The Salt Vault
+
+Choose **Play The Salt Vault** to host the original three-seat encounter,
+then open both guest seats. Commit two distinct cards. The strike card sets
+initiative, and the stride card sets your movement allowance. Your hero can
+move and strike in either order. Strikes reach three hexes and draw a seeded
+modifier. End the turn to discard the cards. Rest trades the oldest discarded
+card for the rest of that pile and two health.
+
+Overkill opens a table ruling. Assign the excess damage to the other guardian
+or waive it. The host can rewind that ruling immediately, preserving the
+attack and its draw. Defeat both guardians to secure the vault.

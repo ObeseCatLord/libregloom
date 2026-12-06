@@ -17,16 +17,18 @@ export function localLinks(room: string, host: boolean, connected: (link: Link) 
 
   function attach(remote: string, pc: RTCPeerConnection, channel: RTCDataChannel) {
     let callbacks: ReturnType<typeof connected> | undefined;
-    channel.onopen = () => {
-      callbacks = connected({
+    function activate() {
+      callbacks ??= connected({
         send(packet) {
           if (channel.readyState === 'open') channel.send(JSON.stringify(packet));
         },
         close: () => drop(remote, pc),
       });
-    };
+      return callbacks;
+    }
+    channel.onopen = activate;
     channel.onmessage = event => {
-      try { callbacks?.receive(JSON.parse(event.data)); } catch (error) { console.warn(error); }
+      try { activate().receive(JSON.parse(event.data)); } catch (error) { console.warn(error); }
     };
     channel.onclose = () => {
       drop(remote, pc);
