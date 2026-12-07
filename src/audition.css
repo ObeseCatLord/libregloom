@@ -80,13 +80,13 @@ body.campaign .title.hud-panel {
 body.campaign .brand-shard { width: 22px; height: 24px; display: block; flex-shrink: 0; }
 body.campaign .title h1 {
   font-size: 17px;
-  line-height: 1.1;
-  letter-spacing: 0.7px;
+  line-height: 1.15;
+  letter-spacing: 0.03em;
 }
 body.campaign .title p {
   font-size: 10px;
   letter-spacing: 0.5px;
-  color: var(--copper-end);
+  color: var(--brass-end);
   margin: 3px 0 0;
 }
 
@@ -125,7 +125,7 @@ body.campaign aside.campaign-hud {
   text-transform: uppercase;
   text-decoration: none;
 }
-.tool-pill:hover { border-color: var(--copper-outline); color: var(--ink-primary); }
+.tool-pill:hover { border-color: var(--brass-outline); color: var(--ink-primary); }
 
 .campaign .hover {
   position: fixed;
@@ -151,18 +151,18 @@ body.campaign aside.campaign-hud {
   text-transform: none;
   font-size: 12px;
   color: var(--ink-primary);
-  cursor: pointer;
+  cursor: var(--cursor-gauntlet);
 }
 .campaign aside label.check input { width: auto; }
 .campaign #monster-panel summary,
 .campaign #party details summary {
-  cursor: pointer;
+  cursor: var(--cursor-gauntlet);
   padding: 4px 0;
   font-family: var(--font-mono);
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.4px;
-  color: var(--copper-end);
+  color: var(--brass-end);
 }
 .campaign #monster-list, .campaign .hand {
   font-size: 11px;

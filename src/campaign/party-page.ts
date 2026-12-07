@@ -12,6 +12,7 @@ import {
 } from './state';
 import { exportFile, hostCampaign, importFile, joinCampaign, loadJournal, type CampaignView } from './store';
 import { heroCrestSvg } from '../ui/crests';
+import { formatAbilityRow } from '../ui-tokens';
 import '../style.css';
 import './party.css';
 
@@ -252,7 +253,7 @@ function cardFace(card: ImportedCard, opts: { chosen?: boolean; onclick?: () => 
       h('span', { class: 'half-tag' }, tag),
       lost ? h('span', { class: 'lost-mark' }, 'Lost') : null,
     ),
-    ...rows.map(r => h('p', {}, r)));
+    ...rows.map(r => h('p', {}, ...formatAbilityRow(r))));
   const body = [
     h('header', {}, h('strong', {}, card.name), h('span', { class: 'meta' }, `L${card.level} · ${card.initiative}`)),
     h('div', { class: 'card-halves' },
@@ -377,7 +378,7 @@ function itemSection(m: Member) {
       h('thead', {}, h('tr', {}, h('th', {}, 'Slot'), h('th', {}, 'Item'), h('th', {}, 'Use'), h('th', {}, 'Eq'), h('th', {}, ''))),
       h('tbody', {}, ...owned.map(i => h('tr', { 'data-item': i.id },
         h('td', {}, h('span', { class: 'slot-badge' }, slotName[i.slot] ?? i.slot)),
-        h('td', {}, h('strong', {}, i.name), h('small', { class: 'muted' }, ` #${i.id} · ${i.cost}g`), h('p', {}, i.rows.join(' '))),
+        h('td', {}, h('strong', {}, i.name), h('small', { class: 'muted' }, ` #${i.id} · ${i.cost}g`), h('p', {}, ...formatAbilityRow(i.rows.join(' ')))),
         h('td', {}, i.usage),
         h('td', {}, h('input', { type: 'checkbox', checked: m.equipped.includes(i.id), 'aria-label': `Equip ${i.name}`,
           onchange: (e: Event) => submit({ type: 'equip', member: m.id, item: i.id, on: (e.target as HTMLInputElement).checked }) })),

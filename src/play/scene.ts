@@ -13,9 +13,9 @@ type Figures = PlayView['figures'];
 export type Pick = { figure?: string; hex?: Hex; prop?: string };
 
 const markGeometry = new T.RingGeometry(.66, .8, 40);
-const actorMark = new T.MeshBasicMaterial({ color: '#d77757', side: T.DoubleSide, transparent: true, opacity: .95 });
-const targetMark = new T.MeshBasicMaterial({ color: '#ff6a55', side: T.DoubleSide, transparent: true, opacity: .95 });
-const hintMaterial = new T.MeshBasicMaterial({ color: '#58b981', transparent: true, opacity: .28, depthWrite: false });
+const actorMark = new T.MeshBasicMaterial({ color: '#c9a24d', side: T.DoubleSide, transparent: true, opacity: .95 });
+const targetMark = new T.MeshBasicMaterial({ color: '#d94f63', side: T.DoubleSide, transparent: true, opacity: .95 });
+const hintMaterial = new T.MeshBasicMaterial({ color: '#4ec98f', transparent: true, opacity: .28, depthWrite: false });
 const hintGeometry = new T.CircleGeometry(.8, 6);
 
 function plateKey(f: FigureView, selected: boolean) {
@@ -31,11 +31,11 @@ function unitPlate(f: FigureView, selected: boolean) {
     ? f.name.replace(new RegExp(`\\s*#?${f.standee}$`), '').trim()
     : f.name;
   const nameText = (f.kind === 'monster'
-    ? `${baseName.toUpperCase()} #${f.standee}${isElite ? '★' : ''}`
-    : baseName.toUpperCase());
+    ? `${baseName} #${f.standee}${isElite ? '★' : ''}`
+    : baseName);
   const hpText = `${f.hp}/${f.maxHp}`;
 
-  const nameFont = '700 22px "Chakra Petch", system-ui, sans-serif';
+  const nameFont = '600 22px "Cinzel", Georgia, serif';
   const hpFont = '500 20px "Roboto Mono", monospace';
   const condFont = '700 16px "Roboto Mono", monospace';
 
@@ -60,27 +60,27 @@ function unitPlate(f: FigureView, selected: boolean) {
   canvas.width = w;
   canvas.height = h;
 
-  // Obsidian plate background
-  ctx.fillStyle = 'rgba(5, 4, 6, 0.92)';
+  // Forged-slate plate background
+  ctx.fillStyle = 'rgba(10, 14, 20, 0.92)';
   ctx.beginPath();
   ctx.roundRect(2, 2, w - 4, h - 4, 8);
   ctx.fill();
 
   // Inner subtle frame
-  ctx.strokeStyle = '#171113';
+  ctx.strokeStyle = '#161c24';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.roundRect(4, 4, w - 8, h - 8, 6);
   ctx.stroke();
 
-  // Outer border (hero sage, normal obsidian-gray, elite gold, selected ember)
+  // Outer border (hero jade, normal iron-slate, elite gold, selected brass)
   ctx.strokeStyle = selected
-    ? '#d77757'
+    ? '#d8b45c'
     : isElite
-      ? 'rgba(217, 183, 41, 0.78)'
+      ? 'rgba(245, 211, 102, 0.65)'
       : isHero
-        ? 'rgba(88, 185, 129, 0.45)'
-        : '#322629';
+        ? 'rgba(78, 201, 143, 0.45)'
+        : '#222a36';
   ctx.lineWidth = selected ? 3 : 2;
   ctx.beginPath();
   ctx.roundRect(2, 2, w - 4, h - 4, 8);
@@ -88,13 +88,13 @@ function unitPlate(f: FigureView, selected: boolean) {
 
   // Name & HP text
   ctx.font = nameFont;
-  ctx.fillStyle = isElite ? '#f3d567' : '#f7f6f7';
+  ctx.fillStyle = isElite ? '#f5d366' : '#eef1f6';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.fillText(nameText, padX, 24);
 
   ctx.font = hpFont;
-  ctx.fillStyle = '#999195';
+  ctx.fillStyle = '#9aa4b4';
   ctx.textAlign = 'right';
   ctx.fillText(hpText, w - padX, 24);
 
@@ -103,7 +103,7 @@ function unitPlate(f: FigureView, selected: boolean) {
   const barY = 42;
   const barW = w - padX * 2;
   const barH = 8;
-  ctx.fillStyle = '#171113';
+  ctx.fillStyle = '#161c24';
   ctx.beginPath();
   ctx.roundRect(barX, barY, barW, barH, 4);
   ctx.fill();
@@ -113,14 +113,14 @@ function unitPlate(f: FigureView, selected: boolean) {
   if (ratio > 0) {
     const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
     if (isHero) {
-      grad.addColorStop(0, '#3e9364');
-      grad.addColorStop(1, '#58b981');
+      grad.addColorStop(0, '#2c7a56');
+      grad.addColorStop(1, '#4ec98f');
     } else if (isElite) {
-      grad.addColorStop(0, '#b88a1e');
-      grad.addColorStop(1, '#d9b729');
+      grad.addColorStop(0, '#b58c1f');
+      grad.addColorStop(1, '#f5d366');
     } else {
-      grad.addColorStop(0, '#923452');
-      grad.addColorStop(1, '#d46d4e');
+      grad.addColorStop(0, '#8c2838');
+      grad.addColorStop(1, '#d94f63');
     }
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -139,14 +139,14 @@ function unitPlate(f: FigureView, selected: boolean) {
       const label = c.toUpperCase();
       const tw = Math.ceil(ctx.measureText(label).width);
       const cw = tw + 12;
-      ctx.fillStyle = 'rgba(212, 109, 78, 0.22)';
-      ctx.strokeStyle = 'rgba(212, 109, 78, 0.65)';
+      ctx.fillStyle = 'rgba(201, 162, 77, 0.18)';
+      ctx.strokeStyle = 'rgba(201, 162, 77, 0.58)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.roundRect(cx, cy, cw, 22, 4);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#f9e6dd';
+      ctx.fillStyle = '#f3e4bc';
       ctx.fillText(label, cx + 6, cy + 12);
       cx += cw + 6;
     }
@@ -184,8 +184,8 @@ export class PlayScene {
 
   constructor(private readonly stage: HTMLElement) {
     const { renderer, scene, camera } = this;
-    scene.background = new T.Color('#070506');
-    scene.fog = new T.FogExp2('#070506', .014);
+    scene.background = new T.Color('#080b10');
+    scene.fog = new T.FogExp2('#080b10', .014);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.35;

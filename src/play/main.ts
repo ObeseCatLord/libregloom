@@ -8,6 +8,7 @@ import { conditionNames, createRules, elementNames, type Action, type CardFace, 
 import { PlayScene, type Pick } from './scene';
 import { loadParty } from '../campaign/api';
 import { ELEMENT_SVG, heroCrestSvg } from '../ui/crests';
+import { formatAbilityRow } from '../ui-tokens';
 import '../style.css';
 import './play.css';
 
@@ -568,7 +569,7 @@ function showMonsters(v: PlayView) {
     ...v.monsterClasses.map(m => h('div', { className: 'monster-class' },
       h('h3', {}, m.name, m.card ? h('span', { className: 'init', textContent: ` · ${m.card.initiative}` }) : null),
       h('p', { className: 'help', textContent: `${m.hasNormal ? `Normal: ${m.normal}` : ''}${m.hasElite ? `${m.hasNormal ? ' | ' : ''}Elite: ${m.elite}` : ''}` }),
-      m.card ? h('ul', { className: 'card-lines' }, ...m.card.lines.map(l => h('li', { textContent: l }))) : h('p', { className: 'help', textContent: `Deck ${m.draw} cards · discard ${m.discard}` }))),
+      m.card ? h('ul', { className: 'card-lines' }, ...m.card.lines.map(l => h('li', {}, formatAbilityRow(l)))) : h('p', { className: 'help', textContent: `Deck ${m.draw} cards · discard ${m.discard}` }))),
     h('p', { className: 'help', textContent: `${v.figures.filter(f => f.kind === 'monster').length} monsters on the board${v.hiddenMonsters ? `, ${v.hiddenMonsters} behind closed doors` : ''} · monster level ${v.level} · monster modifiers ${v.monsterModifiers.draw} left` }),
   );
 }
@@ -592,7 +593,7 @@ function faceEl(card: CardFace, opts: { pick?: () => void; picked?: boolean; lea
         x.lost ? h('span', { className: 'card-icon-badge lost', textContent: 'Lost' }) : null,
         x.active ? h('span', { className: 'card-icon-badge persist', textContent: x.active.toLowerCase() }) : null,
       ),
-      ...x.rows.map(r => h('div', { textContent: r })),
+      ...x.rows.map(r => h('div', { className: 'ability-row' }, formatAbilityRow(r))),
       opts.halves?.(which) ?? null);
   };
   const badge = opts.lead

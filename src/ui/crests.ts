@@ -1,10 +1,10 @@
 // Inline SVG marks, class crests, elemental orbs, and toolbar icons.
 
 export const BRAND_SHARD_SVG = `<svg class="brand-shard" viewBox="0 0 36 40" fill="none" aria-hidden="true">
-  <polygon points="18,2 8,14 14,38 18,34" fill="#d8d4d6"/>
-  <polygon points="18,2 28,14 22,38 18,34" fill="#8b8488"/>
-  <polygon points="18,2 30,16 25,33 18,34" fill="#d46d4e" fill-opacity="0.78"/>
-  <polygon points="18,2 14,16 18,34" fill="#f7f6f7" fill-opacity="0.35"/>
+  <polygon points="18,2 8,14 14,38 18,34" fill="#cfd6e0"/>
+  <polygon points="18,2 28,14 22,38 18,34" fill="#6b778a"/>
+  <polygon points="18,2 30,16 25,33 18,34" fill="#c9a24d" fill-opacity="0.85"/>
+  <polygon points="18,2 14,16 18,34" fill="#eef1f6" fill-opacity="0.4"/>
 </svg>`;
 
 export const ELEMENT_SVG: Record<string, string> = {
@@ -34,62 +34,62 @@ interface CrestSpec {
 
 const CRESTS: Record<string, CrestSpec> = {
   tinkerer: {
-    accent: '#58b981',
-    glow: 'rgba(88, 185, 129, 0.28)',
+    accent: '#4ec98f',
+    glow: 'rgba(78, 201, 143, 0.24)',
     // Alchemical gear + cog
     path: `<circle cx="24" cy="24" r="6" stroke="currentColor" stroke-width="2.2"/><path d="M24 9v4M24 35v4M9 24h4M35 24h4M13.4 13.4l2.8 2.8M31.8 31.8l2.8 2.8M34.6 13.4l-2.8 2.8M16.2 31.8l-2.8 2.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="24" cy="24" r="2.2" fill="currentColor"/>`,
   },
   brute: {
-    accent: '#d77757',
-    glow: 'rgba(215, 119, 87, 0.3)',
+    accent: '#c9a24d',
+    glow: 'rgba(201, 162, 77, 0.26)',
     // Horned helm / shield crest
     path: `<path d="M11 14c0 6 3 10 13 10s13-4 13-10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M15 22l2 14 7 4 7-4 2-14" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M24 24v16" stroke="currentColor" stroke-width="1.8"/>`,
   },
   hatchet: {
-    accent: '#387fc4',
-    glow: 'rgba(56, 127, 196, 0.3)',
+    accent: '#4a90d9',
+    glow: 'rgba(74, 144, 217, 0.26)',
     // Throwing axe
     path: `<path d="M14 35L32 13" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M22 13c5-2 10 0 13 5-5 2-9 2-12 0z" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M15 15l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
   },
   scoundrel: {
-    accent: '#b44265',
-    glow: 'rgba(180, 66, 101, 0.3)',
+    accent: '#d94f63',
+    glow: 'rgba(217, 79, 99, 0.26)',
     // Crossed daggers
     path: `<path d="M13 35L34 14M35 35L14 14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M14 28l6 6M34 28l-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>`,
   },
   mindthief: {
-    accent: '#8760c5',
-    glow: 'rgba(135, 96, 197, 0.3)',
+    accent: '#9370db',
+    glow: 'rgba(147, 112, 219, 0.26)',
     // Psychic eye / crown
     path: `<path d="M10 24c4-7 24-7 28 0-4 7-24 7-28 0z" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/><circle cx="24" cy="24" r="4.2" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="2"/><path d="M24 10v4M17 12l2 3M31 12l-2 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
   },
   spellweaver: {
-    accent: '#c56cd6',
-    glow: 'rgba(197, 108, 214, 0.28)',
+    accent: '#b882e0',
+    glow: 'rgba(184, 130, 224, 0.25)',
     // Arcane diamond star
     path: `<polygon points="24,8 30,18 40,24 30,30 24,40 18,30 8,24 18,18" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="24" cy="24" r="3" fill="currentColor"/>`,
   },
   cragheart: {
-    accent: '#9bc066',
-    glow: 'rgba(155, 192, 102, 0.28)',
+    accent: '#8cb86a',
+    glow: 'rgba(140, 184, 106, 0.24)',
     // Cracked monolith
     path: `<polygon points="24,9 36,16 36,32 24,39 12,32 12,16" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M24 9l-3 11 5 4-4 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
   },
   redguard: {
-    accent: '#d46d4e',
-    glow: 'rgba(212, 109, 78, 0.3)',
+    accent: '#cf6a48',
+    glow: 'rgba(207, 106, 72, 0.26)',
     // Scimitar shield
     path: `<path d="M24 9l12 5v10c0 7-5 12-12 15-7-3-12-8-12-15V14l12-5z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/><path d="M18 24h12M24 18v12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
   },
   demolitionist: {
-    accent: '#d9b729',
-    glow: 'rgba(217, 183, 41, 0.3)',
+    accent: '#e0b83c',
+    glow: 'rgba(224, 184, 60, 0.26)',
     // Sparked orb
     path: `<circle cx="23" cy="27" r="9" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2.2"/><path d="M29 19l5-5M34 11v4M37 14h-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
   },
   voidwarden: {
-    accent: '#a9b4c2',
-    glow: 'rgba(169, 180, 194, 0.28)',
+    accent: '#a9b8cc',
+    glow: 'rgba(169, 184, 204, 0.24)',
     // Crescent lantern
     path: `<path d="M28 11a12 12 0 1 0 9 19 10 10 0 1 1-9-19z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/><circle cx="30" cy="18" r="2" fill="currentColor"/>`,
   },
@@ -98,14 +98,14 @@ const CRESTS: Record<string, CrestSpec> = {
 export function heroCrestSvg(classId: string): string {
   const key = classId.replace(/ID$/i, '').replace(/[^a-z]/gi, '').toLowerCase();
   const spec = CRESTS[key] ?? {
-    accent: '#d77757',
-    glow: 'rgba(215, 119, 87, 0.26)',
+    accent: '#c9a24d',
+    glow: 'rgba(201, 162, 77, 0.24)',
     path: `<polygon points="24,10 36,24 24,38 12,24" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="24" cy="24" r="3" fill="currentColor"/>`,
   };
   return `<svg class="crest-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true" style="color:${spec.accent}">
-    <rect width="48" height="48" fill="#0d090b"/>
+    <rect width="48" height="48" fill="#0a0e14"/>
     <circle cx="24" cy="24" r="20" fill="${spec.glow}"/>
-    <polygon points="24,4 42,14 42,34 24,44 6,34 6,14" stroke="#2a2023" stroke-width="1.2" fill="none"/>
+    <polygon points="24,4 42,14 42,34 24,44 6,34 6,14" stroke="#222a36" stroke-width="1.2" fill="none"/>
     ${spec.path}
   </svg>`;
 }

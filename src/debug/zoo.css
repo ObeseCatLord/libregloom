@@ -1,4 +1,4 @@
-/* Sandbox table and rules zoo. Cohesive obsidian/ember tactical system. */
+/* Sandbox table and rules zoo. Cohesive forged-slate & burnished-brass tactical system. */
 .zoo-page main { grid-template-columns: minmax(0, 1fr) 308px; }
 .zoo-table { display: grid; grid-template-rows: auto minmax(360px, 1fr) auto; height: calc(100svh - 54px); min-height: 640px; }
 .zoo-top {
@@ -11,14 +11,14 @@
   border-bottom: 1px solid var(--border-panel);
 }
 .zoo-head { min-width: 0; max-width: 620px; }
-.zoo-kicker { margin: 0 0 4px; color: var(--copper-end); font-family: var(--font-mono); text-transform: uppercase; letter-spacing: 0.14em; font-size: 10px; font-weight: 500; }
+.zoo-kicker { margin: 0 0 4px; color: var(--brass-end); font-family: var(--font-mono); text-transform: uppercase; letter-spacing: 0.14em; font-size: 10px; font-weight: 500; }
 .zoo-head h1 { font-size: clamp(18px, 2.2vw, 24px); }
 .zoo-look {
   margin: 6px 0 0;
   padding: 6px 10px;
   background: var(--panel-inset);
   border: 1px solid var(--border-inset);
-  border-left: 2px solid var(--copper-end);
+  border-left: 2px solid var(--brass-end);
   border-radius: 3px;
   color: var(--ink-secondary);
   font-size: 12px;
@@ -28,7 +28,7 @@
 .zoo-board { position: relative; min-height: 0; overflow: hidden; }
 .zoo-board .controls { bottom: 12px; left: 12px; z-index: 2; }
 .zoo-board .controls button { background: var(--panel-face); }
-body.gm-on .zoo-board { box-shadow: inset 0 0 0 2px var(--copper-accent); }
+body.gm-on .zoo-board { box-shadow: inset 0 0 0 2px var(--brass-accent); }
 body.gm-on .zoo-board::after {
   content: 'GM MODE';
   position: absolute;
@@ -37,7 +37,7 @@ body.gm-on .zoo-board::after {
   left: 12px;
   padding: 3px 8px;
   border-radius: 3px;
-  background: var(--copper-accent);
+  background: var(--brass-accent);
   color: var(--ink-dark);
   font-family: var(--font-mono);
   font-size: 10px;
@@ -59,25 +59,25 @@ body.gm-on .zoo-board::after {
   background: var(--panel-inset);
   font-family: var(--font-display);
   font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  cursor: pointer;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: var(--cursor-gauntlet);
 }
 .zoo-turn b {
   min-width: 22px;
   padding: 1px 4px;
   border-radius: 3px;
-  background: #171113;
-  color: var(--copper-end);
+  background: #141922;
+  color: var(--brass-end);
   font-family: var(--font-mono);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .zoo-turn .dot { margin: 0; }
-.zoo-turn.monster b { background: #241418; }
-.zoo-turn.tie { border-color: var(--copper-outline); }
-.zoo-turn em { color: var(--copper-end); font-style: normal; font-family: var(--font-mono); font-size: 9px; }
-.zoo-turn.current { border-color: var(--copper-end); background: rgba(215, 119, 87, 0.14); }
+.zoo-turn.monster b { background: #1c1620; }
+.zoo-turn.tie { border-color: var(--brass-outline); }
+.zoo-turn em { color: var(--brass-end); font-style: normal; font-family: var(--font-mono); font-size: 9px; }
+.zoo-turn.current { border-color: var(--brass-end); background: rgba(201, 162, 77, 0.14); }
 
 #zoo-elements { display: flex; gap: 4px; }
 .zoo-element {
@@ -124,12 +124,17 @@ body.gm-on .zoo-board::after {
 .zoo-notes .ok::marker { color: var(--el-earth); }
 .zoo-notes .blocked { color: var(--ink-muted); }
 .zoo-notes .blocked::marker { color: var(--el-crimson); }
-.zoo-extras { display: grid; gap: 3px; margin: 0 0 8px; font-size: 11px; color: var(--copper-end); }
+.zoo-extras { display: grid; gap: 3px; margin: 0 0 8px; font-size: 11px; color: var(--brass-end); }
 .zoo-rotate { display: flex; gap: 6px; margin-bottom: 8px; }
 .zoo-rotate button { padding: 3px 9px; font-size: 11px; }
 .zoo-preview-actions { display: flex; gap: 6px; justify-content: flex-end; }
-button.primary:enabled { background: var(--btn-fill); border-color: var(--btn-fill); color: var(--ink-dark); font-weight: 700; }
-button.danger { border-color: var(--el-crimson); color: #f4a8be; }
+button.primary:enabled {
+  background: linear-gradient(180deg, #e0be68 0%, #c9a24d 100%);
+  border-color: #f0d78c;
+  color: var(--ink-dark);
+  font-weight: 700;
+}
+button.danger { border-color: var(--el-crimson); color: #f3a6b2; }
 .zoo-hint { color: var(--ink-muted); font-size: 11px !important; margin: 6px 0 0 !important; }
 
 /* Card zones */
@@ -148,7 +153,7 @@ button.danger { border-color: var(--el-crimson); color: #f4a8be; }
 .zoo-zone:not(.hand) .zoo-cards { flex-direction: column; flex-wrap: nowrap; }
 .zoo-zone h3 { margin: 0 0 6px; font: 500 10px/1 var(--font-mono); text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-secondary); }
 .zoo-zone h3 span { display: inline-block; min-width: 16px; padding: 1px 5px; border-radius: 3px; background: var(--panel-inset); border: 1px solid var(--border-inset); color: var(--ink-primary); text-align: center; }
-.zoo-zone.lost h3 { color: #f4a8be; }
+.zoo-zone.lost h3 { color: #f3a6b2; }
 .zoo-zone.active h3 { color: var(--el-earth); }
 .zoo-cards { display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
 .zoo-card * { box-sizing: border-box; min-width: 0; }
@@ -160,23 +165,23 @@ button.danger { border-color: var(--el-crimson); color: #f4a8be; }
   border: 1px solid var(--border-panel);
   box-shadow: inset 0 0 0 1px var(--border-inner);
   border-radius: 5px;
-  background: rgba(6, 4, 6, 0.96);
+  background: rgba(10, 14, 20, 0.96);
   font-size: 11px;
 }
 .zoo-zone.discard .zoo-card, .zoo-zone.lost .zoo-card { width: 132px; opacity: 0.85; }
-.zoo-zone.lost .zoo-card { border-color: rgba(180, 66, 101, 0.55); }
-.zoo-zone.active .zoo-card { border-color: rgba(88, 185, 129, 0.55); }
+.zoo-zone.lost .zoo-card { border-color: rgba(217, 79, 99, 0.55); }
+.zoo-zone.active .zoo-card { border-color: rgba(78, 201, 143, 0.55); }
 .zoo-card > header { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
-.zoo-card strong { font: 600 11px/1.1 var(--font-display); text-transform: uppercase; color: var(--ink-primary); }
-.zoo-card .init { padding: 0 4px; border-radius: 3px; background: var(--panel-inset); border: 1px solid var(--border-inset); color: var(--copper-end); font-family: var(--font-mono); font-size: 10px; }
+.zoo-card strong { font: 600 11px/1.15 var(--font-display); letter-spacing: 0.02em; color: var(--ink-primary); }
+.zoo-card .init { padding: 0 4px; border-radius: 3px; background: var(--panel-inset); border: 1px solid var(--border-inset); color: var(--brass-end); font-family: var(--font-mono); font-size: 10px; }
 .zoo-card-text { margin: 0; color: var(--ink-secondary); line-height: 1.3; }
 .zoo-half { display: grid; gap: 2px; padding: 4px 5px; text-align: left; font-size: 10px; line-height: 1.3; color: var(--ink-primary); background: var(--panel-inset); border: 1px solid var(--border-inset); border-radius: 3px; }
 .zoo-half:disabled { opacity: 1; cursor: default; color: var(--ink-secondary); }
 .zoo-card.active-top .zoo-half.top, .zoo-card.active-bottom .zoo-half.bottom { border-color: var(--el-earth); color: var(--ink-primary); }
 .zoo-tags { display: flex; gap: 4px; }
 .zoo-tags i { font-style: normal; font-family: var(--font-mono); font-size: 8px; text-transform: uppercase; letter-spacing: 0.06em; padding: 0 4px; border-radius: 2px; }
-.zoo-tags .lost { background: rgba(180, 66, 101, 0.22); border: 1px solid rgba(180, 66, 101, 0.55); color: #f4a8be; }
-.zoo-tags .persistent { background: rgba(56, 127, 196, 0.22); border: 1px solid rgba(56, 127, 196, 0.55); color: #9ecbf5; }
+.zoo-tags .lost { background: rgba(217, 79, 99, 0.20); border: 1px solid rgba(217, 79, 99, 0.58); color: #f3a6b2; }
+.zoo-tags .persistent { background: rgba(74, 144, 217, 0.20); border: 1px solid rgba(74, 144, 217, 0.58); color: #9ecbf5; }
 .zoo-uses { display: flex; align-items: center; gap: 3px; }
 .zoo-uses i { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--el-earth); }
 .zoo-uses i.left { background: var(--el-earth); }
@@ -188,15 +193,15 @@ button.danger { border-color: var(--el-crimson); color: #f4a8be; }
 .zoo-side h2 { margin: 0 0 4px; }
 .zoo-side h3 { margin: 4px 0 6px; font: 500 10px/1 var(--font-mono); text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-muted); }
 .zoo-gm { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--border-inner); }
-.zoo-switch { display: flex; gap: 6px; align-items: center; font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; }
-#zoo-round { margin-left: auto; color: var(--copper-end); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.zoo-switch { display: flex; gap: 6px; align-items: center; font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; cursor: var(--cursor-gauntlet); }
+#zoo-round { margin-left: auto; color: var(--brass-end); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 #zoo-status { margin: 0; min-height: 1em; color: var(--ink-secondary); font-size: 11px; }
 #zoo-status:empty { display: none; }
-#zoo-status.error { color: #f4a8be; }
+#zoo-status.error { color: #f3a6b2; }
 .zoo-kind { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 0 0 8px; color: var(--ink-secondary); font-size: 11px; }
 .zoo-badge { padding: 1px 6px; border-radius: 3px; background: var(--panel-inset); border: 1px solid var(--border-inset); color: var(--ink-primary); font-family: var(--font-mono); font-size: 10px; }
-.zoo-badge.exhausted, .zoo-badge.defeated { background: rgba(180, 66, 101, 0.22); border-color: rgba(180, 66, 101, 0.55); color: #f4a8be; }
-.zoo-badge.flying { background: rgba(56, 127, 196, 0.22); border-color: rgba(56, 127, 196, 0.55); }
+.zoo-badge.exhausted, .zoo-badge.defeated { background: rgba(217, 79, 99, 0.20); border-color: rgba(217, 79, 99, 0.58); color: #f3a6b2; }
+.zoo-badge.flying { background: rgba(74, 144, 217, 0.20); border-color: rgba(74, 144, 217, 0.58); }
 .zoo-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .zoo-row.wrap { flex-wrap: wrap; }
 .zoo-row button { padding: 4px 9px; font-size: 11px; }
@@ -210,7 +215,7 @@ button.danger { border-color: var(--el-crimson); color: #f4a8be; }
 .zoo-field input[type="number"], .zoo-side input:not([type]), .zoo-side select, .zoo-inline input { font-size: 11px; padding: 3px 5px; min-width: 0; }
 .zoo-tools { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; margin-bottom: 6px; }
 .zoo-tools button { padding: 4px 6px; font-size: 10px; text-transform: uppercase; }
-.zoo-tools button.active { border-color: var(--copper-end); background: rgba(215, 119, 87, 0.14); }
+.zoo-tools button.active { border-color: var(--brass-end); background: rgba(201, 162, 77, 0.14); }
 #zoo-amount { width: 56px; }
 .zoo-inline { display: inline-flex; gap: 4px; }
 .zoo-inline input { width: 42px; }
@@ -222,11 +227,11 @@ button.danger { border-color: var(--el-crimson); color: #f4a8be; }
 #zoo-save form { display: grid; gap: 6px; margin-top: 8px; font-size: 11px; }
 #zoo-save label { display: grid; gap: 3px; }
 #zoo-saved { margin: 6px 0 0; padding-left: 16px; font-size: 11px; }
-#zoo-saved a { color: var(--copper-end); }
+#zoo-saved a { color: var(--brass-end); }
 #zoo-saved:empty { display: none; }
 .zoo-side #multiplayer { margin-top: 0; }
 
-/* Figure labels over the board (matching obsidian floating unit plates) */
+/* Figure labels over the board (matching forged-slate floating unit plates) */
 .zoo-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .zoo-label {
   position: absolute;
@@ -236,27 +241,27 @@ button.danger { border-color: var(--el-crimson); color: #f4a8be; }
   gap: 3px;
   padding: 4px 7px 5px;
   border-radius: 4px;
-  background: rgba(5, 4, 6, 0.92);
+  background: rgba(10, 14, 20, 0.92);
   border: 1px solid var(--border-panel);
   box-shadow: inset 0 0 0 1px var(--border-inner), 0 8px 18px rgba(0, 0, 0, 0.72);
   font-size: 11px;
   line-height: 1.15;
   white-space: nowrap;
   pointer-events: auto;
-  cursor: pointer;
+  cursor: var(--cursor-gauntlet);
 }
-.zoo-label.selected { border-color: var(--copper-end); box-shadow: inset 0 0 0 1px rgba(215, 119, 87, 0.35), 0 0 18px rgba(215, 119, 87, 0.25); }
-.zoo-label.elite { border-color: rgba(217, 183, 41, 0.72); }
+.zoo-label.selected { border-color: var(--brass-end); box-shadow: inset 0 0 0 1px rgba(216, 180, 92, 0.35), 0 0 18px rgba(201, 162, 77, 0.28); }
+.zoo-label.elite { border-color: rgba(245, 211, 102, 0.65); }
 .zoo-label-head { display: flex; gap: 6px; align-items: baseline; justify-content: space-between; }
-.zoo-label-name { font-family: var(--font-display); font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; border-bottom: 2px solid; }
-.zoo-label.elite .zoo-label-name { color: #f3d567; }
-.zoo-label.elite .zoo-label-name::before { content: '★ '; color: var(--el-light); }
+.zoo-label-name { font-family: var(--font-display); font-weight: 600; letter-spacing: 0.03em; border-bottom: 2px solid; }
+.zoo-label.elite .zoo-label-name { color: var(--gold-end); }
+.zoo-label.elite .zoo-label-name::before { content: '★ '; color: var(--gold-end); }
 .zoo-label-hp { font-family: var(--font-mono); font-size: 10px; font-variant-numeric: tabular-nums; color: var(--ink-secondary); }
 .zoo-label-defense { color: var(--el-ice); font-family: var(--font-mono); font-size: 10px; }
-.zoo-hpbar { height: 4px; background: #171113; border-radius: 2px; overflow: hidden; }
-.zoo-hpbar i { display: block; height: 100%; background: linear-gradient(90deg, #3e9364, #58b981); }
-.zoo-label.monster .zoo-hpbar i { background: linear-gradient(90deg, #923452, #d46d4e); }
-.zoo-label.elite .zoo-hpbar i { background: linear-gradient(90deg, #b88a1e, #d9b729); }
+.zoo-hpbar { height: 4px; background: var(--border-inner); border-radius: 2px; overflow: hidden; }
+.zoo-hpbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--jade-start), var(--jade-end)); }
+.zoo-label.monster .zoo-hpbar i { background: linear-gradient(90deg, var(--crimson-start), var(--crimson-end)); }
+.zoo-label.elite .zoo-hpbar i { background: linear-gradient(90deg, var(--gold-start), var(--gold-end)); }
 .zoo-conditions { display: flex; gap: 3px; flex-wrap: wrap; max-width: 156px; }
 .zoo-conditions.chips .zoo-condition { padding: 1px 4px; border-radius: 2px; background: var(--c); color: var(--ink-dark); font-family: var(--font-mono); font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
 .zoo-conditions.pips .zoo-condition { display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--c); color: var(--ink-dark); font-family: var(--font-mono); font-size: 9px; font-weight: 700; }
@@ -266,15 +271,15 @@ button.danger { border-color: var(--el-crimson); color: #f4a8be; }
 .zoo-index h1 { margin-bottom: 10px; }
 .zoo-index > main > p { max-width: 70ch; color: var(--ink-secondary); line-height: 1.5; }
 .zoo-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px 28px; margin-top: 22px; }
-.zoo-group h2 { font-size: 15px; margin-bottom: 6px; color: var(--copper-end); }
+.zoo-group h2 { font-size: 15px; margin-bottom: 6px; color: var(--brass-end); }
 .zoo-group ul { margin: 0; padding: 0; list-style: none; }
 .zoo-group li { padding: 8px 0; border-top: 1px solid var(--border-inner); }
-.zoo-group a { color: var(--ink-primary); font-family: var(--font-display); font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; text-decoration: none; }
-.zoo-group a:hover { color: var(--copper-end); }
+.zoo-group a { color: var(--ink-primary); font-family: var(--font-display); font-weight: 600; letter-spacing: 0.02em; text-decoration: none; }
+.zoo-group a:hover { color: var(--brass-end); }
 .zoo-group p { margin: 3px 0 0; font-size: 12px; color: var(--ink-secondary); line-height: 1.4; }
 
 /* Compact labels */
-.zoo-label.compact { padding: 2px 5px; gap: 2px; font-size: 10px; background: rgba(5, 4, 6, 0.86); }
+.zoo-label.compact { padding: 2px 5px; gap: 2px; font-size: 10px; background: rgba(10, 14, 20, 0.88); }
 .zoo-label.compact .zoo-label-name { display: none; }
 .zoo-label.compact.selected .zoo-label-name, .zoo-label.compact:hover .zoo-label-name { display: inline; }
 .zoo-label.compact .zoo-hpbar { height: 2px; }
