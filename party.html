@@ -4,39 +4,101 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Libregloom · Party</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600;700&family=Roboto+Mono:wght@400;500;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
 </head>
 <body class="party-page">
-  <header>
-    <a class="wordmark" href="./">◇ Libregloom</a>
-    <nav><a href="./campaign.html">Scenario viewer</a><a href="./">Table</a></nav>
-  </header>
-  <main id="party-main">
-    <aside id="campaign-panel" aria-label="Campaign">
-      <h1 id="campaign-name">Party</h1>
-      <p id="campaign-summary"></p>
-      <p id="party-status" role="status" aria-live="polite"></p>
-      <nav id="members" aria-label="Characters"></nav>
-      <section id="scenario-panel" aria-labelledby="scenario-heading">
-        <h2 id="scenario-heading">Next scenario</h2>
-        <div id="scenario-list"></div>
-        <button id="record-open" type="button">Record an outcome…</button>
-      </section>
-      <details id="log-panel">
-        <summary>Campaign log</summary>
-        <ol id="campaign-log"></ol>
-      </details>
-      <details id="file-panel">
-        <summary>Share and back up</summary>
-        <div id="share"></div>
-        <div class="row">
-          <button id="export" type="button">Export file</button>
-          <label class="file-button">Import file<input id="import" type="file" accept=".json,application/json"></label>
+  <div class="camp-backdrop" aria-hidden="true"></div>
+  <div class="camp-hex-texture" aria-hidden="true"></div>
+
+  <main id="party-main" class="camp-shell">
+    <!-- 1. TOP CAMPAIGN & ROSTER BAR -->
+    <header id="campaign-panel" class="hud-panel top-campaign-bar" aria-label="Campaign">
+      <div class="campaign-crest">
+        <a href="./" class="brand-link" title="Libregloom">
+          <svg class="brand-shard" viewBox="0 0 36 40" fill="none" aria-hidden="true">
+            <polygon points="18,2 8,14 14,38 18,34" fill="#d8d4d6"/>
+            <polygon points="18,2 28,14 22,38 18,34" fill="#8b8488"/>
+            <polygon points="18,2 30,16 25,33 18,34" fill="#d46d4e" fill-opacity="0.78"/>
+            <polygon points="18,2 14,16 18,34" fill="#f7f6f7" fill-opacity="0.35"/>
+          </svg>
+        </a>
+        <div class="crest-meta">
+          <div class="crest-title-row">
+            <h1 id="campaign-name" class="crest-title">Party</h1>
+            <span class="crest-tag">Camp</span>
+          </div>
+          <p id="campaign-summary" class="crest-stats"></p>
+          <p id="party-status" role="status" aria-live="polite"></p>
         </div>
-        <button id="reseed" type="button">Start over from the Digital import</button>
-      </details>
-    </aside>
+      </div>
+
+      <nav id="members" class="roster-strip" aria-label="Characters"></nav>
+
+      <div class="top-actions" aria-label="Campaign Actions">
+        <button id="record-open" type="button" class="tool-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          <span>Record an outcome…</span>
+        </button>
+
+        <details id="log-panel" class="top-dropdown">
+          <summary class="tool-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 12 6 12 9 3 15 21 18 12 21 12"/></svg>
+            <span>Log</span>
+          </summary>
+          <div class="camp-drawer-pop">
+            <div class="drawer-pop-head">
+              <div class="panel-eyebrow">Campaign</div>
+              <div class="panel-title">Campaign Log</div>
+            </div>
+            <ol id="campaign-log"></ol>
+          </div>
+        </details>
+
+        <details id="file-panel" class="top-dropdown">
+          <summary class="tool-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Backup</span>
+          </summary>
+          <div class="camp-drawer-pop">
+            <div class="drawer-pop-head">
+              <div class="panel-eyebrow">Sync &amp; File</div>
+              <div class="panel-title">Share &amp; Back Up</div>
+            </div>
+            <div id="share"></div>
+            <div class="row">
+              <button id="export" type="button">Export file</button>
+              <label class="file-button">Import file<input id="import" type="file" accept=".json,application/json"></label>
+            </div>
+            <button id="reseed" type="button" class="quiet">Start over from the Digital import</button>
+          </div>
+        </details>
+
+        <a href="./campaign.html" class="tool-btn" title="Scenario Viewer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+          <span>Scenarios</span>
+        </a>
+        <a href="./" class="tool-btn" title="Open 3D Table">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          <span>Table</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- 2-4. ACTIVE HERO SHEET (Command Strip, Deck & Hand Builder, Perks/Items Split) -->
     <section id="sheet" aria-live="off"></section>
+
+    <!-- 5. NEXT SCENARIO TACTICAL EMBARK STRIP -->
+    <section id="scenario-panel" class="hud-panel embark-strip" aria-labelledby="scenario-heading">
+      <div class="embark-label-block">
+        <div class="embark-eyebrow">Campaign Map</div>
+        <h2 id="scenario-heading" class="embark-heading">Next Scenario</h2>
+      </div>
+      <div id="scenario-list" class="scenario-cards-row"></div>
+    </section>
   </main>
+
   <dialog id="level-dialog" aria-labelledby="level-title"></dialog>
   <dialog id="record-dialog" aria-labelledby="record-title"></dialog>
   <script type="module" src="/src/campaign/party-page.ts"></script>

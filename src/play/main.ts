@@ -7,6 +7,7 @@ import { hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './
 import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type FigureView, type Journal, type PlayView, type SeatMember, type Zone } from './rules';
 import { PlayScene, type Pick } from './scene';
 import { loadParty } from '../campaign/api';
+import { ELEMENT_SVG, heroCrestSvg } from '../ui/crests';
 import '../style.css';
 import './play.css';
 
@@ -22,7 +23,12 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEle
   return el;
 }
 const nodes = (...list: Child[]) => list.filter((c): c is Node | string => c !== null && c !== undefined && c !== false);
-const button = (text: string, onclick: () => void, props: Partial<HTMLButtonElement> & { aria?: Record<string, string> } = {}) => h('button', { textContent: text, onclick, ...props });
+const button = (text: string, onclick: () => void, props: Partial<HTMLButtonElement> & { aria?: Record<string, string> } = {}) => h('button', { type: 'button', textContent: text, onclick, ...props });
+const svgBox = (html: string, className: string) => {
+  const wrap = h('span', { className });
+  wrap.innerHTML = html;
+  return wrap;
+};
 
 const get = browserFetch();
 const stage = $('#stage');
@@ -34,6 +40,28 @@ topView.onclick = () => {
   topView.setAttribute('aria-pressed', String(top));
   scene.setTopView(top);
 };
+
+// Drawer toggles for secondary panels (Decks, Party, Log)
+const drawerIds = ['monsters-panel', 'party-panel', 'history-panel'] as const;
+let openDrawer: string | null = null;
+function setDrawer(id: string | null) {
+  openDrawer = openDrawer === id ? null : id;
+  for (const d of drawerIds) {
+    const el = $(`#${d}`);
+    el.hidden = openDrawer !== d;
+  }
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-drawer]'))) {
+    const active = btn.dataset.drawer === openDrawer;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-expanded', String(active));
+  }
+}
+for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-drawer]'))) {
+  btn.onclick = () => setDrawer(btn.dataset.drawer ?? null);
+}
+for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-close-drawer]'))) {
+  btn.onclick = () => setDrawer(null);
+}
 
 let view: PlayView | null = null;
 let submit: (action: Action) => void = () => {};
@@ -61,8 +89,6 @@ async function lobby() {
   $('#title').textContent = 'Choose a scenario';
   try {
     const { manifest, index, party: imported } = await loadCatalog(get);
-    // The campaign's party (hands, max HP, perk decks) when the party page has
-    // one; otherwise the import's party as Digital saved it.
     const loadout = await loadParty().catch(() => null);
     const party = loadout?.members.length
       ? { campaign: loadout.campaign, members: loadout.members.map((m): SeatMember => ({
@@ -77,6 +103,7 @@ async function lobby() {
       h('input', { type: 'checkbox', checked: true, value: String(i) }), ` ${m.name} · ${m.classId.replace(/ID$/, '')} ${m.level}`));
     const online = h('input', { type: 'checkbox', id: 'online' });
     panel.replaceChildren(
+      h('div', { className: 'insp-eyebrow', textContent: 'Tactical Embark' }),
       h('h2', { textContent: 'Host a scenario' }),
       h('p', { className: 'help', textContent: `Private import · build ${manifest.buildId}${old ? ' · this import is older than the table: run npm run import-digital again' : ''}` }),
       h('label', {}, 'Scenario', select),
@@ -152,7 +179,6 @@ function usedFaces(v: PlayView) {
   const cards = hero.plan.cards;
   return hero.used.map(u => (u.card === 'basic' ? { attack: u.half === 'top' ? 2 : undefined, move: u.half === 'bottom' ? 2 : undefined, range: undefined } : cards.find(c => c.id === u.card)?.[u.half])).filter(Boolean);
 }
-/** Default attack value for the actor: the played card's Attack, or the monster card's. */
 function defaultAttack(v: PlayView, actor: FigureView) {
   if (actor.kind === 'monster' && actor.base) {
     const card = v.monsterClasses.find(c => c.classId === actor.classId)?.card;
@@ -168,7 +194,6 @@ function moveBudget(v: PlayView, actor: FigureView) {
   }
   return [...usedFaces(v)].reverse().find(f => f?.move !== undefined)?.move ?? 0;
 }
-/** Hexes reachable on revealed floor within a move budget, around obstacles and enemies. */
 function reach(v: PlayView, actor: FigureView, budget: number): Hex[] {
   if (!budget) return [];
   const floor = new Set(v.board.rooms.filter(r => r.revealed).flatMap(r => r.tiles.map(hexKey)));
@@ -200,18 +225,29 @@ function reach(v: PlayView, actor: FigureView, budget: number): Hex[] {
 function show(v: PlayView) {
   if (ui.actor && !figureById(v, ui.actor)) ui.actor = undefined;
   if (ui.inspect && !figureById(v, ui.inspect)) ui.inspect = undefined;
-  // Default actor: your character on your turn.
   const turnFig = v.current?.kind === 'hero' ? figureById(v, v.current.id) : undefined;
   if (turnFig && myTurn(v) && (!ui.actor || !onTurn(v, figureById(v, ui.actor)!))) ui.actor = turnFig.id;
   if (v.current?.kind === 'monster' && ui.actor && !onTurn(v, figureById(v, ui.actor)!)) ui.actor = undefined;
   if (v.phase === 'select') ui.zones = {};
+
   document.title = `Libregloom · ${v.title}`;
   $('#title').textContent = v.title;
-  $('#round').textContent = v.result ? `Scenario ${v.result}` : `Round ${v.round} · ${v.phase === 'select' ? 'choose cards' : `${v.current?.name ?? ''}'s turn`}`;
+  $('#goal-line').textContent = v.objectives.win.length ? `Goal: ${v.objectives.win.join('; ')}` : '';
+  const roundEl = $('#round');
+  if (v.result) {
+    roundEl.replaceChildren(`Scenario `, h('span', { textContent: v.result }));
+  } else {
+    roundEl.replaceChildren(`Round ${v.round} · `, h('span', { textContent: v.phase === 'select' ? 'choose cards' : `${v.current?.name ?? ''}'s turn` }));
+  }
+
   const result = $('#result');
   result.hidden = !v.result;
   result.textContent = v.result === 'won' ? 'Scenario won' : v.result === 'lost' ? 'Scenario lost' : '';
   result.className = v.result ?? '';
+
+  $('#elements-wrap').hidden = false;
+  $('#hud-hero-cluster').hidden = false;
+
   showElements(v);
   showOrder(v);
   showSeats(v);
@@ -222,9 +258,11 @@ function show(v: PlayView) {
   showParty(v);
   showTray(v);
   showLog(v);
+
   const actor = figureById(v, ui.actor);
   const budget = actor && onTurn(v, actor) ? moveBudget(v, actor) : 0;
   $('#hint').textContent = actor ? `${actor.label}${budget ? ` · move ${budget}` : ''} · click a hex to move, click an enemy to attack` : '';
+
   stage.dataset.ready = 'loading';
   void scene.show(v, { actor: ui.actor, target: ui.inspect !== ui.actor ? ui.inspect : undefined, reach: actor && canControl(v, actor) ? reach(v, actor, budget) : [] })
     .then(() => { if (view === v) stage.dataset.ready = 'ready'; });
@@ -234,15 +272,24 @@ function showElements(v: PlayView) {
   const states = ['inert', 'waning', 'strong'];
   $('#elements').replaceChildren(...elementNames.map(e => {
     const level = v.elements[e];
-    return button(e, () => submit({ type: 'element', element: e, level: level ? 0 : 2 }), {
-      className: `element ${e} ${states[level]}`, title: `${e}: ${states[level]}. Click to ${level ? 'consume' : 'infuse'}.`,
-      aria: { label: `${e}: ${states[level]}` },
-    });
+    const state = states[level];
+    const btn = h('button', {
+      type: 'button',
+      className: `element ${e} ${state}`,
+      title: `${e}: ${state}. Click to ${level ? 'consume' : 'infuse'}.`,
+      aria: { label: `${e}: ${state}` },
+      onclick: () => submit({ type: 'element', element: e, level: level ? 0 : 2 }),
+    },
+      svgBox(ELEMENT_SVG[e] ?? '', 'el-orb'),
+      h('span', { className: 'el-state-label', textContent: state }),
+    );
+    return btn;
   }));
 }
 
 function showOrder(v: PlayView) {
   const list = $('#order');
+  const wrap = $('#order-wrap');
   list.replaceChildren(...v.order.map((e, i) => {
     const next = v.order[i + 1];
     const swap = next && i > v.order.findIndex(x => x.current) && v.phase === 'turns'
@@ -251,33 +298,33 @@ function showOrder(v: PlayView) {
     return h('li', { className: `${e.kind} ${e.current ? 'current' : ''} ${e.done ? 'done' : ''}` },
       h('span', { className: 'init', textContent: String(e.initiative) }), ` ${e.name}`, swap);
   }));
+  wrap.hidden = !v.order.length;
   list.hidden = !v.order.length;
 }
 
 function showSeats(v: PlayView) {
   const panel = $('#seats');
   const parts: Child[] = [];
-  if (isHost) {
+  if (isHost && v.heroes.length > 1) {
     const links = v.heroes.map((_, i) => i).filter(i => i > 0).map(i => {
       const online = hostCode.split('.').length > 4;
       const invite = seatInvite(hostCode, i, online ? hostIdentity : undefined);
       const ready = !online || hostIdentity;
       const href = `${location.pathname}#seat=${invite}`;
-      return ready ? h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }) : h('span', { textContent: `Seat ${i + 1}: waiting for the relay…` });
+      return ready ? h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }) : h('span', { textContent: `Seat ${i + 1}: waiting…` });
     });
-    parts.push(h('div', { className: 'invites' }, 'Invite: ', ...links.flatMap((l, i) => (i ? [' · ', l] : [l]))));
+    parts.push(h('div', { className: 'invites' }, 'Seats: ', ...links));
   }
   const mine = me(v);
   if (!mine) {
-    parts.push(h('p', { textContent: `You are seat ${v.seat + 1}. Choose your character:` }),
+    parts.push(h('p', { textContent: `Seat ${v.seat + 1} · claim:` }),
       h('div', { className: 'claims' }, ...v.heroes.filter(x => x.seat === null || isHost).map(x => button(`Play ${x.name}`, () => submit({ type: 'claim', hero: x.id }), {
         title: `${x.className} level ${x.level}${x.seat !== null ? ` (seat ${x.seat + 1})` : ''}` }))));
   } else if (isHost && v.heroes.some(x => x.seat === null)) {
-    parts.push(h('p', { className: 'help', textContent: `Waiting for ${v.heroes.filter(x => x.seat === null).map(x => x.name).join(', ')} to be claimed.` }));
+    parts.push(h('p', { textContent: `Unclaimed: ${v.heroes.filter(x => x.seat === null).map(x => x.name).join(', ')}` }));
   }
   if (isHost && v.players > 1) {
-    // The host can hand a character to any seat, e.g. back to a player who reconnected.
-    parts.push(h('details', { className: 'assign' }, h('summary', { textContent: 'Seat assignments' }),
+    parts.push(h('details', { className: 'assign' }, h('summary', { textContent: 'Assign' }),
       ...v.heroes.map(x => {
         const pick = h('select', { aria: { label: `Seat for ${x.name}` } },
           h('option', { value: '', textContent: 'nobody', selected: x.seat === null }),
@@ -307,26 +354,57 @@ function showYou(v: PlayView) {
   const x = me(v);
   if (!x) { panel.replaceChildren(); return; }
   const f = figureById(v, x.id);
+  const modTotal = x.modifiers.draw + x.modifiers.discard.length;
   const zoneList = (name: 'discard' | 'lost' | 'active') => {
     const cards = x[name];
-    return h('details', { className: 'zone' }, h('summary', { textContent: `${name} · ${cards.length}` }),
+    if (!cards.length) return null;
+    return h('details', { className: 'zone' }, h('summary', { textContent: `${name} (${cards.length})` }),
       ...cards.map(c => h('div', { className: 'zone-card' }, h('span', { textContent: `${c.name} (${c.initiative})` }),
         h('select', { aria: { label: `Move ${c.name}` }, onchange: (e: Event) => {
           const to = (e.target as HTMLSelectElement).value as Zone;
           if (to) submit({ type: 'zone', hero: x.id, card: c.id, to, reason: 'manual card move' });
         } } as Partial<HTMLSelectElement>, new Option('move to…', ''), ...(['hand', 'discard', 'lost', 'active'] as Zone[]).filter(z => z !== name).map(z => new Option(z, z))))));
   };
+  const zoneDetails = [zoneList('discard'), zoneList('lost'), zoneList('active')].filter(Boolean) as Node[];
+
   panel.replaceChildren(...nodes(
-    h('h2', {}, `${x.name} `, h('small', { textContent: `${x.className} ${x.level}` })),
-    x.exhausted ? h('p', { className: 'warn', textContent: 'Exhausted' }) : null,
-    f ? h('div', { className: 'statline' }, hpBar(f), conditionChips(f)) : null,
-    h('div', { className: 'statline' },
-      h('span', { textContent: `XP ${x.xp}` }),
-      button('+', () => submit({ type: 'xp', hero: x.id, delta: 1 }), { className: 'mini', aria: { label: 'Gain 1 XP' } }),
-      button('−', () => submit({ type: 'xp', hero: x.id, delta: -1, reason: 'correction' }), { className: 'mini', aria: { label: 'Lose 1 XP' } }),
-      h('span', { textContent: ` · ${x.coins} gold · hand ${x.counts.hand}` }),
-      h('span', { className: 'deck', title: `Modifier deck: ${x.modifiers.draw} to draw; discarded ${x.modifiers.discard.join(' ') || 'none'}`, textContent: ` · modifiers ${x.modifiers.draw}/${x.modifiers.draw + x.modifiers.discard.length}${x.modifiers.reshuffle ? ' (reshuffle at round end)' : ''}` })),
-    zoneList('discard'), zoneList('lost'), zoneList('active'),
+    h('div', { className: 'hero-id-row' },
+      svgBox(heroCrestSvg(f?.classId ?? x.className), 'hero-portrait-frame'),
+      h('div', { className: 'hero-name-block' },
+        h('h2', {}, `${x.name} `, h('small', { textContent: `${x.className} · Lv ${x.level}` })),
+        x.exhausted ? h('span', { className: 'warn', textContent: 'Exhausted' }) : null,
+      ),
+    ),
+    h('div', { className: 'hero-vitals' },
+      h('div', { className: 'vital-pill' },
+        h('span', { className: 'vital-label', textContent: 'HP' }),
+        h('span', { className: 'vital-val hp-text', textContent: f ? `${f.hp}/${f.maxHp}` : '—' }),
+      ),
+      h('div', { className: 'vital-pill' },
+        h('span', { className: 'vital-label', textContent: 'XP' }),
+        h('span', { className: 'vital-val xp-text', textContent: String(x.xp) }),
+        h('span', { className: 'xp-btns' },
+          button('+', () => submit({ type: 'xp', hero: x.id, delta: 1 }), { className: 'mini', aria: { label: 'Gain 1 XP' } }),
+          button('−', () => submit({ type: 'xp', hero: x.id, delta: -1, reason: 'correction' }), { className: 'mini', aria: { label: 'Lose 1 XP' } }),
+        ),
+      ),
+      h('div', { className: 'vital-pill' },
+        h('span', { className: 'vital-label', textContent: 'Gold' }),
+        h('span', { className: 'vital-val gold-text', textContent: String(x.coins) }),
+      ),
+    ),
+    f && f.conditions.length ? conditionChips(f) : null,
+    h('div', { className: 'deck-zones' },
+      h('div', { className: 'zone-chip' }, h('div', { className: 'zone-num', textContent: String(x.counts.hand) }), h('div', { className: 'zone-lbl', textContent: 'Hand' })),
+      h('div', { className: 'zone-chip' }, h('div', { className: 'zone-num', textContent: String(x.counts.discard) }), h('div', { className: 'zone-lbl', textContent: 'Disc' })),
+      h('div', { className: 'zone-chip' }, h('div', { className: 'zone-num', textContent: String(x.counts.lost) }), h('div', { className: 'zone-lbl', textContent: 'Lost' })),
+      h('div', { className: 'zone-chip' }, h('div', { className: 'zone-num', textContent: String(x.counts.active) }), h('div', { className: 'zone-lbl', textContent: 'Active' })),
+      h('div', { className: 'zone-chip', title: `Modifier deck: ${x.modifiers.draw} to draw; discarded ${x.modifiers.discard.join(' ') || 'none'}${x.modifiers.reshuffle ? ' (reshuffle at round end)' : ''}` },
+        h('div', { className: 'zone-num', textContent: `${x.modifiers.draw}/${modTotal}` }),
+        h('div', { className: 'zone-lbl', textContent: 'Mods' }),
+      ),
+    ),
+    zoneDetails.length ? h('div', { className: 'zone-details-wrap' }, ...zoneDetails) : null,
   ));
 }
 
@@ -337,12 +415,14 @@ function showTurn(v: PlayView) {
   if (v.proposal) {
     parts.push(h('div', { className: 'proposal' },
       h('p', { textContent: `Seat ${v.proposal.seat + 1} proposes going back to revision ${v.proposal.to}${v.proposal.text ? `: ${v.proposal.text}` : ''}.` }),
-      isHost ? button('Accept and restore', () => submit({ type: 'rollback', to: v.proposal!.to }), { className: 'primary' }) : null,
-      button('Dismiss', () => submit({ type: 'dismiss' }))));
+      h('div', { className: 'row' },
+        isHost ? button('Accept and restore', () => submit({ type: 'rollback', to: v.proposal!.to }), { className: 'primary' }) : null,
+        button('Dismiss', () => submit({ type: 'dismiss' }))),
+    ));
   }
   if (v.phase === 'select' && !v.result) {
     const waiting = v.heroes.filter(x => !x.exhausted && !x.ready).map(x => x.name);
-    parts.push(h('p', { textContent: waiting.length ? `Choosing cards: waiting for ${waiting.join(', ')}.` : 'Revealing…' }));
+    parts.push(h('p', { textContent: waiting.length ? `Waiting for ${waiting.join(', ')}.` : 'Revealing…' }));
   }
   const c = v.result ? null : v.current;
   if (c?.kind === 'monster') {
@@ -350,18 +430,17 @@ function showTurn(v: PlayView) {
     const standees = v.figures.filter(f => f.kind === 'monster' && f.classId === c.classId).sort((a, b) => Number(b.elite) - Number(a.elite) || a.standee - b.standee);
     parts.push(h('h2', { textContent: `${c.name} · ${c.initiative}` }),
       cls?.card ? h('ul', { className: 'card-lines' }, ...cls.card.lines.map(l => h('li', { textContent: l }))) : null,
-      h('p', { className: 'help', textContent: 'Elites act first, then by number. Click a standee to act with it, then a hex to move or a character to attack.' }),
       h('div', { className: 'standees' }, ...standees.map(f => button(`${f.elite ? '★ ' : ''}${f.label} · ${f.hp}/${f.maxHp}`, () => { ui.actor = f.id; ui.inspect = f.id; show(v); }, {
         className: ui.actor === f.id ? 'chosen' : '', aria: { label: `Act with ${f.label}` } }))),
       button(`End ${c.name} turn`, () => { ui.actor = undefined; submit({ type: 'end-turn' }); }, { className: 'primary' }));
   } else if (c?.kind === 'hero') {
     const x = turnHero(v)!;
-    parts.push(h('h2', { textContent: `${x.name} · ${c.initiative}` }));
+    parts.push(h('h2', { textContent: `${x.name}'s turn · ${c.initiative}` }));
     if (x.plan && 'rest' in x.plan) {
       if (myTurn(v) || isHost) {
         if (!x.rested) {
           const choose = h('select', { aria: { label: 'Card to lose' } }, ...x.discard.map(card => new Option(card.name, String(card.id))));
-          parts.push(h('p', { textContent: 'Long rest: lose one card from your discard pile, heal 2 and take the rest back.' }), choose,
+          parts.push(h('p', { textContent: 'Long rest: lose one card from discard, heal 2, recover the rest.' }), choose,
             button('Lose it and rest', () => submit({ type: 'long-rest', lose: Number(choose.value) }), { className: 'primary' }));
         } else parts.push(button('End turn', () => submit({ type: 'end-turn' }), { className: 'primary' }));
       } else parts.push(h('p', { textContent: `${x.name} is long resting.` }));
@@ -373,7 +452,7 @@ function showTurn(v: PlayView) {
         return ui.zones[card.id] ?? (half?.lost ? 'lost' : half?.active ? 'active' : 'discard');
       };
       parts.push(h('p', { className: 'help', textContent: x.used.length === 2 ? 'Both halves played. Resolve them on the board, then end your turn.'
-        : 'Play one top half and one bottom half from your two cards (or a basic Attack 2 / Move 2). The cards are in the tray below.' }),
+        : 'Play one top half and one bottom half from your cards.' }),
         h('div', { className: 'zones' }, ...plan.map(card => h('label', {}, `${card.name} → `, h('select', { aria: { label: `${card.name} goes to` }, onchange: (e: Event) => { ui.zones[card.id] = (e.target as HTMLSelectElement).value as Zone; } } as Partial<HTMLSelectElement>,
           ...(['discard', 'lost', 'active'] as Zone[]).map(z => { const o = new Option(z, z); o.selected = zoneFor(card) === z; return o; }))))),
         h('div', { className: 'row' },
@@ -383,28 +462,44 @@ function showTurn(v: PlayView) {
   }
   if (isHost && !v.result) {
     const note = h('input', { placeholder: 'Ruling or note…', aria: { label: 'Note' } });
-    parts.push(h('div', { className: 'host-tools' },
+    parts.push(h('details', { className: 'host-tools' },
+      h('summary', { textContent: 'Host rulings' }),
       h('form', { onsubmit: (e: Event) => { e.preventDefault(); if (note.value.trim()) submit({ type: 'note', text: note.value }); } } as Partial<HTMLFormElement>, note),
-      button('Scenario won', () => submit({ type: 'result', result: 'won', reason: 'Declared by the table.' })),
-      button('Scenario lost', () => submit({ type: 'result', result: 'lost', reason: 'Declared by the table.' }))));
+      h('div', { className: 'row' },
+        button('Scenario won', () => submit({ type: 'result', result: 'won', reason: 'Declared by the table.' })),
+        button('Scenario lost', () => submit({ type: 'result', result: 'lost', reason: 'Declared by the table.' })))));
   } else if (isHost && v.result) parts.push(button('Reopen scenario', () => submit({ type: 'result', result: null })));
-  parts.push(h('p', { className: 'objectives', textContent: `Goal: ${v.objectives.win.join('; ') || '—'}${v.objectives.lose.length ? ` · Lose: ${v.objectives.lose.join('; ')}` : ''}` }));
   panel.replaceChildren(...parts.filter(Boolean) as Node[]);
 }
 
 function showInspect(v: PlayView) {
   const panel = $('#inspect');
+  const closeBtn = button('×', () => { ui.inspect = undefined; ui.prop = undefined; show(v); }, { className: 'insp-close', aria: { label: 'Close inspector' } });
   const prop = v.board.props.find(p => p.id === ui.prop);
   if (prop && !ui.inspect) {
-    panel.replaceChildren(...nodes(h('h2', { textContent: `${prop.prefab}` }), h('p', { className: 'help', textContent: `${prop.kind} at ${prop.hex.q},${prop.hex.r}` }),
-      prop.kind === 'door' && !prop.open ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' })) : null,
-      prop.kind === 'trap' && figureById(v, ui.actor) ? button(`Spring trap on ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'trap', figure: ui.actor!, prop: prop.id })) : null,
-      (prop.kind === 'loot' || prop.kind === 'chest') && figureById(v, ui.actor)?.kind === 'hero' ? button(`Loot with ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'loot', figure: ui.actor!, prop: prop.id, reason: 'looted by hand' })) : null));
+    panel.hidden = false;
+    panel.replaceChildren(...nodes(
+      h('div', { className: 'insp-header' },
+        h('div', { className: 'insp-title-wrap' },
+          h('div', { className: 'insp-eyebrow', textContent: `${prop.kind} · ${prop.hex.q},${prop.hex.r}` }),
+          h('h2', { textContent: prop.prefab }),
+        ),
+        closeBtn,
+      ),
+      prop.kind === 'door' && !prop.open ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' }), { className: 'primary' }) : null,
+      prop.kind === 'trap' && figureById(v, ui.actor) ? button(`Spring trap on ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'trap', figure: ui.actor!, prop: prop.id }), { className: 'primary' }) : null,
+      (prop.kind === 'loot' || prop.kind === 'chest') && figureById(v, ui.actor)?.kind === 'hero' ? button(`Loot with ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'loot', figure: ui.actor!, prop: prop.id, reason: 'looted by hand' }), { className: 'primary' }) : null,
+    ));
     return;
   }
   const f = figureById(v, ui.inspect);
-  if (!f) { panel.replaceChildren(h('p', { className: 'help', textContent: 'Click a figure to see it, or a door to open it.' })); return; }
+  if (!f) { panel.replaceChildren(); panel.hidden = true; return; }
+  panel.hidden = false;
   const actor = figureById(v, ui.actor);
+  const eyebrow = f.kind === 'monster'
+    ? `${f.elite ? 'Elite' : 'Normal'} Monster · Lv ${v.level}`
+    : f.kind === 'hero' ? 'Hero' : 'Summon';
+
   const attackForm = () => {
     if (!actor || actor.id === f.id || sideOf(actor) === sideOf(f) || !canControl(v, actor)) return null;
     const key = `${actor.id}>${f.id}@${v.revision}`;
@@ -416,30 +511,54 @@ function showInspect(v: PlayView) {
     const value = h('input', { type: 'number', min: '0', value: ui.attack.value, aria: { label: 'Attack value' }, oninput: () => { ui.attack.value = value.value; } } as Partial<HTMLInputElement>);
     const pierce = h('input', { type: 'number', min: '0', value: ui.attack.pierce, aria: { label: 'Pierce' }, oninput: () => { ui.attack.pierce = pierce.value; } } as Partial<HTMLInputElement>);
     const mode = h('select', { aria: { label: 'Advantage' }, onchange: () => { ui.attack.mode = mode.value; } } as Partial<HTMLSelectElement>,
-      new Option('normal draw', ''), new Option('advantage', 'advantage'), new Option('disadvantage', 'disadvantage'));
+      new Option('normal', ''), new Option('advantage', 'advantage'), new Option('disadvantage', 'disadvantage'));
     mode.value = ui.attack.mode;
     return h('form', { className: 'attack', onsubmit: (e: Event) => {
       e.preventDefault();
       submit({ type: 'attack', attacker: actor.id, target: f.id, value: Number(value.value) || 0, pierce: Number(pierce.value) || 0,
         conditions: [...ui.attack.conditions], ...(mode.value ? { mode: mode.value as 'advantage' | 'disadvantage' } : {}) });
     } } as Partial<HTMLFormElement>,
-      h('h3', { textContent: `${actor.label} attacks` }),
-      h('div', { className: 'row' }, h('label', {}, 'Attack ', value), h('label', {}, 'Pierce ', pierce), mode),
-      h('div', { className: 'conds' }, ...conditionNames.map(c => h('label', { className: 'check' },
+      h('h3', { textContent: `Attack Resolver · ${actor.label}` }),
+      h('div', { className: 'row' }, h('label', {}, 'Atk', value), h('label', {}, 'Pierce', pierce), mode),
+      h('div', { className: 'attack-conds' }, ...conditionNames.map(c => h('label', { className: 'check' },
         h('input', { type: 'checkbox', checked: ui.attack.conditions.has(c), aria: { label: `Add ${c}` }, onchange: (e: Event) => {
           if ((e.target as HTMLInputElement).checked) ui.attack.conditions.add(c); else ui.attack.conditions.delete(c);
-        } } as Partial<HTMLInputElement>), ` ${c}`))),
+        } } as Partial<HTMLInputElement>), c))),
       h('button', { type: 'submit', className: 'primary', textContent: `Attack ${f.label}` }));
   };
+
+  const moveVal = f.base ? String(f.base.move) : '—';
+  const atkVal = f.base ? String(f.base.attack) : '—';
+  const shieldVal = String((f.base?.shield ?? 0) + f.shield);
+  const retalVal = String((f.base?.retaliate ?? 0) + f.retaliate);
+
   panel.replaceChildren(...nodes(
-    h('h2', { textContent: f.label }),
-    h('div', { className: 'statline' }, hpBar(f),
-      button('−1', () => submit({ type: 'hp', figure: f.id, delta: -1 }), { className: 'mini', aria: { label: `Damage ${f.label} 1` } }),
-      button('+1', () => submit({ type: 'hp', figure: f.id, delta: 1 }), { className: 'mini', aria: { label: `Heal ${f.label} 1` } }),
-      f.shield || f.retaliate ? h('span', { textContent: ` shield +${f.shield} · retaliate +${f.retaliate} this round` }) : null),
-    f.stats ? h('p', { className: 'help', textContent: f.stats }) : null,
-    h('div', { className: 'conds' }, ...conditionNames.map(c => button(c, () => submit({ type: 'condition', figure: f.id, condition: c, on: !f.conditions.includes(c), reason: 'set by hand' }), {
-      className: `cond-toggle ${c}`, aria: { pressed: String(f.conditions.includes(c)), label: `${c} on ${f.label}` } }))),
+    h('div', { className: 'insp-header' },
+      h('div', { className: 'insp-title-wrap' },
+        h('div', { className: 'insp-eyebrow', textContent: eyebrow }),
+        h('h2', { textContent: f.elite ? `${f.label} ★` : f.label }),
+      ),
+      closeBtn,
+    ),
+    h('div', { className: 'hp-control-row' },
+      h('span', { className: 'hp-control-label', textContent: 'Hit Points' }),
+      h('div', { className: 'hp-control-btns' },
+        button('−', () => submit({ type: 'hp', figure: f.id, delta: -1 }), { className: 'hp-step-btn', aria: { label: `Damage ${f.label} 1` } }),
+        h('span', { className: 'hp-val-mono', textContent: `${f.hp} / ${f.maxHp}` }),
+        button('+', () => submit({ type: 'hp', figure: f.id, delta: 1 }), { className: 'hp-step-btn', aria: { label: `Heal ${f.label} 1` } }),
+      ),
+    ),
+    h('div', { className: 'insp-stats-grid' },
+      h('div', { className: 'stat-box' }, h('div', { className: 'stat-box-label', textContent: 'Move' }), h('div', { className: 'stat-box-val', textContent: moveVal })),
+      h('div', { className: 'stat-box' }, h('div', { className: 'stat-box-label', textContent: 'Atk' }), h('div', { className: 'stat-box-val', textContent: atkVal })),
+      h('div', { className: 'stat-box' }, h('div', { className: 'stat-box-label', textContent: 'Shield' }), h('div', { className: 'stat-box-val', textContent: shieldVal })),
+      h('div', { className: 'stat-box' }, h('div', { className: 'stat-box-label', textContent: 'Retal' }), h('div', { className: 'stat-box-val', textContent: retalVal })),
+    ),
+    h('div', {},
+      h('div', { className: 'section-micro-label', textContent: 'Conditions' }),
+      h('div', { className: 'conds' }, ...conditionNames.map(c => button(c.slice(0, 6), () => submit({ type: 'condition', figure: f.id, condition: c, on: !f.conditions.includes(c), reason: 'set by hand' }), {
+        className: `cond-toggle ${c}`, title: c, aria: { pressed: String(f.conditions.includes(c)), label: `${c} on ${f.label}` } }))),
+    ),
     attackForm(),
   ));
 }
@@ -447,7 +566,7 @@ function showInspect(v: PlayView) {
 function showMonsters(v: PlayView) {
   $('#monsters').replaceChildren(
     ...v.monsterClasses.map(m => h('div', { className: 'monster-class' },
-      h('h3', {}, m.name, m.card ? h('span', { className: 'init', textContent: ` ${m.card.initiative}` }) : null),
+      h('h3', {}, m.name, m.card ? h('span', { className: 'init', textContent: ` · ${m.card.initiative}` }) : null),
       h('p', { className: 'help', textContent: `${m.hasNormal ? `Normal: ${m.normal}` : ''}${m.hasElite ? `${m.hasNormal ? ' | ' : ''}Elite: ${m.elite}` : ''}` }),
       m.card ? h('ul', { className: 'card-lines' }, ...m.card.lines.map(l => h('li', { textContent: l }))) : h('p', { className: 'help', textContent: `Deck ${m.draw} cards · discard ${m.discard}` }))),
     h('p', { className: 'help', textContent: `${v.figures.filter(f => f.kind === 'monster').length} monsters on the board${v.hiddenMonsters ? `, ${v.hiddenMonsters} behind closed doors` : ''} · monster level ${v.level} · monster modifiers ${v.monsterModifiers.draw} left` }),
@@ -459,7 +578,7 @@ function showParty(v: PlayView) {
     const f = figureById(v, x.id);
     return h('div', { className: 'party-row' },
       h('strong', { textContent: `${x.name}` }), ` ${x.className} ${x.level} · seat ${x.seat === null ? '—' : x.seat + 1}${x.exhausted ? ' · exhausted' : ''}`,
-      f ? h('div', { className: 'statline' }, hpBar(f), conditionChips(f)) : null,
+      f ? h('div', { className: 'row' }, hpBar(f), conditionChips(f)) : null,
       h('div', { className: 'help', textContent: `hand ${x.counts.hand} · discard ${x.counts.discard} · lost ${x.counts.lost} · active ${x.counts.active} · ${x.xp} XP · ${x.coins} gold${v.phase === 'select' ? (x.ready ? ' · ready' : ' · choosing') : ''}` }));
   }));
 }
@@ -467,17 +586,32 @@ function showParty(v: PlayView) {
 function faceEl(card: CardFace, opts: { pick?: () => void; picked?: boolean; lead?: boolean; halves?: (half: 'top' | 'bottom') => HTMLElement | null } = {}) {
   const half = (which: 'top' | 'bottom') => {
     const x = card[which];
-    const tags = [x.lost ? 'lost' : '', x.active ? `active (${x.active.toLowerCase()})` : ''].filter(Boolean).join(' · ');
     return h('div', { className: `half ${which}` },
+      h('div', { className: 'card-half-head' },
+        h('span', { className: 'card-half-tag', textContent: which === 'top' ? 'Top Action' : 'Bottom Action' }),
+        x.lost ? h('span', { className: 'card-icon-badge lost', textContent: 'Lost' }) : null,
+        x.active ? h('span', { className: 'card-icon-badge persist', textContent: x.active.toLowerCase() }) : null,
+      ),
       ...x.rows.map(r => h('div', { textContent: r })),
-      tags ? h('div', { className: 'tags', textContent: tags }) : null,
       opts.halves?.(which) ?? null);
   };
-  const face = h('article', { className: `card-face${opts.picked ? ' picked' : ''}${opts.lead ? ' lead' : ''}`, onclick: opts.pick, aria: opts.pick ? { label: `Select ${card.name}`, pressed: String(Boolean(opts.picked)) } : {}, tabIndex: opts.pick ? 0 : -1 } as Partial<HTMLElement>,
-    h('h3', {}, h('span', { className: 'init', textContent: String(card.initiative) }), ` ${card.name}`),
-    half('top'), h('hr'), half('bottom'));
+  const badge = opts.lead
+    ? h('span', { className: 'card-pick-badge', textContent: `LEAD · ${card.initiative}` })
+    : opts.picked
+      ? h('span', { className: 'card-pick-badge secondary', textContent: '2ND' })
+      : null;
+
+  const face = h('article', {
+    className: `card-face${opts.picked ? ' picked' : ''}${opts.lead ? ' lead' : ''}`,
+    onclick: opts.pick,
+    aria: opts.pick ? { label: `Select ${card.name}`, pressed: String(Boolean(opts.picked)) } : {},
+    tabIndex: opts.pick ? 0 : -1,
+  } as Partial<HTMLElement>,
+    badge,
+    h('div', { className: 'card-top-bar' },
+      h('h3', {}, h('span', { className: 'card-title-text', textContent: card.name }), h('span', { className: 'init', textContent: String(card.initiative) }))),
+    h('div', { className: 'card-body' }, half('top'), half('bottom')));
   if (opts.pick) {
-    // A pickable card behaves as a toggle button.
     const pick = opts.pick;
     face.setAttribute('role', 'button');
     face.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(); } };
@@ -494,16 +628,16 @@ function showTray(v: PlayView) {
     if (x.ready && x.plan) {
       const plan = x.plan;
       tray.replaceChildren(h('div', { className: 'tray-bar' },
-        h('span', { textContent: 'rest' in plan ? 'You will long rest (initiative 99).' : `Ready: leading with ${plan.cards.find(c => c.id === plan.lead)?.name}.` }),
+        h('span', { textContent: 'rest' in plan ? 'Long resting (initiative 99).' : `Ready · leading with ${plan.cards.find(c => c.id === plan.lead)?.name}.` }),
         button('Change cards', () => submit({ type: 'plan', plan: null }))),
-      ...('cards' in plan ? plan.cards.map(c => faceEl(c, { lead: c.id === plan.lead })) : []));
+      ...('cards' in plan ? plan.cards.map(c => faceEl(c, { picked: true, lead: c.id === plan.lead })) : []));
       return;
     }
     ui.picked = ui.picked.filter(id => hand.some(c => c.id === id));
     if (ui.lead !== null && !ui.picked.includes(ui.lead)) ui.lead = ui.picked[0] ?? null;
     const lead = hand.find(c => c.id === ui.lead);
     const bar = h('div', { className: 'tray-bar' },
-      h('span', { textContent: ui.picked.length < 2 ? `Choose two cards (${ui.picked.length}/2).` : `Leading with ${lead?.name} (${lead?.initiative}). Click a chosen card again to lead with it or drop it.` }),
+      h('span', { textContent: ui.picked.length < 2 ? `Pick 2 cards (${ui.picked.length}/2).` : `Lead: ${lead?.name} (${lead?.initiative}).` }),
       button(`Ready${lead && ui.picked.length === 2 ? ` · initiative ${lead.initiative}` : ''}`, () => {
         submit({ type: 'plan', plan: { cards: [ui.picked[0], ui.picked[1]], lead: ui.lead ?? ui.picked[0] } });
       }, { className: 'primary', disabled: ui.picked.length !== 2 }),
@@ -521,7 +655,6 @@ function showTray(v: PlayView) {
     })));
     return;
   }
-  // Turns: show your two cards; on your turn their halves are playable.
   const plan = x.plan;
   if (!plan || 'rest' in plan) { tray.replaceChildren(h('div', { className: 'tray-bar' }, h('span', { textContent: plan ? 'Long resting this round.' : '' }))); return; }
   const mine = myTurn(v);
@@ -536,7 +669,7 @@ function showTray(v: PlayView) {
   const basics = mine && used.length < 2 ? h('div', { className: 'basics' },
     button('Basic Attack 2 (top)', () => submit({ type: 'use', card: 'basic', half: 'top' }), { disabled: used.some(u => u.half === 'top') }),
     button('Basic Move 2 (bottom)', () => submit({ type: 'use', card: 'basic', half: 'bottom' }), { disabled: used.some(u => u.half === 'bottom') })) : null;
-  tray.replaceChildren(h('div', { className: 'tray-bar' }, h('span', { textContent: mine ? 'Your turn.' : `Your cards this round (initiative ${plan.cards.find(c => c.id === plan.lead)?.initiative}).` }), basics),
+  tray.replaceChildren(h('div', { className: 'tray-bar' }, h('span', { textContent: mine ? 'Your turn.' : `Your cards (init ${plan.cards.find(c => c.id === plan.lead)?.initiative}).` }), basics),
     ...plan.cards.map(c => faceEl(c, { lead: c.id === plan.lead, halves: halfButton(c) })));
 }
 
@@ -587,5 +720,8 @@ scene.onDrag = (figure, hex) => {
   if (f && canControl(view, f)) submit({ type: 'move', figure, hex });
 };
 window.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && view) { ui.actor = undefined; ui.inspect = undefined; ui.prop = undefined; show(view); }
+  if (event.key === 'Escape' && view) {
+    if (openDrawer) { setDrawer(null); return; }
+    ui.actor = undefined; ui.inspect = undefined; ui.prop = undefined; show(view);
+  }
 });

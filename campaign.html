@@ -4,16 +4,36 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Libregloom · Campaign import</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600;700&family=Roboto+Mono:wght@400;500;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
 </head>
 <body class="audition campaign">
-  <header><a class="wordmark" href="./">◇ Libregloom</a><a href="./">Return to table</a></header>
   <main>
     <section class="table" aria-label="Imported scenario">
-      <div class="title"><h1 id="scenario-title">Campaign import</h1><p id="board-caption"></p></div>
       <div id="stage" aria-label="Imported scenario map"></div>
+      <div class="title hud-panel">
+        <a class="wordmark-mini" href="./" title="Libregloom">
+          <svg class="brand-shard" viewBox="0 0 36 40" fill="none" aria-hidden="true">
+            <polygon points="18,2 8,14 14,38 18,34" fill="#d8d4d6"/>
+            <polygon points="18,2 28,14 22,38 18,34" fill="#8b8488"/>
+            <polygon points="18,2 30,16 25,33 18,34" fill="#d46d4e" fill-opacity="0.78"/>
+            <polygon points="18,2 14,16 18,34" fill="#f7f6f7" fill-opacity="0.35"/>
+          </svg>
+        </a>
+        <div>
+          <h1 id="scenario-title">Campaign import</h1>
+          <p id="board-caption"></p>
+        </div>
+      </div>
       <p id="hover" class="hover" aria-live="polite"></p>
     </section>
-    <aside>
+    <aside class="hud-panel campaign-hud">
+      <div class="campaign-nav">
+        <a href="./party.html" class="tool-pill">Camp</a>
+        <a href="./play.html" class="tool-pill">Play</a>
+        <a href="./" class="tool-pill">Table</a>
+      </div>
       <p id="import-status" aria-live="polite"></p>
       <label>Scenario<select id="scenario"></select></label>
       <label>Party size<select id="party-size">

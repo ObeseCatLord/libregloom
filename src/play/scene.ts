@@ -7,33 +7,155 @@ import { hexKey, hexToWorld, type Hex } from '../hex';
 import { heroRecipe, monsterRecipe } from '../art/kit';
 import { Torchlight } from '../art/torchlight';
 import { drawBoard, frameBoard, ring, standFigure, tileGeometry, type Pickable } from '../art/scenario-board';
-import type { PlayView } from './rules';
+import type { FigureView, PlayView } from './rules';
 
 type Figures = PlayView['figures'];
 export type Pick = { figure?: string; hex?: Hex; prop?: string };
 
 const markGeometry = new T.RingGeometry(.66, .8, 40);
-const actorMark = new T.MeshBasicMaterial({ color: '#ffd27a', side: T.DoubleSide, transparent: true, opacity: .95 });
+const actorMark = new T.MeshBasicMaterial({ color: '#d77757', side: T.DoubleSide, transparent: true, opacity: .95 });
 const targetMark = new T.MeshBasicMaterial({ color: '#ff6a55', side: T.DoubleSide, transparent: true, opacity: .95 });
-const hintMaterial = new T.MeshBasicMaterial({ color: '#8fd6c8', transparent: true, opacity: .28, depthWrite: false });
+const hintMaterial = new T.MeshBasicMaterial({ color: '#58b981', transparent: true, opacity: .28, depthWrite: false });
 const hintGeometry = new T.CircleGeometry(.8, 6);
 
-function badge(text: string, tone: string) {
+function plateKey(f: FigureView, selected: boolean) {
+  return `${f.kind}|${f.name}|${f.standee}|${f.elite}|${f.hp}/${f.maxHp}|${f.conditions.join(',')}|${selected}`;
+}
+
+function unitPlate(f: FigureView, selected: boolean) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d')!;
-  ctx.font = '600 30px "Instrument Sans", system-ui, sans-serif';
-  const w = Math.ceil(ctx.measureText(text).width) + 24;
-  canvas.width = w; canvas.height = 44;
-  ctx.font = '600 30px "Instrument Sans", system-ui, sans-serif';
-  ctx.fillStyle = '#15140fdd';
-  ctx.beginPath(); ctx.roundRect(0, 0, w, 44, 10); ctx.fill();
-  ctx.fillStyle = tone;
+  const isHero = f.kind !== 'monster';
+  const isElite = f.kind === 'monster' && f.elite;
+  const baseName = f.kind === 'monster'
+    ? f.name.replace(new RegExp(`\\s*#?${f.standee}$`), '').trim()
+    : f.name;
+  const nameText = (f.kind === 'monster'
+    ? `${baseName.toUpperCase()} #${f.standee}${isElite ? '★' : ''}`
+    : baseName.toUpperCase());
+  const hpText = `${f.hp}/${f.maxHp}`;
+
+  const nameFont = '700 22px "Chakra Petch", system-ui, sans-serif';
+  const hpFont = '500 20px "Roboto Mono", monospace';
+  const condFont = '700 16px "Roboto Mono", monospace';
+
+  ctx.font = nameFont;
+  const nameW = Math.ceil(ctx.measureText(nameText).width);
+  ctx.font = hpFont;
+  const hpW = Math.ceil(ctx.measureText(hpText).width);
+
+  const padX = 16;
+  const gap = 18;
+  const hasConds = f.conditions.length > 0;
+  let condRowW = 0;
+  if (hasConds) {
+    ctx.font = condFont;
+    for (const c of f.conditions.slice(0, 3)) {
+      condRowW += Math.ceil(ctx.measureText(c.toUpperCase()).width) + 18;
+    }
+  }
+
+  const w = Math.max(196, nameW + hpW + gap + padX * 2, condRowW + padX * 2);
+  const h = hasConds ? 94 : 62;
+  canvas.width = w;
+  canvas.height = h;
+
+  // Obsidian plate background
+  ctx.fillStyle = 'rgba(5, 4, 6, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(2, 2, w - 4, h - 4, 8);
+  ctx.fill();
+
+  // Inner subtle frame
+  ctx.strokeStyle = '#171113';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(4, 4, w - 8, h - 8, 6);
+  ctx.stroke();
+
+  // Outer border (hero sage, normal obsidian-gray, elite gold, selected ember)
+  ctx.strokeStyle = selected
+    ? '#d77757'
+    : isElite
+      ? 'rgba(217, 183, 41, 0.78)'
+      : isHero
+        ? 'rgba(88, 185, 129, 0.45)'
+        : '#322629';
+  ctx.lineWidth = selected ? 3 : 2;
+  ctx.beginPath();
+  ctx.roundRect(2, 2, w - 4, h - 4, 8);
+  ctx.stroke();
+
+  // Name & HP text
+  ctx.font = nameFont;
+  ctx.fillStyle = isElite ? '#f3d567' : '#f7f6f7';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, 12, 23);
+  ctx.textAlign = 'left';
+  ctx.fillText(nameText, padX, 24);
+
+  ctx.font = hpFont;
+  ctx.fillStyle = '#999195';
+  ctx.textAlign = 'right';
+  ctx.fillText(hpText, w - padX, 24);
+
+  // HP bar track
+  const barX = padX;
+  const barY = 42;
+  const barW = w - padX * 2;
+  const barH = 8;
+  ctx.fillStyle = '#171113';
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW, barH, 4);
+  ctx.fill();
+
+  // HP bar fill
+  const ratio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
+  if (ratio > 0) {
+    const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+    if (isHero) {
+      grad.addColorStop(0, '#3e9364');
+      grad.addColorStop(1, '#58b981');
+    } else if (isElite) {
+      grad.addColorStop(0, '#b88a1e');
+      grad.addColorStop(1, '#d9b729');
+    } else {
+      grad.addColorStop(0, '#923452');
+      grad.addColorStop(1, '#d46d4e');
+    }
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, Math.max(8, barW * ratio), barH, 4);
+    ctx.fill();
+  }
+
+  // Condition tags row
+  if (hasConds) {
+    ctx.font = condFont;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    let cx = padX;
+    const cy = 60;
+    for (const c of f.conditions.slice(0, 3)) {
+      const label = c.toUpperCase();
+      const tw = Math.ceil(ctx.measureText(label).width);
+      const cw = tw + 12;
+      ctx.fillStyle = 'rgba(212, 109, 78, 0.22)';
+      ctx.strokeStyle = 'rgba(212, 109, 78, 0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(cx, cy, cw, 22, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f9e6dd';
+      ctx.fillText(label, cx + 6, cy + 12);
+      cx += cw + 6;
+    }
+  }
+
   const texture = new T.CanvasTexture(canvas);
   texture.colorSpace = T.SRGBColorSpace;
   const sprite = new T.Sprite(new T.SpriteMaterial({ map: texture, depthTest: false }));
-  sprite.scale.set(w / 110, 44 / 110, 1);
+  sprite.scale.set(w / 140, h / 140, 1);
   sprite.renderOrder = 10;
   return sprite;
 }
@@ -62,8 +184,8 @@ export class PlayScene {
 
   constructor(private readonly stage: HTMLElement) {
     const { renderer, scene, camera } = this;
-    scene.background = new T.Color('#100f0d');
-    scene.fog = new T.FogExp2('#100f0d', .014);
+    scene.background = new T.Color('#070506');
+    scene.fog = new T.FogExp2('#070506', .014);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.35;
@@ -111,7 +233,7 @@ export class PlayScene {
       this.pickables = [...picks, ...this.pickables.filter(p => p.kind === 'figure')];
       if (!this.framed) { frameBoard(this.board, this.camera, this.orbit.target, this.moon); this.orbit.update(); this.framed = true; }
     }
-    loads.push(...this.placeFigures(view.figures));
+    loads.push(...this.placeFigures(view.figures, marks.target ?? marks.actor));
     this.mark(this.actor, view.figures.find(f => f.id === marks.actor));
     this.mark(this.target, view.figures.find(f => f.id === marks.target));
     this.hints.clear();
@@ -130,13 +252,13 @@ export class PlayScene {
     if (f) { const { x, z } = hexToWorld(f.hex); mesh.position.x = x; mesh.position.z = z; }
   }
 
-  private placeFigures(list: Figures) {
+  private placeFigures(list: Figures, selectedId?: string) {
     const loads: Promise<unknown>[] = [];
     const seen = new Set<string>();
     for (const f of list) {
       seen.add(f.id);
-      const text = f.kind === 'monster' ? `${f.standee}${f.elite ? '★' : ''} ${f.hp}/${f.maxHp}` : `${f.name} ${f.hp}/${f.maxHp}`;
-      const tone = f.kind === 'monster' ? (f.elite ? '#f3c35b' : '#f1ece0') : '#8fe3d6';
+      const selected = f.id === selectedId;
+      const pKey = plateKey(f, selected);
       const look = `${f.kind}:${f.classId}:${f.elite}`;
       let entry = this.figures.get(f.id);
       if (entry && entry.key !== look) { entry.group.removeFromParent(); this.figures.delete(f.id); entry = undefined; }
@@ -145,9 +267,9 @@ export class PlayScene {
         const recipe = f.kind === 'monster' ? monsterRecipe(f.classId) : heroRecipe(f.classId, f.controller ?? 0);
         const { figure, loaded } = standFigure(f.hex, plate, recipe, f.kind === 'monster' ? 1.25 : 1.35);
         figure.name = f.id;
-        const label = badge(text, tone);
-        label.userData.text = text;
-        label.position.y = 2.05;
+        const label = unitPlate(f, selected);
+        label.userData.plateKey = pKey;
+        label.position.y = 2.1;
         figure.add(label);
         this.pieces.add(figure);
         entry = { group: figure, label, key: look, hex: '' };
@@ -155,13 +277,13 @@ export class PlayScene {
         this.pickables.push({ object: figure, kind: 'figure', id: f.id, hex: f.hex, text: f.label });
         loads.push(loaded.then(built => { if (built.mixer) this.mixers.set(f.id, built.mixer); if (built.light) built.light.intensity *= .5; }));
       }
-      if (entry.label.userData.text !== text) {
-        const fresh = badge(text, tone);
+      if (entry.label.userData.plateKey !== pKey) {
+        const fresh = unitPlate(f, selected);
         fresh.position.copy(entry.label.position);
         entry.group.remove(entry.label);
         entry.group.add(fresh);
         entry.label = fresh;
-        fresh.userData.text = text;
+        fresh.userData.plateKey = pKey;
       }
       if (entry.hex !== hexKey(f.hex)) {
         const { x, z } = hexToWorld(f.hex);
@@ -222,13 +344,15 @@ export class PlayScene {
     const target = this.orbit.target;
     let distance = this.camera.position.distanceTo(target);
     if (top) {
-      // Fit the revealed board, with a hex of margin, straight down.
+      // Fit the revealed board inside the clear center of the full-bleed HUD.
       const box = new T.Box3().setFromObject(this.board);
       if (!box.isEmpty()) {
         const size = box.getSize(new T.Vector3());
         box.getCenter(target).setY(0);
+        // Nudge camera target slightly south so the board sits above the bottom card hand.
+        target.z += Math.max(1.5, size.z * 0.16);
         const half = Math.tan(T.MathUtils.degToRad(this.camera.fov) / 2);
-        distance = Math.max(size.z / 2 + 1, (size.x / 2 + 1) / this.camera.aspect) / half + 2;
+        distance = Math.max((size.z / 2 + 2.5) * 2.1, ((size.x / 2 + 2.5) * 1.85) / this.camera.aspect) / half + 3;
       }
     }
     const offset = top ? new T.Vector3(0, distance, .001) : new T.Vector3(0, 1.9, 1.15).normalize().multiplyScalar(distance);

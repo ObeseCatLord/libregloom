@@ -11,6 +11,7 @@ import {
   activeRevisions, seedFromImport, type CampaignAction, type CampaignJournal, type CampaignState, type Member,
 } from './state';
 import { exportFile, hostCampaign, importFile, joinCampaign, loadJournal, type CampaignView } from './store';
+import { heroCrestSvg } from '../ui/crests';
 import '../style.css';
 import './party.css';
 
@@ -26,6 +27,11 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<Record<
     else el.setAttribute(k, v === true ? '' : String(v));
   }
   el.append(...children.filter((c): c is Node | string => c !== null && c !== undefined && c !== false));
+  return el;
+}
+function crestEl(classId: string, className: string) {
+  const el = h('span', { class: className });
+  el.innerHTML = heroCrestSvg(classId);
   return el;
 }
 
@@ -125,18 +131,43 @@ function paint(error?: string) {
 
 function paintMembers(s: CampaignState) {
   const nav = $('#members');
-  const groups = [['Party', s.members.filter(m => m.active && !m.retired)], ['Bench', s.members.filter(m => !m.active && !m.retired)],
-    ['Retired', s.members.filter(m => m.retired)]] as const;
+  const active = s.members.filter(m => m.active && !m.retired);
+  const bench = s.members.filter(m => !m.active && !m.retired);
+  const retired = s.members.filter(m => m.retired);
   const current = member();
-  nav.replaceChildren(...groups.filter(([, list]) => list.length).map(([label, list]) => h('div', { class: 'member-group' },
-    h('h2', {}, label),
-    ...list.map(m => {
-      const ready = nextLevelXp(m.level) !== null && m.xp >= nextLevelXp(m.level)!;
-      return h('button', {
-        type: 'button', class: 'member', 'aria-pressed': String(m.id === current?.id),
-        onclick: () => { selected = m.id; sessionStorage.setItem('libregloom-party-selected', m.id); paint(); },
-      }, h('strong', {}, m.name), h('span', {}, `${rules.className(m.classId)} ${m.level}`), ready ? h('em', { class: 'badge' }, 'Level up') : null);
-    }))));
+
+  const tabFor = (m: Member) => {
+    const ready = nextLevelXp(m.level) !== null && m.xp >= nextLevelXp(m.level)!;
+    return h('button', {
+      type: 'button',
+      class: 'roster-tab member',
+      'aria-pressed': String(m.id === current?.id),
+      onclick: () => { selected = m.id; sessionStorage.setItem('libregloom-party-selected', m.id); paint(); },
+    },
+      crestEl(m.classId, 'roster-avatar'),
+      h('span', { class: 'roster-info' },
+        h('strong', {}, m.name),
+        h('span', {}, `${rules.className(m.classId)} ${m.level}`),
+      ),
+      ready ? h('em', { class: 'badge' }, 'Level up') : null,
+    );
+  };
+
+  const parts: Child[] = [];
+  if (active.length) {
+    parts.push(h('div', { class: 'member-group' }, h('h2', {}, 'Party'), ...active.map(tabFor)));
+  }
+  if (bench.length) {
+    parts.push(h('details', { class: 'bench-dropdown' },
+      h('summary', {}, `Bench (${bench.length})`),
+      h('div', { class: 'bench-pop' }, ...bench.map(tabFor))));
+  }
+  if (retired.length) {
+    parts.push(h('details', { class: 'bench-dropdown' },
+      h('summary', {}, `Retired (${retired.length})`),
+      h('div', { class: 'bench-pop' }, ...retired.map(tabFor))));
+  }
+  nav.replaceChildren(...parts.filter((c): c is Node => Boolean(c)));
 }
 
 function paintScenarios(s: CampaignState) {
@@ -146,8 +177,10 @@ function paintScenarios(s: CampaignState) {
   if (!available.length) { list.replaceChildren(h('p', { class: 'muted' }, 'No scenario is open. Record an outcome to unlock one.')); return; }
   list.replaceChildren(h('ul', {}, ...available.map(id => h('li', {},
     h('span', {}, rules.scenarioTitle(id) ?? id),
-    h('a', { href: `./play.html?scenario=${encodeURIComponent(id)}`, class: 'play' }, 'Play'),
-    h('a', { href: `./campaign.html?scenario=${encodeURIComponent(id)}` }, 'View'),
+    h('div', { class: 'scen-links' },
+      h('a', { href: `./campaign.html?scenario=${encodeURIComponent(id)}` }, 'View'),
+      h('a', { href: `./play.html?scenario=${encodeURIComponent(id)}`, class: 'play' }, 'Play'),
+    ),
   ))));
 }
 
@@ -186,10 +219,13 @@ function paintSheet() {
   const deck = rules.deckFor(m.classId, m.perks);
   const prev = XP_FOR_LEVEL[m.level] ?? 0;
   sheet.replaceChildren(
-    h('header', { class: 'sheet-head' },
-      h('div', {},
-        h('p', { class: 'eyebrow' }, `${rules.className(m.classId)} · ${m.active ? 'in the party' : m.retired ? 'retired' : 'on the bench'}`),
-        h('h2', { id: 'sheet-name' }, m.name)),
+    h('header', { class: 'hud-panel sheet-head' },
+      h('div', { class: 'hero-id-cluster' },
+        crestEl(m.classId, 'hero-portrait-frame'),
+        h('div', { class: 'hero-title-group' },
+          h('p', { class: 'eyebrow' }, `${rules.className(m.classId)} · ${m.active ? 'in the party' : m.retired ? 'retired' : 'on the bench'}`),
+          h('h2', { id: 'sheet-name' }, m.name)),
+      ),
       h('dl', { class: 'stats' },
         stat('Level', String(m.level)),
         stat('XP', next === null ? `${m.xp}` : `${m.xp} / ${next}`, next === null ? null
@@ -197,7 +233,7 @@ function paintSheet() {
         stat('HP', String(cls ? maxHp(cls, m.level) : '?')),
         stat('Gold', String(m.gold)),
         stat('Checks', `${m.checks} / 3`),
-        stat('Perks to spend', String(m.perkPoints))),
+        stat('Perks', String(m.perkPoints))),
       h('div', { class: 'head-actions' },
         h('button', { type: 'button', id: 'level-up', class: canLevel ? 'primary' : '', disabled: !canLevel,
           title: canLevel ? '' : next === null ? 'Level 9 is the top.' : `Needs ${next} XP.`, onclick: () => openLevelUp(m) },
@@ -211,11 +247,18 @@ function paintSheet() {
 const stat = (label: string, value: string, extra?: Child) => h('div', {}, h('dt', {}, label), h('dd', {}, value, extra ?? null));
 
 function cardFace(card: ImportedCard, opts: { chosen?: boolean; onclick?: () => void; disabled?: boolean; radio?: string } = {}) {
-  const half = (rows: string[], lost: boolean, label: string) => h('div', { class: `half${lost ? ' lost' : ''}`, 'aria-label': label },
-    ...rows.map(r => h('p', {}, r)), lost ? h('p', { class: 'lost-mark' }, 'Lost') : null);
+  const half = (rows: string[], lost: boolean, label: string, tag: string) => h('div', { class: `half${lost ? ' lost' : ''}`, 'aria-label': label },
+    h('div', { class: 'half-head' },
+      h('span', { class: 'half-tag' }, tag),
+      lost ? h('span', { class: 'lost-mark' }, 'Lost') : null,
+    ),
+    ...rows.map(r => h('p', {}, r)));
   const body = [
     h('header', {}, h('strong', {}, card.name), h('span', { class: 'meta' }, `L${card.level} · ${card.initiative}`)),
-    half(card.top.rows, card.top.lost, 'Top action'), h('hr'), half(card.bottom.rows, card.bottom.lost, 'Bottom action'),
+    h('div', { class: 'card-halves' },
+      half(card.top.rows, card.top.lost, 'Top action', 'Top'),
+      half(card.bottom.rows, card.bottom.lost, 'Bottom action', 'Bottom'),
+    ),
   ];
   if (opts.radio) {
     return h('label', { class: 'card pickable' }, h('input', { type: 'radio', name: opts.radio, value: String(card.id), class: 'visually-hidden' }), ...body);
@@ -239,14 +282,21 @@ function handSection(m: Member) {
     drafts.set(m.id, now.includes(id) ? now.filter(x => x !== id) : [...now, id]);
     paintSheet();
   };
-  return h('section', { class: 'hand', 'aria-labelledby': 'hand-heading' },
+  return h('section', { class: 'hud-panel hand', 'aria-labelledby': 'hand-heading' },
     h('div', { class: 'section-head' },
-      h('h3', { id: 'hand-heading' }, 'Cards and hand'),
-      h('p', { class: `count${draft.length === size ? ' ok' : ''}`, id: 'hand-count' }, `${draft.length} / ${size} in hand`),
-      h('button', { type: 'button', id: 'save-hand', class: dirty && !problems.length ? 'primary' : '', disabled: !dirty || problems.length > 0,
-        onclick: () => { drafts.delete(m.id); submit({ type: 'set-hand', member: m.id, cards: draft }); } }, 'Save hand'),
-      dirty ? h('button', { type: 'button', onclick: () => { drafts.delete(m.id); paintSheet(); } }, 'Discard changes') : null,
-      dirty && problems.length ? h('p', { class: 'warn' }, problems[0]) : null),
+      h('div', { class: 'panel-title-wrap' },
+        h('div', {},
+          h('div', { class: 'panel-eyebrow' }, 'Active Ability Loadout'),
+          h('h3', { id: 'hand-heading' }, 'Deck & Hand Builder'),
+        ),
+        h('p', { class: `count${draft.length === size ? ' ok' : ''}`, id: 'hand-count' }, `${draft.length} / ${size} in hand`),
+      ),
+      h('div', { class: 'section-actions' },
+        dirty && problems.length ? h('p', { class: 'warn' }, problems[0]) : null,
+        dirty ? h('button', { type: 'button', onclick: () => { drafts.delete(m.id); paintSheet(); } }, 'Discard changes') : null,
+        h('button', { type: 'button', id: 'save-hand', class: 'primary', disabled: !dirty || problems.length > 0,
+          onclick: () => { drafts.delete(m.id); submit({ type: 'set-hand', member: m.id, cards: draft }); } }, 'Save hand'),
+      )),
     h('div', { class: 'cards' }, ...owned.map(card => cardFace(card, {
       chosen: draft.includes(card.id), disabled: cardLevel(card) > m.level, onclick: () => toggle(card.id),
     }))));
@@ -255,14 +305,27 @@ function handSection(m: Member) {
 function perkSection(m: Member, deck: ReturnType<CampaignRules['deckFor']>) {
   const perks = rules.classPerks(m.classId);
   const ticks = Object.values(m.perks).reduce((a, b) => a + b, 0);
-  return h('section', { class: 'perks', 'aria-labelledby': 'perk-heading' },
-    h('div', { class: 'section-head' }, h('h3', { id: 'perk-heading' }, 'Perks'), h('p', { class: 'count' }, `${ticks} ticked · ${m.perkPoints} to spend`)),
-    h('ul', { class: 'perk-list' }, ...perks.map(p => perkRow(m, p))),
-    h('h4', {}, `Attack modifier deck · ${deck.cards.length} cards`),
-    deckList(deck.cards),
-    deck.problems.length ? h('p', { class: 'warn' }, ...deck.problems) : null,
-    deck.ignoreScenarioEffects ? h('p', { class: 'muted' }, 'Ignores negative scenario effects.') : null,
-    deck.ignoreItemEffects ? h('p', { class: 'muted' }, 'Ignores negative item effects.') : null);
+  return h('section', { class: 'hud-panel perks', 'aria-labelledby': 'perk-heading' },
+    h('div', { class: 'section-head' },
+      h('div', { class: 'panel-title-wrap' },
+        h('div', {},
+          h('div', { class: 'panel-eyebrow' }, 'Character Sheet'),
+          h('h3', { id: 'perk-heading' }, 'Perks & Attack Modifier Deck'),
+        ),
+      ),
+      h('p', { class: 'count' }, `${ticks} ticked · ${m.perkPoints} to spend`),
+    ),
+    h('div', { class: 'perks-mod-split' },
+      h('ul', { class: 'perk-list' }, ...perks.map(p => perkRow(m, p))),
+      h('div', { class: 'mod-deck-box' },
+        h('h4', {}, `Modifier Deck · ${deck.cards.length} cards`),
+        deckList(deck.cards),
+        deck.problems.length ? h('p', { class: 'warn' }, ...deck.problems) : null,
+        deck.ignoreScenarioEffects ? h('p', { class: 'muted' }, 'Ignores negative scenario effects.') : null,
+        deck.ignoreItemEffects ? h('p', { class: 'muted' }, 'Ignores negative item effects.') : null,
+      ),
+    ),
+  );
 }
 
 function deckList(cards: string[]) {
@@ -300,13 +363,22 @@ function itemSection(m: Member) {
     submit({ type, member: m.id, item: item.id });
   };
   const goldInput = h('input', { type: 'number', id: 'gold-delta', value: '0', step: '1', 'aria-label': 'Gold change' }) as HTMLInputElement;
-  return h('section', { class: 'items', 'aria-labelledby': 'item-heading' },
-    h('div', { class: 'section-head' }, h('h3', { id: 'item-heading' }, 'Items'), h('p', { class: 'count' }, `${smallItemSlots(m.level)} small slots`)),
+  return h('section', { class: 'hud-panel items', 'aria-labelledby': 'item-heading' },
+    h('div', { class: 'section-head' },
+      h('div', { class: 'panel-title-wrap' },
+        h('div', {},
+          h('div', { class: 'panel-eyebrow' }, 'Gear Loadout'),
+          h('h3', { id: 'item-heading' }, 'Equipped Items'),
+        ),
+      ),
+      h('p', { class: 'count' }, `${equipped.length} equipped · ${smallItemSlots(m.level)} small`),
+    ),
     owned.length ? h('table', { class: 'item-table' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Slot'), h('th', {}, 'Use'), h('th', {}, 'Equipped'), h('th', {}, ''))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Slot'), h('th', {}, 'Item'), h('th', {}, 'Use'), h('th', {}, 'Eq'), h('th', {}, ''))),
       h('tbody', {}, ...owned.map(i => h('tr', { 'data-item': i.id },
-        h('td', {}, h('strong', {}, i.name), h('small', {}, ` #${i.id} · ${i.cost}g`), h('p', { class: 'muted' }, i.rows.join(' '))),
-        h('td', {}, slotName[i.slot] ?? i.slot), h('td', {}, i.usage),
+        h('td', {}, h('span', { class: 'slot-badge' }, slotName[i.slot] ?? i.slot)),
+        h('td', {}, h('strong', {}, i.name), h('small', { class: 'muted' }, ` #${i.id} · ${i.cost}g`), h('p', {}, i.rows.join(' '))),
+        h('td', {}, i.usage),
         h('td', {}, h('input', { type: 'checkbox', checked: m.equipped.includes(i.id), 'aria-label': `Equip ${i.name}`,
           onchange: (e: Event) => submit({ type: 'equip', member: m.id, item: i.id, on: (e.target as HTMLInputElement).checked }) })),
         h('td', { class: 'item-actions' },
@@ -324,7 +396,7 @@ function overrideSection(m: Member) {
   const index = state().members.indexOf(m);
   const path = h('input', { id: 'override-path', value: `members/${index}/`, 'aria-label': 'Field path' }) as HTMLInputElement;
   const value = h('input', { id: 'override-value', placeholder: 'JSON value, e.g. 12 or "text"', 'aria-label': 'New value' }) as HTMLInputElement;
-  return h('details', { class: 'override' },
+  return h('details', { class: 'hud-panel override' },
     h('summary', {}, 'Manual override'),
     h('p', { class: 'muted' }, 'For anything the sheet does not model: set any field of the campaign state. It is logged and can be restored like any other change.'),
     h('div', { class: 'row' }, path, value, h('button', { type: 'button', onclick: () => {
