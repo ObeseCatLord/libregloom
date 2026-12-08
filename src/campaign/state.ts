@@ -8,7 +8,7 @@ import {
 } from './rules';
 import type { CampaignRules } from './data';
 import { applyOutpost, newOutpost, outpostActions, type Enhancement, type Outpost, type OutpostAction } from './outpost';
-import { applyProgress, applyRewards, availableQuests, inSupply, readCrossedSections, readSection, personalQuest, progressActions, questName, type ProgressAction } from './progress';
+import { applyProgress, applyRewards, availableQuests, inSupply, prosperityLevelOf, readCrossedSections, readSection, personalQuest, progressActions, questName, type ProgressAction } from './progress';
 
 export const STATE_FORMAT = 'libregloom-campaign';
 export const STATE_VERSION = 1;
@@ -155,7 +155,10 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       const m = memberOf(state, action.member);
       const next = nextLevelXp(m.level);
       if (m.level >= MAX_LEVEL || next === null) throw Error(`${m.name} is already level ${MAX_LEVEL}.`);
-      if (m.xp < next) throw Error(`${m.name} needs ${next} XP to reach level ${m.level + 1}.`);
+      // Prosperity levelling (GH2E, Frosthaven): below half the prosperity level (rounded up) a character may level
+      // without the XP, which is then set to the new level's requirement (rulebook p. 53).
+      const byProsperity = m.xp < next && (rules.ruleset === 'gh2e' || rules.ruleset === 'fh') && m.level < Math.ceil(prosperityLevelOf(state, rules.ruleset) / 2);
+      if (m.xp < next && !byProsperity) throw Error(`${m.name} needs ${next} XP to reach level ${m.level + 1}.`);
       const level = m.level + 1;
       const card = rules.cards.get(action.card);
       if (!card || !levelUpChoices([...rules.cards.values()], m.classId, m.ownedCards, level).some(c => c.id === card.id)) {
@@ -171,7 +174,7 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       }
       const hp = maxHp(rules.classes.get(m.classId)!, level);
       return {
-        state: withMember(state, m.id, x => ({ ...x, level, ownedCards: [...x.ownedCards, card.id], perks, perkPoints })),
+        state: withMember(state, m.id, x => ({ ...x, level, ownedCards: [...x.ownedCards, card.id], perks, perkPoints, xp: byProsperity ? next : x.xp })),
         event: `${m.name} reached level ${level} (${hp} HP): added ${card.name}${perkText}.`,
       };
     }

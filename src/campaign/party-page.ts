@@ -254,7 +254,7 @@ function paintSheet() {
   if (!m) { sheet.replaceChildren(h('p', { class: 'muted' }, 'No characters yet.')); return; }
   const cls = rules.classes.get(m.classId);
   const next = nextLevelXp(m.level);
-  const canLevel = next !== null && m.xp >= next;
+  const canLevel = next !== null && (m.xp >= next || ((rules.ruleset === 'gh2e' || rules.ruleset === 'fh') && !m.retired && m.level < Math.ceil(prosperityLevelOf(state(), rules.ruleset) / 2)));
   const deck = rules.deckFor(m.classId, m.perks);
   const prev = XP_FOR_LEVEL[m.level] ?? 0;
   sheet.replaceChildren(
