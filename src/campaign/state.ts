@@ -7,8 +7,8 @@ import {
   CHECKS_PER_PERK, MAX_LEVEL, cardLevel, handProblems, levelUpChoices, maxHp, nextLevelXp, sellPrice,
 } from './rules';
 import type { CampaignRules } from './data';
-import { applyOutpost, newOutpost, outpostActions, type Enhancement, type Outpost, type OutpostAction } from './outpost';
-import { applyProgress, applyRewards, availableQuests, inSupply, prosperityLevelOf, readCrossedSections, readSection, personalQuest, progressActions, questName, type ProgressAction } from './progress';
+import { applyOutpost, newOutpost, outpostActions, RESOURCES, type Enhancement, type Outpost, type OutpostAction } from './outpost';
+import { applyProgress, applyRewards, availableQuests, inSupply, lootTreasure, prosperityLevelOf, readCrossedSections, readSection, personalQuest, progressActions, questName, type ProgressAction } from './progress';
 
 export const STATE_FORMAT = 'libregloom-campaign';
 export const STATE_VERSION = 1;
@@ -90,7 +90,9 @@ export type CampaignAction =
   | { type: 'remove-item'; member: string; item: string }
   | { type: 'equip'; member: string; item: string; on: boolean }
   | { type: 'record-scenario'; scenario: string; success: boolean;
-    results: Record<string, { xp: number; gold: number; checks: number }>;
+    results: Record<string, { xp: number; gold: number; checks: number; resources?: Record<string, number> }>;
+    /** Numbered treasures looted at the table, each with its character (and any random draw for it). */
+    treasures?: { treasure: string; member: string; scenario?: string; item?: string }[];
     unlock: string[]; prosperity: number; reputation: number;
     /** Also apply the scenario's own rewards from the import (gold, prosperity, items, reputation...); reward items go to itemsTo. */
     applyRewards?: boolean; itemsTo?: string;
@@ -258,11 +260,13 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
         const xp = int(r.xp, 'XP'); const gold = int(r.gold, 'Gold'); const checks = int(r.checks, 'Checkmarks');
         if (xp < 0 || gold < 0 || checks < 0) throw Error('Scenario rewards cannot be negative; use a manual override.');
         const total = m.checks + checks;
+        const res = Object.entries(r.resources ?? {}).filter(([k, v]) => RESOURCES.includes(k) && Number.isSafeInteger(v) && v > 0);
         next = withMember(next, id, x => ({
           ...x, xp: x.xp + xp, gold: x.gold + gold,
+          ...(res.length ? { resources: res.reduce((all, [k, v]) => ({ ...all, [k]: (all[k] ?? 0) + v }), { ...(x.resources ?? {}) }) } : {}),
           checks: total % CHECKS_PER_PERK, perkPoints: x.perkPoints + Math.floor(total / CHECKS_PER_PERK),
         }));
-        lines.push(`${m.name} +${xp} XP, +${gold} gold${checks ? `, +${checks} ✓` : ''}`);
+        lines.push(`${m.name} +${xp} XP, +${gold} gold${checks ? `, +${checks} ✓` : ''}${res.length ? `, ${res.map(([k, v]) => `${v} ${k}`).join(', ')}` : ''}`);
       }
       const scenarios = { ...next.scenarios };
       if (action.success) scenarios[action.scenario] = 'completed';
@@ -282,6 +286,8 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
         const rewards = rules.progress?.scenarioRewards.get(action.scenario)?.rewards;
         if (rewards) { const r = applyRewards(next, rewards, rules, undefined, undefined, action.itemsTo); next = r.state; auto.push(...r.notes); }
       }
+      // Treasures are kept win or lose (a lost scenario keeps its experience, gold and treasure).
+      for (const t of action.treasures ?? []) { const r = lootTreasure(next, { type: 'treasure', ...t }, rules); next = r.state; auto.push(r.event.replace(/\.$/, '')); }
       if (action.success) for (const id of action.conclusions ?? []) { const r = readSection(next, id, rules); next = r.state; auto.push(...r.notes.map(n => n.replace(/\.$/, ''))); }
       if (action.success && (rules.ruleset === 'gh2e' || rules.ruleset === 'fh')) {
         const bonus = Math.max(0, 4 - Object.keys(action.results ?? {}).length);

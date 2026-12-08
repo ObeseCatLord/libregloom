@@ -154,6 +154,28 @@ for (const edition of editions) {
   if (existsSync(layoutFile)) {
     const layouts = JSON.parse(readFileSync(layoutFile, 'utf8')) as Record<string, ScenarioLayout>;
     const known = new Set([...monsterDocs.values()].map(d => String(d.name)));
+    // The site's maps number their treasure chests; a map from elsewhere borrows those numbers room by room
+    // where they cannot be confused (one chest in the room, or every chest there the same number).
+    const siteFile = join(outRoot, 'tts', edition, 'site-layouts.json');
+    const siteLayouts = existsSync(siteFile) ? JSON.parse(readFileSync(siteFile, 'utf8')) as Record<string, ScenarioLayout> : {};
+    const numberChests = (layout: ScenarioLayout, site: ScenarioLayout | undefined) => {
+      if (!site || layout.source === 'site') return;
+      for (const room of layout.rooms) {
+        const mine = room.props.filter(p => p.kind === 'chest' && !p.treasure);
+        const theirs = site.rooms.find(r => r.number === room.number)?.props.filter(p => p.kind === 'chest' && p.treasure && /^\d+$/.test(p.treasure)) ?? [];
+        const numbers = [...new Set(theirs.map(p => p.treasure!))];
+        if (mine.length && mine.length === theirs.length && numbers.length === 1) for (const p of mine) p.treasure = numbers[0];
+        else if (mine.length === 1 && theirs.length === 1) mine[0].treasure = theirs[0].treasure;
+      }
+      // Rooms may be split differently (the site puts the opening tiles in one room): a scenario with a single
+      // numbered chest on both maps, or chests all of one number, matches as a whole.
+      const mine = layout.rooms.flatMap(r => r.props.filter(p => p.kind === 'chest' && !p.treasure));
+      const all = site.rooms.flatMap(r => r.props.filter(p => p.kind === 'chest' && p.treasure && /^\d+$/.test(p.treasure)));
+      const used = new Set(layout.rooms.flatMap(r => r.props.flatMap(p => (p.kind === 'chest' && p.treasure ? [p.treasure] : []))));
+      const left = all.filter(p => !used.has(p.treasure!));
+      const numbers = [...new Set(left.map(p => p.treasure!))];
+      if (mine.length && numbers.length === 1 && (mine.length === left.length || mine.length === 1)) for (const p of mine) p.treasure = numbers[0];
+    };
     let applied = 0;
     // Match by name (A/B variants share a map), using the number to break ties; solo scenarios are keyed by class.
     const norm = (t: string) => t.toLowerCase().replace(/\b[ab]$/, '').replace(/[^a-z]/g, '');
@@ -168,6 +190,7 @@ for (const edition of editions) {
         // Site exports key scenarios by their book number, so trust the number when names differ (variants such as "23A (Demons)").
         ?? (layouts[sc.index]?.source === 'site' && !sc.title.startsWith('Solo: ') ? layouts[sc.index] : undefined);
       if (!layout) return;
+      numberChests(layout, siteLayouts[layout.index]);
       scenarios[n] = { ...applyLayout(sc, layout, known, problems), bookIndex: layout.index };
       applied++;
     });

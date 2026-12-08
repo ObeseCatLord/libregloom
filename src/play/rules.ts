@@ -70,10 +70,12 @@ export interface Hero {
   infuse?: Element[];
   /** Loot X from a played half, resolved at the end of the turn from where the character stands. */
   loot?: number;
+  /** Treasure chests this character opened (their numbers, "G" for goal treasure, "?" when unnumbered). */
+  treasures?: string[];
 }
 /** A Frosthaven loot card: type and amount for 4 / 3 / 2 characters. */
 export interface LootCard { type: string; values: [number, number, number] }
-export interface Prop { id: string; kind: string; prefab: string; hex: Hex; hexes: Hex[]; room: string; rotation: number; gone: boolean; open: boolean; value?: number; section?: string }
+export interface Prop { id: string; kind: string; prefab: string; hex: Hex; hexes: Hex[]; room: string; rotation: number; gone: boolean; open: boolean; value?: number; section?: string; treasure?: string }
 export type OrderEntry = { kind: 'hero'; id: string; initiative: number; second: number } | { kind: 'monster'; classId: string; initiative: number };
 export interface Draw { attacker: string; target: string; cards: string[]; chosen: string; value: number; result: number; damage: number; text: string }
 export interface Proposal { seat: number; to: number; text: string }
@@ -98,7 +100,7 @@ export interface PlayState {
 
 export type PlanView = { rest: true } | { cards: CardFace[]; lead: number };
 /** A character as the host seated it: the imported member plus the campaign's loadout when there is one. */
-export type SeatMember = PartyMember & { maxHp?: number; modifiers?: string[]; enhancements?: Enhancement[] };
+export type SeatMember = PartyMember & { maxHp?: number; modifiers?: string[]; enhancements?: Enhancement[]; /** The campaign character this seat plays, for handing results back. */ campaignId?: string };
 export interface Setup { scenario: string; members: SeatMember[]; edition?: string }
 export interface Journal { seed: number; setup: Setup; commands: Command[] }
 export interface Command { id: string; revision: number; seat: number; action: Action }
@@ -289,7 +291,7 @@ export function createRules(content: Content) {
     }
     state.props = scenario.props.flatMap((p, i) => (p.byPartySize[players - 1] ? [{
       id: `p${i}`, kind: p.kind, prefab: p.prefab, hex: p.hex, hexes: p.hexes, room: p.room, rotation: p.rotation, gone: false, open: false,
-      ...(p.kind === 'loot' ? { value: 1 } : {}), ...(p.section ? { section: p.section } : {}),
+      ...(p.kind === 'loot' ? { value: 1 } : {}), ...(p.section ? { section: p.section } : {}), ...(p.treasure ? { treasure: p.treasure } : {}),
     }] : []));
     // Frosthaven: the scenario's loot deck, built from its loot card counts.
     const lootConfig = (scenario as { lootDeck?: Record<string, number> | null }).lootDeck;
@@ -541,7 +543,8 @@ export function createRules(content: Content) {
         text += ` ${f.name} loots ${gold} gold.`;
       } else if (p.kind === 'chest') {
         p.gone = true;
-        text += ` ${f.name} opens a treasure chest (resolve its reward from the book).`;
+        if (h) h.treasures = [...(h.treasures ?? []), p.treasure ?? '?'];
+        text += p.treasure && p.treasure !== 'G' ? ` ${f.name} opens treasure ${p.treasure} (its reward goes to the campaign with the results).` : ` ${f.name} opens a treasure chest (resolve its reward from the book).`;
       }
     }
     return text;
@@ -1394,7 +1397,7 @@ export function createRules(content: Content) {
         hand: own ? faces(h.hand, h) : null,
         discard: faces(h.discard, h), lost: faces(h.lost, h), active: faces(h.active, h),
         modifiers: { draw: h.deck.draw.length, discard: h.deck.discard, reshuffle: h.deck.reshuffle, bless: h.deck.draw.filter(c => c === 'bless').length, curse: h.deck.draw.filter(c => c === 'curse').length },
-        resources: h.resources ?? null,
+        resources: h.resources ?? null, treasures: h.treasures ?? [], campaignId: h.member.campaignId,
         items: (h.items ?? []).map((i, index) => ({ ...i, index })),
         persistentBonus: persistentBonus(s, f),
         summons: [...content.summons.values()].filter(x => x.classId === h.member.classId).map(x => ({ id: x.id, name: x.name, cardId: x.cardId })),

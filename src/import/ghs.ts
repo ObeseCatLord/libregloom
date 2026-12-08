@@ -885,7 +885,7 @@ export function applyLayout(sc: GhsScenario, layout: ScenarioLayout, monsterIds:
       monsters.push({ classId, hex: m.hex, room, byPartySize: m.byPartySize, ...(m.levelOffset ? { levelOffset: m.levelOffset } : {}) });
     }
     for (const p of r.props) {
-      props.push({ kind: p.kind, prefab: p.name, hex: p.hexes[0], hexes: p.hexes, room, rotation: 0, byPartySize: p.byPartySize ?? ['normal', 'normal', 'normal', 'normal'] });
+      props.push({ kind: p.kind, prefab: p.name, hex: p.hexes[0], hexes: p.hexes, room, rotation: 0, byPartySize: p.byPartySize ?? ['normal', 'normal', 'normal', 'normal'], ...(p.treasure ? { treasure: p.treasure } : {}) });
     }
     r.objectives.forEach((o, k) => objectives.push({ id: `${room}-o${k}`, name: o.name, health: o.health, escort: o.escort, initiative: null, room, hexes: o.hexes.slice(0, 1), count: 1, notes: [] }));
   }

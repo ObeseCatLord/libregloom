@@ -142,7 +142,7 @@ for (const { id, data } of maps) {
     const r = room(roomOfTile(o.tile1)); const hexes = hexesOf(o, DIR);
     const kind = o.map_item_kind === 3 ? null : KIND[o.map_item_kind] ?? 'prop';
     if (FLOOR_KINDS.has(o.map_item_kind)) addFloor(r, hexes);
-    if (kind) r.props.push({ kind, name: images.get(o.info_id)?.name ?? infos.get(o.info_id)?.name ?? 'Overlay', hexes });
+    if (kind) r.props.push({ kind, name: images.get(o.info_id)?.name ?? infos.get(o.info_id)?.name ?? 'Overlay', hexes, ...(kind === 'chest' && o.misc ? { treasure: o.misc } : {}) });
   }
   for (const m of ms.monsters ?? []) {
     const r = room(roomOfTile(m.tile1));

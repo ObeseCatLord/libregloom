@@ -935,3 +935,6 @@ dialog fieldset { border: 0; padding: 0; margin-top: 10px; }
 .progress-sheet .mastery { display: block; margin: 0.2em 0; }
 #progress-panel .tracks { display: flex; flex-wrap: wrap; gap: 0.4em 1em; align-items: center; }
 #progress-panel .class-list { columns: 3 14em; }
+
+/* Checkbox rows in the record dialog sit inline with their text. */
+dialog form label.inline-check { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

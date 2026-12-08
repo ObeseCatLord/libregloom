@@ -16,7 +16,9 @@ import {
 } from './outpost';
 import { heroCrestSvg } from '../ui/crests';
 import { campaignSheet, characterProgress, recruitableClasses, type Ctx } from './progress-page';
-import { inSupply, prosperityLevelOf, startingGold, tracksClasses } from './progress';
+import { inSupply, prosperityLevelOf, randomItemPool, randomScenarioPool, startingGold, tracksClasses, treasureText } from './progress';
+import { clearPlayResult, loadPlayResult, type PlayResult } from './handoff';
+import { currentEdition } from '../edition';
 import { formatAbilityRow } from '../ui-tokens';
 import '../style.css';
 import './party.css';
@@ -137,6 +139,7 @@ function paint(error?: string) {
   paintScenarios(s);
   paintOutpost(s);
   paintProgress();
+  paintPendingResult();
   paintLog();
   paintShare();
   paintSheet();
@@ -600,7 +603,37 @@ function openLevelUp(m: Member) {
 
 // ---- record a scenario --------------------------------------------------------------
 
-function openRecord() {
+/** Treasures the table looted, with random draws made here so the command replays the same. */
+function fromTable(result: PlayResult) {
+  const st = state();
+  const treasures = result.heroes.flatMap(x => (x.campaignId && st.members.some(m => m.id === x.campaignId) ? x.treasures : [])
+    .filter(t => /^\d+$/.test(t) && !(st.treasures ?? []).includes(t))
+    .map(t => {
+      const reward = rules.progress?.treasures[Number(t) - 1] ?? '';
+      const any = <T>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+      return {
+        treasure: t, member: x.campaignId!,
+        ...(/randomScenario/.test(reward) ? { scenario: any(randomScenarioPool(st, rules)) } : {}),
+        ...(/randomItem(Design|Blueprint)/.test(reward) ? { item: any(randomItemPool(st, rules, /Blueprint/.test(reward))) } : {}),
+      };
+    }));
+  return treasures.length && rules.progress ? { treasures } : {};
+}
+
+/** A table's results waiting to be recorded. */
+function paintPendingResult() {
+  const result = loadPlayResult(currentEdition());
+  const box = $('#pending-result');
+  if (!result) { box.hidden = true; return; }
+  box.hidden = false;
+  box.replaceChildren(
+    h('p', {}, h('strong', {}, `${result.success ? 'Won' : 'Lost'}: ${result.title}`), ` — results from the table (${new Date(result.at).toLocaleString()}).`),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'primary', onclick: () => openRecord(result) }, 'Record them'),
+      h('button', { type: 'button', class: 'quiet', onclick: () => { if (confirm('Discard the table’s results?')) { clearPlayResult(currentEdition()); paintPendingResult(); } } }, 'Discard')));
+}
+
+function openRecord(result: PlayResult | null = null) {
   const dialog = $<HTMLDialogElement>('#record-dialog');
   const s = state();
   const party = s.members.filter(m => m.active && !m.retired);
@@ -620,7 +653,7 @@ function openRecord() {
     const ends = [...(rules.progress?.sections.values() ?? [])].filter(x => x.conclusion && x.parent === select.value);
     const items = (rules.progress?.scenarioRewards.get(select.value)?.rewards?.items ?? []) as string[];
     endings.replaceChildren(
-      ...ends.map(x => h('label', {}, h('input', { type: 'checkbox', name: 'conclusion', value: x.index, checked: ends.length === 1 }), ` Read conclusion ${x.index}${x.title ? ` (${x.title})` : ''}`)),
+      ...ends.map(x => h('label', { class: 'inline-check' }, h('input', { type: 'checkbox', name: 'conclusion', value: x.index, checked: ends.length === 1 }), ` Read conclusion ${x.index}${x.title ? ` (${x.title})` : ''}`)),
       items.length && party.length ? h('label', {}, 'Reward items go to ', h('select', { name: 'itemsTo' }, ...party.map(m => h('option', { value: m.id }, m.name)))) : '');
     const info = rules.progress?.scenarioRewards.get(select.value);
     const r = info?.rewards ?? {};
@@ -632,7 +665,7 @@ function openRecord() {
   const goalBoxes = h('div', { class: 'row' }, ...party.filter(m => m.battleGoal).map(m => {
     const goal = rules.progress?.battleGoals.find(g => g.cardId === m.battleGoal);
     const name = rules.progress?.labels.battleGoals[m.battleGoal!]?.name ?? 'battle goal';
-    return h('label', {}, h('input', { type: 'checkbox', onchange: (e: Event) => {
+    return h('label', { class: 'inline-check' }, h('input', { type: 'checkbox', onchange: (e: Event) => {
       const box = form.querySelector<HTMLInputElement>(`input[name="${m.id}.checks"]`);
       if (box) box.value = String((Number(box.value) || 0) + ((e.target as HTMLInputElement).checked ? 1 : -1) * (goal?.checks ?? 1));
     } }), ` ${m.name} achieved “${name}”`);
@@ -648,11 +681,11 @@ function openRecord() {
       h('tbody', {}, ...party.map(m => h('tr', {}, h('th', {}, m.name),
         ...(['xp', 'gold', 'checks'] as const).map(k => h('td', {}, h('input', { type: 'number', min: '0', step: '1', value: '0', name: `${m.id}.${k}`, 'aria-label': `${m.name} ${k}` }))))))),
     h('p', { class: 'muted' }, 'Enter totals from the table: XP from cards plus the success bonus (4 + 2 × scenario level), and gold from looted coins.'),
-    rules.progress ? h('label', {}, h('input', { type: 'checkbox', name: 'apply', checked: true }), ' Apply the scenario’s own rewards on a win: ', rewardNote) : null,
+    rules.progress ? h('label', { class: 'inline-check' }, h('input', { type: 'checkbox', name: 'apply', checked: true }), ' Apply the scenario’s own rewards on a win: ', rewardNote) : null,
     endings,
     goalBoxes,
     h('label', {}, 'Unlocked scenarios', unlock, unlockList),
-    h('div', { class: 'row' }, num('prosperity', 'Prosperity ±'), num('reputation', 'Reputation ±')),
+    h('div', { class: 'row' }, num('prosperity', 'Prosperity ±'), rules.ruleset === 'gh' ? num('reputation', 'Reputation ±') : null),
     h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), h('button', { type: 'submit', class: 'primary', id: 'record-confirm' }, 'Record')));
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -664,19 +697,39 @@ function openRecord() {
     if (unknown.length) { say(`Unknown scenario: ${unknown[0].slice(1)}`, true); return; }
     const results = Object.fromEntries(party.map(m => [m.id, {
       xp: Number(data.get(`${m.id}.xp`)) || 0, gold: Number(data.get(`${m.id}.gold`)) || 0, checks: Number(data.get(`${m.id}.checks`)) || 0,
+      ...(result?.heroes.find(x => x.campaignId === m.id)?.resources ? { resources: result.heroes.find(x => x.campaignId === m.id)!.resources } : {}),
     }]));
     submit({ type: 'record-scenario', scenario: String(data.get('scenario')), success: data.get('success') === '1', results,
       unlock: unlockIds, prosperity: Number(data.get('prosperity')) || 0, reputation: Number(data.get('reputation')) || 0,
       ...(rules.progress && data.get('apply') ? { applyRewards: true, ...(data.get('itemsTo') ? { itemsTo: String(data.get('itemsTo')) } : {}) } : {}),
-      ...(data.getAll('conclusion').length ? { conclusions: data.getAll('conclusion').map(String) } : {}) });
+      ...(data.getAll('conclusion').length ? { conclusions: data.getAll('conclusion').map(String) } : {}),
+      ...(result ? fromTable(result) : {}) });
+    if (result) { clearPlayResult(currentEdition()); paint(); }
     dialog.close();
   });
   dialog.replaceChildren(form);
+  if (result && rules.scenarios.has(result.scenario)) select.value = result.scenario;
   if (rules.progress) showRewards();
+  if (result) {
+    // Prefill from the table: each character's XP (with the success bonus) and gold, and the treasures they opened.
+    form.querySelector<HTMLInputElement>(`input[name="success"][value="${result.success ? '1' : '0'}"]`)!.checked = true;
+    for (const hero of result.heroes) {
+      const m = party.find(x => x.id === hero.campaignId);
+      if (!m) continue;
+      form.querySelector<HTMLInputElement>(`input[name="${m.id}.xp"]`)!.value = String(hero.xp);
+      form.querySelector<HTMLInputElement>(`input[name="${m.id}.gold"]`)!.value = String(hero.gold);
+    }
+    const looted = result.heroes.flatMap(x => x.treasures.filter(t => /^\d+$/.test(t)).map(t => ({ t, id: x.campaignId })));
+    if (looted.length) endings.after(h('p', {}, `Treasures: ${looted.map(l => `${l.t} (${party.find(x => x.id === l.id)?.name ?? '?'}): ${treasureText(rules, l.t)}`).join('; ')}`));
+    const unnumbered = result.heroes.reduce((n, x) => n + x.treasures.filter(t => !/^\d+$/.test(t)).length, 0);
+    if (unnumbered) endings.after(h('p', { class: 'muted' }, `${unnumbered} chest${unnumbered > 1 ? 's' : ''} without a number (goal treasure or unknown): loot ${unnumbered > 1 ? 'them' : 'it'} from the campaign sheet.`));
+  }
   dialog.showModal();
 }
 
 $('#record-open').addEventListener('click', () => { if (view) openRecord(); });
+// The table opens this page with #result after sending its results.
+window.addEventListener('storage', e => { if (e.key?.startsWith('libregloom-play-result:') && view) paintPendingResult(); });
 $('#export').addEventListener('click', () => {
   if (!view) return;
   const blob = new Blob([exportFile(view.journal)], { type: 'application/json' });

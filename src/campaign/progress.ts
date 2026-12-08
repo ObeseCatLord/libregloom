@@ -568,7 +568,7 @@ function retire(state: CampaignState, action: Extract<ProgressAction, { type: 'r
   return { state: s, event: `${m.name} retires${quest ? `, having completed “${questName(rules, quest)}”` : ''}: ${notes.join('; ')}.` };
 }
 
-function lootTreasure(state: CampaignState, action: Extract<ProgressAction, { type: 'treasure' }>, rules: CampaignRules): { state: CampaignState; event: string } {
+export function lootTreasure(state: CampaignState, action: Extract<ProgressAction, { type: 'treasure' }>, rules: CampaignRules): { state: CampaignState; event: string } {
   const n = String(action.treasure);
   const reward = rules.progress?.treasures[Number(n) - 1];
   if (!reward) throw Error('Unknown treasure number.');

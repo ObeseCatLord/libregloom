@@ -7,6 +7,7 @@ import { hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './
 import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type FigureView, type Journal, type PlayView, type SeatMember, type Zone } from './rules';
 import { PlayScene, type Pick } from './scene';
 import { loadParty } from '../campaign/api';
+import { savePlayResult, successXp } from '../campaign/handoff';
 import { EDITIONS, currentEdition, editionName, importBase } from '../edition';
 import type { ImportedCard, ImportedClass } from '../import/digital';
 import { ELEMENT_SVG, heroCrestSvg } from '../ui/crests';
@@ -71,6 +72,7 @@ let view: PlayView | null = null;
 let submit: (action: Action) => void = () => {};
 let isHost = false;
 let hostCode = '';
+let hostEdition = edition;
 let hostIdentity = '';
 // Local, per-seat interface state; never shared.
 const ui = {
@@ -98,7 +100,7 @@ async function lobby() {
     const loadout = await loadParty().catch(() => null);
     const party = loadout?.members.length
       ? { campaign: loadout.campaign, members: loadout.members.map((m): SeatMember => ({
-        classId: m.classId, name: m.name, level: m.level, xp: m.xp, gold: m.gold, ownedCards: [], perks: [],
+        campaignId: m.id, classId: m.classId, name: m.name, level: m.level, xp: m.xp, gold: m.gold, ownedCards: [], perks: [],
         handCards: m.hand.map(c => c.id), items: m.items.map(i => i.id), maxHp: m.maxHp, modifiers: m.modifierLabels, enhancements: m.enhancements })) }
       : imported ? { campaign: imported.campaign, members: imported.members as SeatMember[] } : null;
     const old = (manifest.importer ?? 1) < NEEDS_IMPORTER;
@@ -157,6 +159,7 @@ async function bootHost(code: string) {
   const journal = JSON.parse(raw) as Journal;
   // The table keeps the edition it was set up with, whatever the lobby shows now.
   if (journal.setup.edition) get = browserFetch(importBase(journal.setup.edition));
+  hostEdition = journal.setup.edition ?? edition;
   const content = await loadContent(get, journal.setup.scenario);
   const rules = createRules(content);
   const history = rules.replay(journal);
@@ -496,7 +499,17 @@ function showTurn(v: PlayView) {
       h('div', { className: 'row' },
         button('Scenario won', () => submit({ type: 'result', result: 'won', reason: 'Declared by the table.' })),
         button('Scenario lost', () => submit({ type: 'result', result: 'lost', reason: 'Declared by the table.' })))));
-  } else if (isHost && v.result) parts.push(button('Reopen scenario', () => submit({ type: 'result', result: null })));
+  } else if (isHost && v.result) {
+    parts.push(button('Reopen scenario', () => submit({ type: 'result', result: null })));
+    // Hand the outcome to the campaign: XP (with the success bonus), gold, resources and treasures per character.
+    if (v.heroes.some(x => x.campaignId)) parts.push(button('Send results to the campaign', () => {
+      savePlayResult({
+        edition: hostEdition, scenario: v.scenarioId, title: v.title, success: v.result === 'won', level: v.level, at: new Date().toISOString(),
+        heroes: v.heroes.map(x => ({ campaignId: x.campaignId, name: x.name, classId: x.classId, xp: x.xp + (v.result === 'won' ? successXp(v.level) : 0), gold: x.coins, ...(x.resources ? { resources: x.resources } : {}), treasures: x.treasures })),
+      });
+      window.open(`./party.html?edition=${encodeURIComponent(hostEdition)}#result`, '_blank');
+    }, { className: 'primary' }));
+  }
   panel.replaceChildren(...parts.filter(Boolean) as Node[]);
 }
 

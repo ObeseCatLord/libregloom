@@ -13,7 +13,7 @@ import type { Placement } from './digital';
 // ---- shared layout format ---------------------------------------------------
 
 export interface LayoutMonster { name: string; hex: Hex; byPartySize: [Placement, Placement, Placement, Placement]; levelOffset?: number; aliases?: string[] }
-export interface LayoutProp { kind: string; name: string; hexes: Hex[]; section?: string; byPartySize?: [Placement, Placement, Placement, Placement] }
+export interface LayoutProp { kind: string; name: string; hexes: Hex[]; section?: string; /** A chest's number in the treasure index ("G" for a goal treasure). */ treasure?: string; byPartySize?: [Placement, Placement, Placement, Placement] }
 export interface LayoutObjective { name: string; health: string | number; hexes: Hex[]; escort: boolean }
 export interface LayoutRoom {
   /** The scenario book's room number; matches Secretariat's roomNumber. */
