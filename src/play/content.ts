@@ -32,6 +32,8 @@ export interface Content {
   ruleset: Ruleset;
   summons: Map<string, ImportedSummon>;
   items?: Map<string, ImportedItem>;
+  /** Scenario-book pages and section texts (npm run import-books). */
+  story?: { scenarios: Record<string, string>; sections: Record<string, string> } | null;
 }
 
 /** The import must carry importer 3's card text (nested rows, active bonuses). */
@@ -49,7 +51,7 @@ export async function loadCatalog(get: Fetch) {
 
 export async function loadContent(get: Fetch, scenarioId: string): Promise<Content> {
   if (!/^[\w-]+$/.test(scenarioId)) throw Error('Unknown scenario.');
-  const [scenario, classes, cards, monsters, monsterCards, party, manifest, summons, items] = await Promise.all([
+  const [scenario, classes, cards, monsters, monsterCards, party, manifest, summons, items, story] = await Promise.all([
     get<ImportedScenario>(`scenarios/${scenarioId}.json`),
     get<ImportedClass[]>('classes.json'),
     get<ImportedCard[]>('cards.json'),
@@ -59,12 +61,14 @@ export async function loadContent(get: Fetch, scenarioId: string): Promise<Conte
     get<Manifest>('manifest.json').catch(() => null),
     get<ImportedSummon[]>('summons.json').catch(() => [] as ImportedSummon[]),
     get<ImportedItem[]>('items.json').catch(() => [] as ImportedItem[]),
+    get<Content['story']>('story.json').catch(() => null),
   ]);
   return {
     scenario,
     ruleset: manifest?.ruleset ?? 'gh',
     summons: new Map(summons.map(x => [x.id, x])),
     items: new Map(items.map(x => [x.id, x])),
+    story,
     classes: new Map(classes.map(c => [c.id, c])),
     cards: new Map(cards.map(c => [c.id, c])),
     monsters: new Map(monsters.map(m => [m.id, m])),

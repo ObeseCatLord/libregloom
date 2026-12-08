@@ -1349,3 +1349,6 @@ body.play #game-log li {
 }
 body.play #game-log li.undone { opacity: 0.45; text-decoration: line-through; }
 body.play #game-log button { grid-column: 2; justify-self: start; padding: 2px 6px; font-size: 10px; }
+
+/* Scenario-book and section text in the Decks panel. */
+.story-text { white-space: pre-line; max-height: 40vh; overflow: auto; }

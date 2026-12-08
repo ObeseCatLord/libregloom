@@ -11,6 +11,8 @@
     "verify": "playwright test",
     "import-digital": "tsx tools/import-digital.ts",
     "import-ghs": "tsx tools/import-ghs.ts",
+    "import-tts": "tsx tools/import-tts.ts",
+    "import-books": "tsx tools/import-books.ts",
     "pack-models": "tsx tools/pack-models.ts"
   },
   "dependencies": {

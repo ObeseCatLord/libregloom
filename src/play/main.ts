@@ -645,6 +645,17 @@ function summonButtons(v: PlayView, f: FigureView) {
     }, { className: 'cond-toggle', title: x.cardId ? `Card ${x.cardId}` : '' }))));
 }
 
+/** The scenario-book page and the text of every section read so far; the newest section opens. */
+function storyBlocks(v: PlayView) {
+  if (!v.story) return [];
+  const block = (title: string, text: string, open: boolean) => h('details', { className: 'story', open } as Partial<HTMLDetailsElement>,
+    h('summary', { textContent: title }), h('p', { className: 'story-text', textContent: text }));
+  return [
+    ...(v.story.scenario ? [block('Scenario book', v.story.scenario, false)] : []),
+    ...v.story.sections.map((s, i) => block(`Section ${s.id}`, s.text || '(no text for this section)', i === v.story!.sections.length - 1)),
+  ];
+}
+
 /** Reads a section the scenario book points to (a door, a trigger): reveals its rooms and its rules. */
 function sectionPicker(v: PlayView) {
   const pick = h('select', { aria: { label: 'Section' } }, ...v.sectionChoices.map(id => new Option(`Section ${id}`, id)));
@@ -659,6 +670,7 @@ function showMonsters(v: PlayView) {
       m.card ? h('ul', { className: 'card-lines' }, ...m.card.lines.map(l => h('li', {}, formatAbilityRow(l)))) : h('p', { className: 'help', textContent: `Deck ${m.draw} cards · discard ${m.discard}` }))),
     h('p', { className: 'help', textContent: `${v.figures.filter(f => f.kind === 'monster').length} monsters on the board${v.hiddenMonsters ? `, ${v.hiddenMonsters} behind closed doors` : ''} · monster level ${v.level} · monster modifiers ${v.monsterModifiers.draw} left${v.monsterModifiers.bless ? ` (${v.monsterModifiers.bless} bless)` : ''}${v.monsterModifiers.curse ? ` (${v.monsterModifiers.curse} curse)` : ''}${v.lootDeck ? ` · loot deck ${v.lootDeck.draw} left` : ''}` }),
     ...v.notes.map(n => h('p', { className: 'help scenario-note', textContent: n })),
+    ...storyBlocks(v),
     ...v.specialRules.map(n => h('p', { className: 'help scenario-note', textContent: `Rule: ${n}` })),
     v.sections.length ? h('p', { className: 'help', textContent: `Sections read: ${v.sections.join(', ')}` }) : null,
     v.sectionChoices.length ? sectionPicker(v) : null,

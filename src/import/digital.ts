@@ -12,7 +12,7 @@ export type Placement = 'normal' | 'elite' | null;
 import type { EnhanceSlot, HalfEffect } from './ghs';
 export interface ImportedRoom { id: string; name: string; parent: string | null; revealed: boolean; tiles: Hex[]; walls: Hex[] }
 export interface ImportedMonster { classId: string; hex: Hex; room: string; byPartySize: [Placement, Placement, Placement, Placement]; levelOffset?: number }
-export interface ImportedProp { kind: string; prefab: string; hex: Hex; hexes: Hex[]; room: string; rotation: number; byPartySize: [Placement, Placement, Placement, Placement] }
+export interface ImportedProp { kind: string; prefab: string; hex: Hex; hexes: Hex[]; room: string; rotation: number; byPartySize: [Placement, Placement, Placement, Placement]; section?: string }
 export interface ImportedScenario {
   id: string; file: string; title: string;
   rooms: ImportedRoom[]; monsters: ImportedMonster[]; props: ImportedProp[];

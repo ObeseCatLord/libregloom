@@ -73,7 +73,7 @@ export interface Hero {
 }
 /** A Frosthaven loot card: type and amount for 4 / 3 / 2 characters. */
 export interface LootCard { type: string; values: [number, number, number] }
-export interface Prop { id: string; kind: string; prefab: string; hex: Hex; hexes: Hex[]; room: string; rotation: number; gone: boolean; open: boolean; value?: number }
+export interface Prop { id: string; kind: string; prefab: string; hex: Hex; hexes: Hex[]; room: string; rotation: number; gone: boolean; open: boolean; value?: number; section?: string }
 export type OrderEntry = { kind: 'hero'; id: string; initiative: number; second: number } | { kind: 'monster'; classId: string; initiative: number };
 export interface Draw { attacker: string; target: string; cards: string[]; chosen: string; value: number; result: number; damage: number; text: string }
 export interface Proposal { seat: number; to: number; text: string }
@@ -289,7 +289,7 @@ export function createRules(content: Content) {
     }
     state.props = scenario.props.flatMap((p, i) => (p.byPartySize[players - 1] ? [{
       id: `p${i}`, kind: p.kind, prefab: p.prefab, hex: p.hex, hexes: p.hexes, room: p.room, rotation: p.rotation, gone: false, open: false,
-      ...(p.kind === 'loot' ? { value: 1 } : {}),
+      ...(p.kind === 'loot' ? { value: 1 } : {}), ...(p.section ? { section: p.section } : {}),
     }] : []));
     // Frosthaven: the scenario's loot deck, built from its loot card counts.
     const lootConfig = (scenario as { lootDeck?: Record<string, number> | null }).lootDeck;
@@ -448,6 +448,8 @@ export function createRules(content: Content) {
 
   function openDoor(s: PlayState, door: Prop) {
     door.open = true;
+    // A door that names a section reads it: its rooms and rules come into play.
+    if (door.section && !(s.sections ?? []).includes(door.section)) return ` Door opened.${readSection(s, door.section)}${reveal(s, roomsAt(door.hex))}`;
     return ` Door opened.${reveal(s, roomsAt(door.hex))}`;
   }
 
@@ -1429,6 +1431,10 @@ export function createRules(content: Content) {
       lootDeck: s.lootDeck ? { draw: s.lootDeck.draw.length, drawn: s.lootDeck.drawn } : null,
       pendingAttack: s.pendingAttack ?? null,
       sections: s.sections ?? [],
+      story: content.story ? {
+        scenario: content.story.scenarios[(scenario as { bookIndex?: string }).bookIndex ?? ''] ?? null,
+        sections: (s.sections ?? []).map(id => ({ id, text: content.story!.sections[id] ?? '' })),
+      } : null,
       sectionChoices: [...new Set([...Object.keys(sectionRooms), ...rules.flatMap(r => (r.section ? [r.section] : []))])].filter(id => !(s.sections ?? []).includes(id)),
       specialRules: rules.filter(r => r.note && (!r.section || (s.sections ?? []).includes(r.section)) && !(s.rulesDisabled ?? []).includes(r.id)).map(r => r.note),
       board: {

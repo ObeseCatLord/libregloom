@@ -289,3 +289,25 @@ test.describe('review fixes', () => {
     expect([0, 9, 10, 19, 20].map(w => season(w))).toEqual(['summer', 'summer', 'winter', 'winter', 'summer']);
   });
 });
+
+test.describe('crossover classes', () => {
+  test.skip(!has('fh') || !has('gh2e'), 'no fh/gh2e import');
+
+  test('a Gloomhaven 2E campaign recruits a Frosthaven class, and the reverse', () => {
+    for (const [edition, other, classId] of [['gh2e', 'Frosthaven', 'fh:drifter'], ['fh', 'Gloomhaven 2E', 'gh2e:bruiser']] as const) {
+      const rules = buildRules({
+        classes: json(edition, 'classes.json'), cards: json(edition, 'cards.json'), items: json(edition, 'items.json'), perks: json(edition, 'perks.json'),
+        modifiers: json(edition, 'modifiers.json'), scenarios: json(edition, 'scenarios/index.json'), ruleset: edition,
+      });
+      const cls = rules.classes.get(classId)!;
+      expect(cls.name).toContain(other);
+      const ids = [...rules.cards.values()].map(c => c.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      let s: CampaignState = { format: 'libregloom-campaign', version: 1, name: 'X', prosperityXp: 0, reputation: 0, donations: 0, partyGold: 0, scenarios: {}, achievements: [], members: [], source: { kind: 'empty', campaign: '' }, notes: '' };
+      s = applyCampaign(s, { type: 'recruit', name: 'Cross', classId }, rules).state;
+      expect(s.members[0].hand.length).toBe(cls.handSize);
+      expect(s.members[0].hand.every(id => rules.cards.get(id)?.classId === classId)).toBe(true);
+      expect(rules.classPerks(classId).length).toBeGreaterThan(0);
+    }
+  });
+});

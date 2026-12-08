@@ -16,9 +16,10 @@ import { dirname, join, resolve } from 'node:path';
 import type { ImportedCard, ImportedMonsterClass } from '../src/import/digital';
 import {
   GHS_IMPORTER_VERSION, Labels, STANDARD_DECK, className, readCard, readGhsClass, readGhsItem, readModifier, readMonster,
-  readMonsterCard, readPerks, readScenario, readSummons, formulaSupported, type GhsMonsterCard, type ImportedSummon,
+  readMonsterCard, readPerks, readScenario, readSummons, formulaSupported, applyLayout, type GhsMonsterCard, type ImportedSummon,
 } from '../src/import/ghs';
 import { IMPORTER_VERSION } from '../src/import/digital';
+import type { ScenarioLayout } from '../src/import/tts';
 
 type Json = Record<string, unknown>;
 const argv = process.argv.slice(2);
@@ -53,42 +54,84 @@ for (const ed of allEditions) {
 const findMonster = (edition: string, name: string) => monsterDocs.get(`${edition}/${name}`) ?? [...monsterDocs.entries()].find(([k]) => k.endsWith(`/${name}`))?.[1];
 const findDeck = (edition: string, name: string) => deckDocs.get(`${edition}/${name}`) ?? [...deckDocs.entries()].find(([k]) => k.endsWith(`/${name}`))?.[1];
 
+
+/** Classes another box lets a new character take (crossover rules of both rulebooks). */
+const CROSSOVER: Record<string, string[]> = { gh2e: ['fh'], fh: ['gh2e'] };
+const CROSSOVER_OFFSET = 1_000_000;
+const EDITION_NAMES: Record<string, string> = { gh2e: 'Gloomhaven 2E', fh: 'Frosthaven', gh: 'Gloomhaven', jotl: 'Jaws of the Lion' };
+
+/**
+ * Card corrections and new decks from transcription (~/.cache/libregloom/overrides/<edition>/<class>.json):
+ * { "replace": [ability...], "rename": [{ cardId, to }], "add": [ability...] } in Secretariat's ability format.
+ */
+function deckAbilities(ed: string, doc: Json, problems: string[]): Json[] | null {
+  const deckFile = join(data, ed, 'character/deck', `${String(doc.deck ?? doc.name)}.json`);
+  const base = existsSync(deckFile) ? ((read(deckFile).abilities ?? []) as Json[]) : null;
+  const overrideFile = join(outRoot, 'overrides', ed, `${String(doc.name)}.json`);
+  if (!existsSync(overrideFile)) return base;
+  const o = read(overrideFile) as { replace?: Json[]; rename?: { cardId: number; to: string }[]; add?: Json[] };
+  const out = (base ?? []).map(a => ({ ...a }));
+  for (const r of o.replace ?? []) {
+    const at = out.findIndex(a => a.cardId === r.cardId && (a.name === r.name || !out.some(b => b !== a && b.cardId === r.cardId)));
+    if (at >= 0) out[at] = r; else problems.push(`${doc.name}: override for card ${r.cardId} matches no card`);
+  }
+  for (const r of o.rename ?? []) { const a = out.find(x => x.cardId === r.cardId); if (a) a.name = r.to; }
+  // A transcribed card whose ID exists replaces the placeholder; others are added.
+  for (const a of o.add ?? []) { const at = out.findIndex(x => x.cardId === a.cardId); if (at >= 0) out[at] = a; else out.push(a); }
+  return out;
+}
+
+function loadClasses(ed: string, prefix: string, offset: number, labels: Labels, problems: string[], suffix = '') {
+  const cards: ImportedCard[] = []; const summons: ImportedSummon[] = [];
+  const docs = list(join(data, ed, 'character')).map(f => read(join(data, ed, 'character', f)));
+  const named = docs.map(d => ({ ...d, name: `${prefix}${String(d.name)}` }));
+  const perks = named.map(d => readPerks(d, labels)).flat();
+  docs.forEach((doc, n) => {
+    const abilities = deckAbilities(ed, doc, problems);
+    if (!abilities?.length) { problems.push(`${prefix}${doc.name}: no ability deck`); return; }
+    for (const a of abilities) {
+      const card = readCard(a, `${prefix}${String(doc.name)}`, labels, ed);
+      card.id += offset;
+      if (cards.some(c => c.id === card.id)) {
+        // Stable across imports, so saved hands keep pointing at the same card.
+        let id = 100000 + card.id;
+        while (cards.some(c => c.id === id)) id += 100000;
+        problems.push(`${prefix}${doc.name}: ${card.name} repeats card ID ${card.id}; renumbered ${id}`);
+        card.id = id;
+      }
+      cards.push(card);
+    }
+    for (const sm of readSummons(named[n], abilities, labels)) {
+      if (!formulaSupported(sm.health)) problems.push(`summon ${sm.id}: formula “${sm.health}” is not supported`);
+      summons.push(sm);
+    }
+  });
+  return { classes: named.filter(d => cards.some(c => c.classId === d.name)).map(d => {
+    const orig = docs.find(x => `${prefix}${String(x.name)}` === d.name)!;
+    return { ...readGhsClass(d, cards, labels), name: `${className(orig, labels)}${suffix}` };
+  }), cards, perks, summons };
+}
+
 for (const edition of editions) {
   const dir = join(data, edition);
   if (!existsSync(join(dir, 'base.json'))) throw Error(`Unknown edition ${edition}. Known: ${allEditions.join(', ')}`);
   const base = read(join(dir, 'base.json'));
   const problems: string[] = [];
-  const classDocs = list(join(dir, 'character')).map(f => read(join(dir, 'character', f)));
-  const classNames = new Map(classDocs.map(d => [String(d.name), className(d, new Labels(labelTree))]));
+  const classNames = new Map<string, string>();
+  for (const ed of [edition, ...(CROSSOVER[edition] ?? [])]) {
+    for (const f of list(join(data, ed, 'character'))) { const d = read(join(data, ed, 'character', f)); classNames.set(String(d.name), className(d, new Labels(labelTree))); }
+  }
   const labels = new Labels(labelTree, classNames);
 
-  // Characters, their cards, perks and summons.
-  const cards: ImportedCard[] = [];
-  const summons: ImportedSummon[] = [];
-  const perks = classDocs.flatMap(d => readPerks(d, labels));
-  for (const doc of classDocs) {
-    const deckName = String(doc.deck ?? doc.name);
-    const deckFile = join(dir, 'character/deck', `${deckName}.json`);
-    if (!existsSync(deckFile)) { problems.push(`${doc.name}: no ability deck`); continue; }
-    const deck = read(deckFile);
-    const abilities = (deck.abilities ?? []) as Json[];
-    for (const a of abilities) {
-      const card = readCard(a, String(doc.name), labels, edition);
-      if (cards.some(c => c.id === card.id)) {
-        // Stable across imports, so saved hands keep pointing at the same card.
-        let id = 100000 + card.id;
-        while (cards.some(c => c.id === id)) id += 100000;
-        problems.push(`${doc.name}: ${card.name} repeats card ID ${card.id}; renumbered ${id}`);
-        card.id = id;
-      }
-      cards.push(card);
-    }
-    for (const sm of readSummons(doc, abilities, labels)) {
-      for (const f of [sm.health]) if (!formulaSupported(f)) problems.push(`summon ${sm.id}: formula “${f}” is not supported`);
-      summons.push(sm);
-    }
-  }
-  const classes = classDocs.filter(d => cards.some(c => c.classId === d.name)).map(d => readGhsClass(d, cards, labels));
+  // Characters, their cards, perks and summons; then the crossover classes of
+  // the other box (both rulebooks: any unlocked class from another Gloomhaven
+  // game can be chosen for a new character).
+  const own = loadClasses(edition, '', 0, labels, problems);
+  const cross = (CROSSOVER[edition] ?? []).map((ed, k) => loadClasses(ed, `${ed}:`, CROSSOVER_OFFSET * (k + 1), labels, problems, ` (${EDITION_NAMES[ed] ?? ed})`));
+  const classes = [...own.classes, ...cross.flatMap(c => c.classes)];
+  const cards = [...own.cards, ...cross.flatMap(c => c.cards)];
+  const perks = [...own.perks, ...cross.flatMap(c => c.perks)];
+  const summons = [...own.summons, ...cross.flatMap(c => c.summons)];
 
   // Scenarios (with the rooms their sections add) and the monsters they use.
   const sectionDocs = list(join(dir, 'sections')).map(f => read(join(dir, 'sections', f)));
@@ -97,6 +140,28 @@ for (const edition of editions) {
     const own = sectionDocs.filter(s => String(s.parent ?? '') === String(doc.index));
     return readScenario(doc, own, edition, labels);
   });
+  // Real layouts (Tabletop Simulator mod or digitized scenario book) replace the generated maps.
+  const layoutFile = join(outRoot, 'tts', edition, 'layouts.json');
+  if (existsSync(layoutFile)) {
+    const layouts = JSON.parse(readFileSync(layoutFile, 'utf8')) as Record<string, ScenarioLayout>;
+    const known = new Set([...monsterDocs.values()].map(d => String(d.name)));
+    let applied = 0;
+    // Match by name (A/B variants share a map), using the number to break ties; solo scenarios are keyed by class.
+    const norm = (t: string) => t.toLowerCase().replace(/\b[ab]$/, '').replace(/[^a-z]/g, '');
+    const byName = new Map<string, ScenarioLayout[]>();
+    for (const l of Object.values(layouts)) byName.set(norm(l.name), [...(byName.get(norm(l.name)) ?? []), l]);
+    scenarios.forEach((sc, n) => {
+      const name = sc.title.replace(/^Solo: /, '').replace(/^\S+ /, sc.title.startsWith('Solo: ') ? '' : '').trim();
+      const plain = sc.title.startsWith('Solo: ') ? sc.title.slice(6) : sc.title.slice(sc.index.length + 1);
+      void name;
+      const options = byName.get(norm(plain)) ?? [];
+      const layout = options.find(l => l.index === sc.index || l.index === sc.index.replace(/[AB]$/, '')) ?? (options.length === 1 ? options[0] : undefined);
+      if (!layout) return;
+      scenarios[n] = { ...applyLayout(sc, layout, known, problems), bookIndex: layout.index };
+      applied++;
+    });
+    console.log(`${edition}: ${applied} scenarios use real layouts from ${layoutFile}`);
+  }
   // Rule expressions the table cannot read never fire: list them.
   for (const sc of scenarios) for (const r of sc.rules) {
     const exprs = [r.round, ...r.figures.filter(f => ['damage', 'heal', 'setHp', 'killed'].includes(f.type)).map(f => f.value).filter(v => v !== undefined && v !== 'all'), ...r.spawns.map(x => x.count).filter(v => v !== undefined)] as (string | number)[];
@@ -154,6 +219,9 @@ for (const edition of editions) {
     if (existsSync(join(dir, `${f}.json`))) write(`campaign/${f}.json`, JSON.parse(readFileSync(join(dir, `${f}.json`), 'utf8')));
   }
   write('campaign/sections.json', sectionDocs);
+  // Story text extracted from the books you own (npm run import-books).
+  const booksFile = join(outRoot, 'tts', edition, 'books.json');
+  if (existsSync(booksFile)) write('story.json', JSON.parse(readFileSync(booksFile, 'utf8')));
   // Event and building text for the outpost (label/events/en.json and the buildings labels).
   const eventLabels = existsSync(join(dir, 'label/events/en.json')) ? ((read(join(dir, 'label/events/en.json')).events as Json)?.[edition] ?? {}) : {};
   write('campaign/labels.json', { events: eventLabels, buildings: (labelTree.buildings as Json) ?? {} });
@@ -161,7 +229,7 @@ for (const edition of editions) {
     format: 'libregloom-ghs-import', importer: IMPORTER_VERSION, ghsImporter: GHS_IMPORTER_VERSION, edition, buildId: `ghs-${edition}`,
     ruleset: edition, conditions: base.conditions ?? [], newAmStyle: base.newAmStyle === true,
     gameplayFingerprint: `ghs-${edition}-${GHS_IMPORTER_VERSION}`,
-    importedAt: new Date().toISOString(), layout: 'generated', problems,
+    importedAt: new Date().toISOString(), layout: scenarios.some(x => x.layout !== 'generated') ? 'real' : 'generated', problems,
     counts: { classes: classes.length, cards: cards.length, summons: summons.length, monsters: monsters.length, monsterCards: monsterCards.length, scenarios: scenarios.length, items: items.length, perks: perks.length },
   });
   writeFileSync(join(stage, 'CACHEDIR.TAG'), 'Signature: 8a477f597d28d172789f06886806bc55\n# Libregloom private import of Gloomhaven Secretariat data. Regenerable; do not back up or share.\n');

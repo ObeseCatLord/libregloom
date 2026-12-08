@@ -8,6 +8,7 @@
 // until real maps are imported. Story and scenario-book prose are not part of
 // its data either.
 import type { Hex } from '../hex';
+import type { ScenarioLayout } from './tts';
 import type {
   CardHalf, ImportedCard, ImportedClass, ImportedItem, ImportedModifier, ImportedModifierDeck, ImportedMonster,
   ImportedMonsterClass, ImportedPerk, ImportedProp, ImportedRoom, ImportedScenario, Placement,
@@ -667,9 +668,13 @@ export interface ScenarioRule {
 /** A scenario objective token or escort: a figure with health (a formula in C and L) and no ability deck. */
 export interface ImportedObjective { id: string; name: string; health: string | number; escort: boolean; initiative: number | null; room: string; hexes: Hex[]; count: string | number; notes: string[] }
 export interface GhsScenario extends ImportedScenario {
-  edition: string; index: string; notes: string[]; lootDeck: Record<string, number> | null; layout: 'generated';
+  edition: string; index: string; notes: string[]; lootDeck: Record<string, number> | null;
+  /** 'generated' placeholder rooms, or a real layout ('tts' from a Tabletop Simulator mod, 'book' digitized from the scenario book). */
+  layout: 'generated' | 'tts' | 'book';
   unlocks: string[]; links: string[]; rewards: unknown; sectionRooms: Record<string, string[]>;
   rules: ScenarioRule[]; objectives: ImportedObjective[];
+  /** Key of this scenario's page in story.json, when the books were imported. */
+  bookIndex?: string;
 }
 
 const placement = (m: Json): [Placement, Placement, Placement, Placement] => {
@@ -740,7 +745,8 @@ export function layoutRooms(rooms: { id: string; name: string; parent: string | 
 /** A scenario plus the rooms its sections add (sections whose `parent` is this scenario). */
 export function readScenario(doc: Json, sections: Json[], edition: string, labels: Labels): GhsScenario {
   const index = String(doc.index);
-  const title = labels.lookup(`scenario.title.${edition}.${index}`) ?? String(doc.name ?? `Scenario ${index}`);
+  // Solo scenarios reuse campaign numbers, so their title comes from their own name.
+  const title = (doc.solo ? undefined : labels.lookup(`scenario.title.${edition}.${index}`)) ?? String(doc.name ?? `Scenario ${index}`);
   const rooms: Parameters<typeof layoutRooms>[0] = [];
   const sectionRooms: Record<string, string[]> = {};
   const addRooms = (from: Json, prefix: string, initialRooms: boolean) => {
@@ -794,7 +800,9 @@ export function readScenario(doc: Json, sections: Json[], edition: string, label
   readRules(doc, null);
   for (const s of sections) readRules(s, String(s.index));
   return {
-    id: index.replace(/\W/g, '_'), file: `${edition}/scenarios/${index}`, title: `${index} ${title}`,
+    // Solo scenarios share numbers with campaign scenarios: give them their own IDs.
+    id: doc.solo ? `solo-${String(doc.solo)}` : index.replace(/\W/g, '_'), file: `${edition}/scenarios/${index}`,
+    title: doc.solo ? `Solo: ${title}` : `${index} ${title}`,
     rooms: layout.rooms, monsters: layout.monsters, props: layout.props, starts: layout.starts,
     winObjectives: [], loseObjectives: ['All characters exhausted'],
     scaleToPartyLevel: true,
@@ -816,3 +824,61 @@ export const FH_LOOT_CARDS: [string, number, number, number][] = [
   ] as [string, number, number, number][]),
   ['random_item', 1, 1, 1], ['special1', 1, 1, 1], ['special2', 1, 1, 1],
 ];
+
+// ---- real layouts -------------------------------------------------------------
+
+const hkey = (h: Hex) => `${h.q},${h.r}`;
+
+/**
+ * Replaces a scenario's placeholder geometry with a real layout. Layout rooms
+ * keep Secretariat's room IDs by room number, so section rules and reveals
+ * still line up; a door that names a section reads it when opened.
+ */
+export function applyLayout(sc: GhsScenario, layout: ScenarioLayout, monsterIds: Set<string>, problems: string[]): GhsScenario {
+  const idFor = (number: string) => sc.rooms.find(r => r.id === `r${number}` || r.id.endsWith(`-${number}`))?.id ?? `t${number}`;
+  const initial = new Set(sc.rooms.filter(r => r.revealed).map(r => r.id));
+  const firstRoom = layout.rooms.find(r => r.start.length)?.number ?? layout.rooms[0]?.number ?? '1';
+  const rooms: ImportedRoom[] = layout.rooms.map(r => {
+    const id = idFor(r.number);
+    return { id, name: `Room ${r.number}${r.tiles.length ? ` (${[...new Set(r.tiles)].join(', ')})` : ''}`, parent: null,
+      revealed: initial.size ? initial.has(id) : r.number === firstRoom, tiles: r.floor, walls: r.walls };
+  });
+  if (!rooms.some(r => r.revealed)) rooms.find(r => r.id === idFor(firstRoom))!.revealed = true;
+  const monsters: ImportedMonster[] = [];
+  const props: ImportedProp[] = [];
+  const objectives: ImportedObjective[] = [];
+  for (const r of layout.rooms) {
+    const room = idFor(r.number);
+    for (const m of r.monsters) {
+      const classId = [m.name, ...(m.aliases ?? [])].find(n => monsterIds.has(n));
+      if (!classId) problems.push(`scenario ${sc.index}: monster ${m.name} is not in the import`);
+      monsters.push({ classId: classId ?? m.name, hex: m.hex, room, byPartySize: m.byPartySize, ...(m.levelOffset ? { levelOffset: m.levelOffset } : {}) });
+    }
+    for (const p of r.props) {
+      props.push({ kind: p.kind, prefab: p.name, hex: p.hexes[0], hexes: p.hexes, room, rotation: 0, byPartySize: p.byPartySize ?? ['normal', 'normal', 'normal', 'normal'] });
+    }
+    r.objectives.forEach((o, k) => objectives.push({ id: `${room}-o${k}`, name: o.name, health: o.health, escort: o.escort, initiative: null, room, hexes: o.hexes.slice(0, 1), count: 1, notes: [] }));
+  }
+  for (const d of layout.doors) {
+    // The door belongs to the room it opens into (the later one).
+    const into = d.rooms.length > 1 ? idFor(d.rooms[d.rooms.length - 1]) : rooms[0].id;
+    props.push({ kind: 'door', prefab: d.name, hex: d.hex, hexes: [d.hex], room: into, rotation: 0, byPartySize: ['normal', 'normal', 'normal', 'normal'], ...(d.section ? { section: d.section } : {}) } as ImportedProp);
+  }
+  const starts = layout.rooms.flatMap(r => r.start);
+  const floor = new Set(layout.rooms.flatMap(r => r.floor.map(hkey)));
+  const off = monsters.filter(m => !floor.has(hkey(m.hex)));
+  if (off.length) problems.push(`scenario ${sc.index}: ${off.length} monsters off the floor`);
+  // Section rooms in the layout that Secretariat attached to sections.
+  const sectionRooms: Record<string, string[]> = {};
+  for (const [sec, ids] of Object.entries(sc.sectionRooms)) sectionRooms[sec] = ids.filter(id => rooms.some(r => r.id === id));
+  // A door's section reveals the room the door opens into.
+  for (const d of layout.doors) {
+    if (!d.section || d.rooms.length < 2) continue;
+    const into = idFor(d.rooms[d.rooms.length - 1]);
+    sectionRooms[d.section] = [...new Set([...(sectionRooms[d.section] ?? []), into])];
+  }
+  const goal = layout.goal?.type === 'defeat-all' ? ['Kill all enemies'] : sc.winObjectives;
+  const notes = [...sc.notes];
+  if (layout.goal?.section) notes.push(`When the goal is met, read section ${layout.goal.section}.`);
+  return { ...sc, rooms, monsters, props, objectives, starts: starts.length ? starts : sc.starts, sectionRooms, winObjectives: goal, notes, layout: layout.source === 'tts' ? 'tts' : 'book' };
+}
