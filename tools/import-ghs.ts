@@ -1,0 +1,174 @@
+// Imports Gloomhaven Secretariat's game data for one or more editions.
+//
+//   npm run import-ghs                       # gh2e and fh from ~/.cache/libregloom/src/ghs/data
+//   npm run import-ghs -- --data DIR --edition gh2e --edition fh --edition gh --edition jotl
+//
+// Fetch the data once with
+//   git clone --depth 1 --filter=blob:none --sparse https://github.com/Lurkars/gloomhavensecretariat ~/.cache/libregloom/src/ghs
+//   git -C ~/.cache/libregloom/src/ghs sparse-checkout set data
+//
+// Each edition goes to its own private, CACHEDIR-tagged cache
+// (~/.cache/libregloom/<edition>) in the Digital importer's format, so the dev
+// server serves it at /private/<edition>/. Never commit or share it.
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import type { ImportedCard, ImportedMonsterClass } from '../src/import/digital';
+import {
+  GHS_IMPORTER_VERSION, Labels, STANDARD_DECK, className, readCard, readGhsClass, readGhsItem, readModifier, readMonster,
+  readMonsterCard, readPerks, readScenario, readSummons, formulaSupported, type GhsMonsterCard, type ImportedSummon,
+} from '../src/import/ghs';
+import { IMPORTER_VERSION } from '../src/import/digital';
+
+type Json = Record<string, unknown>;
+const argv = process.argv.slice(2);
+const opt = (name: string) => argv.flatMap((a, i) => (a === `--${name}` ? [argv[i + 1]] : []));
+const data = resolve(opt('data')[0] ?? join(homedir(), '.cache/libregloom/src/ghs/data'));
+const editions = opt('edition').length ? opt('edition') : ['gh2e', 'fh'];
+const outRoot = resolve(opt('out')[0] ?? join(homedir(), '.cache/libregloom'));
+if (!existsSync(data)) throw Error(`No Secretariat data at ${data}. See the comment at the top of tools/import-ghs.ts.`);
+
+const read = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Json;
+const list = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')).sort() : []);
+const allEditions = readdirSync(data).filter(d => existsSync(join(data, d, 'base.json')));
+
+/** Merges two label trees; values in `b` win. */
+function merge(a: Json, b: Json): Json {
+  const out: Json = { ...a };
+  for (const [k, v] of Object.entries(b)) out[k] = v && typeof v === 'object' && !Array.isArray(v) && out[k] && typeof out[k] === 'object' ? merge(out[k] as Json, v as Json) : v;
+  return out;
+}
+// Every edition's English labels, so cross-edition references (a GH2E scenario
+// with a Frosthaven monster) still resolve; spoiler labels hold card text.
+let labelTree: Json = {};
+for (const ed of allEditions) for (const f of [join(data, ed, 'label/en.json'), join(data, ed, 'label/spoiler/en.json')]) if (existsSync(f)) labelTree = merge(labelTree, read(f));
+
+// Monsters and decks across all editions, for scenarios that borrow from other boxes.
+const monsterDocs = new Map<string, Json>();
+const deckDocs = new Map<string, Json>();
+for (const ed of allEditions) {
+  for (const f of list(join(data, ed, 'monster'))) { const d = read(join(data, ed, 'monster', f)); if (!monsterDocs.has(`${ed}/${d.name}`)) monsterDocs.set(`${ed}/${d.name}`, d); }
+  for (const f of list(join(data, ed, 'monster/deck'))) { const d = read(join(data, ed, 'monster/deck', f)); deckDocs.set(`${ed}/${d.name}`, d); }
+}
+const findMonster = (edition: string, name: string) => monsterDocs.get(`${edition}/${name}`) ?? [...monsterDocs.entries()].find(([k]) => k.endsWith(`/${name}`))?.[1];
+const findDeck = (edition: string, name: string) => deckDocs.get(`${edition}/${name}`) ?? [...deckDocs.entries()].find(([k]) => k.endsWith(`/${name}`))?.[1];
+
+for (const edition of editions) {
+  const dir = join(data, edition);
+  if (!existsSync(join(dir, 'base.json'))) throw Error(`Unknown edition ${edition}. Known: ${allEditions.join(', ')}`);
+  const base = read(join(dir, 'base.json'));
+  const problems: string[] = [];
+  const classDocs = list(join(dir, 'character')).map(f => read(join(dir, 'character', f)));
+  const classNames = new Map(classDocs.map(d => [String(d.name), className(d, new Labels(labelTree))]));
+  const labels = new Labels(labelTree, classNames);
+
+  // Characters, their cards, perks and summons.
+  const cards: ImportedCard[] = [];
+  const summons: ImportedSummon[] = [];
+  const perks = classDocs.flatMap(d => readPerks(d, labels));
+  for (const doc of classDocs) {
+    const deckName = String(doc.deck ?? doc.name);
+    const deckFile = join(dir, 'character/deck', `${deckName}.json`);
+    if (!existsSync(deckFile)) { problems.push(`${doc.name}: no ability deck`); continue; }
+    const deck = read(deckFile);
+    const abilities = (deck.abilities ?? []) as Json[];
+    for (const a of abilities) {
+      const card = readCard(a, String(doc.name), labels, edition);
+      if (cards.some(c => c.id === card.id)) {
+        // Stable across imports, so saved hands keep pointing at the same card.
+        let id = 100000 + card.id;
+        while (cards.some(c => c.id === id)) id += 100000;
+        problems.push(`${doc.name}: ${card.name} repeats card ID ${card.id}; renumbered ${id}`);
+        card.id = id;
+      }
+      cards.push(card);
+    }
+    for (const sm of readSummons(doc, abilities, labels)) {
+      for (const f of [sm.health]) if (!formulaSupported(f)) problems.push(`summon ${sm.id}: formula “${f}” is not supported`);
+      summons.push(sm);
+    }
+  }
+  const classes = classDocs.filter(d => cards.some(c => c.classId === d.name)).map(d => readGhsClass(d, cards, labels));
+
+  // Scenarios (with the rooms their sections add) and the monsters they use.
+  const sectionDocs = list(join(dir, 'sections')).map(f => read(join(dir, 'sections', f)));
+  const scenarios = list(join(dir, 'scenarios')).map(f => read(join(dir, 'scenarios', f))).map(doc => {
+    // A section's "parent" names its scenario; parentSections only says which section led to it.
+    const own = sectionDocs.filter(s => String(s.parent ?? '') === String(doc.index));
+    return readScenario(doc, own, edition, labels);
+  });
+  // Rule expressions the table cannot read never fire: list them.
+  for (const sc of scenarios) for (const r of sc.rules) {
+    const exprs = [r.round, ...r.figures.filter(f => ['damage', 'heal', 'setHp', 'killed'].includes(f.type)).map(f => f.value).filter(v => v !== undefined && v !== 'all'), ...r.spawns.map(x => x.count).filter(v => v !== undefined)] as (string | number)[];
+    for (const e of exprs) if (!formulaSupported(e)) problems.push(`scenario ${sc.index} rule ${r.id}: “${e}” cannot be evaluated; the rule does not fire`);
+  }
+  const used = new Set<string>(list(join(dir, 'monster')).map(f => f.replace(/\.json$/, '')));
+  for (const s of scenarios) for (const m of s.monsters) used.add(m.classId);
+
+  const monsters: ImportedMonsterClass[] = [];
+  const monsterCards: GhsMonsterCard[] = [];
+  const deckCards = new Map<string, number[]>();
+  let nextCard = 1;
+  for (const name of [...used].sort()) {
+    const doc = findMonster(edition, name);
+    if (!doc) { problems.push(`monster ${name}: not in Secretariat data`); continue; }
+    const deckName = String(doc.deck ?? doc.name);
+    if (!deckCards.has(deckName)) {
+      const deck = findDeck(edition, deckName);
+      if (!deck) problems.push(`monster ${name}: no ability deck ${deckName}`);
+      const ids: number[] = [];
+      for (const a of (deck?.abilities ?? []) as Json[]) { const id = nextCard++; ids.push(id); monsterCards.push(readMonsterCard(a, id, deckName, labels)); }
+      deckCards.set(deckName, ids);
+    }
+    const read = readMonster(doc, labels, deckCards.get(deckName)!);
+    for (const m of read) for (const level of m.levels) for (const f of Object.values(((level as { Formulas?: Record<string, string> }).Formulas) ?? {})) {
+      if (!formulaSupported(f)) problems.push(`monster ${m.id}: formula “${f}” is not supported; the stat reads 0`);
+    }
+    monsters.push(...read);
+  }
+
+  // Items, attack modifiers and campaign data.
+  const items = existsSync(join(dir, 'items.json')) ? (JSON.parse(readFileSync(join(dir, 'items.json'), 'utf8')) as Json[]).map(i => readGhsItem(i, edition, labels)) : [];
+  const labelsUsed = new Set<string>(['bless', 'curse', ...STANDARD_DECK, ...perks.flatMap(p => [...p.add, ...p.remove])]);
+  const modifiers = { cards: [...labelsUsed].map(l => readModifier(l)), decks: [{ id: 'Standard', monster: false, reducedRandomness: false, cards: STANDARD_DECK }, { id: 'Monster', monster: true, reducedRandomness: false, cards: STANDARD_DECK }] };
+  for (const p of perks) for (const r of p.remove) if (!STANDARD_DECK.includes(r) && !perks.some(q => q.classId === p.classId && q.add.includes(r))) problems.push(`${p.id}: removes “${r}”, which nothing adds`);
+
+  const out = join(outRoot, edition);
+  const stage = `${out}.staging-${process.pid}`;
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(join(stage, 'scenarios'), { recursive: true });
+  mkdirSync(join(stage, 'campaign'), { recursive: true });
+  const write = (file: string, value: unknown) => writeFileSync(join(stage, file), JSON.stringify(value));
+  write('classes.json', classes);
+  write('cards.json', cards);
+  write('summons.json', summons);
+  write('monsters.json', monsters);
+  write('monster-cards.json', monsterCards);
+  for (const s of scenarios) write(`scenarios/${s.id}.json`, s);
+  write('scenarios/index.json', scenarios.map(s => ({ id: s.id, title: s.title, rooms: s.rooms.length, monsters: s.monsters.length })));
+  write('items.json', items);
+  write('perks.json', perks);
+  write('modifiers.json', modifiers);
+  // Campaign-layer data the table does not use yet, kept as Secretariat wrote it.
+  for (const f of ['campaign', 'events', 'buildings', 'battle-goals', 'personal-quests', 'treasures', 'pets', 'challenges', 'trials', 'favors']) {
+    if (existsSync(join(dir, `${f}.json`))) write(`campaign/${f}.json`, JSON.parse(readFileSync(join(dir, `${f}.json`), 'utf8')));
+  }
+  write('campaign/sections.json', sectionDocs);
+  // Event and building text for the outpost (label/events/en.json and the buildings labels).
+  const eventLabels = existsSync(join(dir, 'label/events/en.json')) ? ((read(join(dir, 'label/events/en.json')).events as Json)?.[edition] ?? {}) : {};
+  write('campaign/labels.json', { events: eventLabels, buildings: (labelTree.buildings as Json) ?? {} });
+  write('manifest.json', {
+    format: 'libregloom-ghs-import', importer: IMPORTER_VERSION, ghsImporter: GHS_IMPORTER_VERSION, edition, buildId: `ghs-${edition}`,
+    ruleset: edition, conditions: base.conditions ?? [], newAmStyle: base.newAmStyle === true,
+    gameplayFingerprint: `ghs-${edition}-${GHS_IMPORTER_VERSION}`,
+    importedAt: new Date().toISOString(), layout: 'generated', problems,
+    counts: { classes: classes.length, cards: cards.length, summons: summons.length, monsters: monsters.length, monsterCards: monsterCards.length, scenarios: scenarios.length, items: items.length, perks: perks.length },
+  });
+  writeFileSync(join(stage, 'CACHEDIR.TAG'), 'Signature: 8a477f597d28d172789f06886806bc55\n# Libregloom private import of Gloomhaven Secretariat data. Regenerable; do not back up or share.\n');
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(dirname(out), { recursive: true });
+  renameSync(stage, out);
+  console.log(`${edition}: ${classes.length} classes, ${cards.length} cards, ${monsters.length} monster classes, ${monsterCards.length} monster cards, ${scenarios.length} scenarios, ${items.length} items, ${perks.length} perks → ${out}`);
+  for (const p of problems.slice(0, 12)) console.log(`  problem: ${p}`);
+  if (problems.length > 12) console.log(`  ... ${problems.length - 12} more in manifest.json`);
+}

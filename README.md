@@ -151,6 +151,117 @@ wall. The viewer dresses each scenario with the CC0 kit in
 come from `src/art/torchlight.ts`. To rebuild the kit from the downloaded
 archives, run `npm run pack-models -- DIR`.
 
+## Gloomhaven Second Edition, Frosthaven and other boxes
+
+`npm run import-ghs` imports Gloomhaven Secretariat's open game data
+(github.com/Lurkars/gloomhavensecretariat) into the same private-cache format:
+
+    git clone --depth 1 --filter=blob:none --sparse https://github.com/Lurkars/gloomhavensecretariat ~/.cache/libregloom/src/ghs
+    git -C ~/.cache/libregloom/src/ghs sparse-checkout set data
+    npm run import-ghs -- --edition gh2e --edition fh --edition gh --edition jotl
+
+Each edition lands in `~/.cache/libregloom/<edition>` and the dev server
+serves it at `/private/<edition>/`. Pick the game with `?edition=gh2e` (or
+`fh`, `gh`, `jotl`, `digital`) on the play and party pages, or from the
+lobby's Game menu. Campaigns are stored per edition. Without a campaign
+party the lobby offers a quick level-1 party; the party page's **New
+character** recruits level-1 characters of any class.
+
+The import brings classes, ability cards, perks, summons, monsters and
+their ability decks, items, scenarios with per-party-size spawns, the rooms
+their sections reveal, scenario notes, Frosthaven loot-deck configs, and
+the campaign files (events, buildings, battle goals, personal quests,
+sections) kept as raw JSON in `campaign/` for the campaign layer.
+Secretariat has no map geometry, so every scenario gets a generated
+placeholder layout (one hexagonal floor per room, chained by doors), and
+no scenario-book prose; set up from the book and move figures as needed.
+
+The table follows the edition's rules (`manifest.json` `ruleset`):
+
+- Frosthaven / GH2E conditions: ward halves (rounded down) and brittle
+  doubles the next damage, and together they cancel; any damage ends
+  regenerate; regenerate heals 1 at the start of the turn before wound;
+  bane deals 10 at the end of the figure's next turn; impair expires;
+  safeguard blocks the next negative condition or curse; a heal clears
+  wound, poison, brittle, bane, infect and rupture, and poison or infect
+  stops it restoring HP. These follow Secretariat's condition handling
+  (`ConditionManager.ts`, `Condition.ts`).
+- Bless and curse cards are shuffled into the right deck, count as x2 and
+  null, and return to the supply when drawn. Ten blesses in play in all;
+  ten monster curses and ten character curses, counted separately.
+  Modifier cards that bless or curse are applied automatically; card prose
+  on a modifier is shown, never applied.
+- Frosthaven: monsters drop no money; loot tokens draw from the scenario's
+  loot deck (money by scenario level, materials and herbs by party size).
+  The Frosthaven no-drop rule and the loot values come from the rulebook as
+  Secretariat encodes it; first-edition boxes keep money drops.
+- Summons come from each class's data, with HP formulas evaluated for the
+  character's level, and leave the board when their owner is exhausted.
+- Monster health and attack formulas ("7xC", "C+2", "Math.floor(7xC/2)")
+  are evaluated for the party and rounded like Secretariat; level offsets
+  ("living-corpse:+1") use the offset level's stats. Values that depend on
+  the scenario book (X, V) read 0 and are listed in `manifest.json`
+  `problems`.
+
+Scenario special rules run on the table from Secretariat's rule data:
+round conditions (`R == 1`, `R % 2 == 0 && C > 2`) fire at the start or
+end of a round or whenever their checks hold (an escort dead, graves
+destroyed, a monster present); they deal damage, heal, give or remove
+conditions, shuffle bless and curse into decks, set health, remove
+figures, spawn monsters (counts such as "one ooze per tree still
+standing"), set elements, read sections, turn other rules off and win or
+lose the scenario. Checks only see figures in revealed rooms. The importer
+lists any rule expression it cannot evaluate in `manifest.json`. Rules that depend on campaign achievements
+are listed at setup for the host. Objectives and escorts are figures with
+health formulas (`6+2xL`). **Read section** in the Monsters panel reveals a
+section's rooms and brings its rules into play. Opening a placeholder door
+only reveals the next room and names the section it belongs to, because
+the generated map cannot know which section the book reads there.
+
+Playing a card half applies what it does to the character: shield and
+retaliate on self (for the round, or while a persistent card stays
+active), heals and positive conditions on self, bless, Loot X (every token
+and treasure within range of where the character ends the turn), and
+element consumption with its bonuses (untick **consume elements** to keep
+them). Effects inside a card's prose ("If an enemy has died this round,
+perform: Heal 1") and in identity forms or boxes stay with the players. A
+half that already took effect cannot be taken back; restore an earlier
+revision from the log instead. Its attack opens in the
+resolver with value, range, target, pierce, conditions and curse filled in.
+Persistent lost halves stay active before going to the lost pile. Items
+ride along from the party: use them (use circles are counted), they become
+spent or consumed by their type, a long rest refreshes spent items, impair
+blocks them, and items with -1 icons add -1 cards to the deck.
+
+The party page adds, for Frosthaven, an **Outpost** panel: the week and
+season with the sections the calendar schedules, morale, soldiers,
+inspiration and defense, the Frosthaven supply, buildings (built and
+upgraded from the supply, party gold and prosperity, or wrecked and
+rebuilt) and the four event decks with their full text; resolving an
+outcome applies morale, gold, resources, prosperity, inspiration,
+soldiers, follow-up events, scheduled sections, building changes and
+unlocks. Characters carry their own resources and craft or brew items at
+the right building: materials come from the character, herbs from the
+character and then the supply, and component items are used up
+(Secretariat's crafting rules). Characters give gold to the party for
+buildings; buildings without a prosperity unlock need **Unlock** when the
+story opens them.
+**Enhancements** put stickers on owned cards for gold with Secretariat's
+cost rules (Frosthaven/Second Edition or first-edition table, multi-target,
+lost, persistent, card level, earlier stickers, the enhancer building);
+the table shows them and applies +1s, conditions, jump and elements.
+Prosperity levels follow each edition's thresholds.
+
+Known gaps in Secretariat's data: GH2E's Bladeswarm (crossed-swords) and
+the squidface class have no ability decks, and Frosthaven's Astral and
+Drill cards are placeholders. Still resolved by hand: monster focus and
+movement, push, pull and area targeting, effects on other figures (heals
+and conditions on allies, summoning placement), objective and escort
+turns, spawn positions (Secretariat places spawns at map markers this
+import has no map for, so they appear in the newest revealed room),
+outpost attacks, the town guard deck, campaign stickers, and carrying the
+table's gold, XP and resources back to the party page.
+
 ## License and content
 
 Libregloom's code is released into the public domain under the

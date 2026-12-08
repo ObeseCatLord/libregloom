@@ -7,6 +7,7 @@ import {
   CHECKS_PER_PERK, MAX_LEVEL, cardLevel, handProblems, levelUpChoices, maxHp, nextLevelXp, sellPrice,
 } from './rules';
 import type { CampaignRules } from './data';
+import { applyOutpost, outpostActions, type Enhancement, type Outpost, type OutpostAction } from './outpost';
 
 export const STATE_FORMAT = 'libregloom-campaign';
 export const STATE_VERSION = 1;
@@ -27,6 +28,9 @@ export interface Member {
   active: boolean;
   retired: boolean;
   notes: string;
+  /** Frosthaven: the character's own materials and herbs. */
+  resources?: Record<string, number>;
+  enhancements?: Enhancement[];
 }
 
 export interface CampaignState {
@@ -39,9 +43,13 @@ export interface CampaignState {
   /** Where the state came from, for the sheet header. */
   source: { kind: 'digital-import' | 'file' | 'empty'; campaign: string; importedAt?: string };
   notes: string;
+  /** Frosthaven's outpost: calendar, morale, supply, buildings and event decks. */
+  outpost?: Outpost;
 }
 
 export type CampaignAction =
+  | { type: 'recruit'; name: string; classId: string; gold?: number }
+  | OutpostAction
   | { type: 'level-up'; member: string; card: number; perk: string | null }
   | { type: 'set-hand'; member: string; cards: number[] }
   | { type: 'tick-perk'; member: string; perk: string }
@@ -175,6 +183,8 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       const m = memberOf(state, action.member);
       const item = rules.items.get(action.item);
       if (!item) throw Error('Unknown item.');
+      // Frosthaven items are crafted from resources, not bought; crafting is not modelled yet.
+      if (action.type === 'buy' && item.cost === 0 && action.price === undefined) throw Error(`${item.name} has no shop price (it is crafted or found). Use Add instead.`);
       const adding = action.type === 'buy' || action.type === 'add-item';
       const price = action.type === 'buy' ? int(action.price ?? item.cost, 'Price')
         : action.type === 'sell' ? int(action.price ?? sellPrice(item), 'Price') : 0;
@@ -235,6 +245,24 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       ].filter(Boolean);
       return { state: next, event: `${action.success ? 'Won' : 'Lost'} ${title}: ${[...lines, ...extra].join('; ') || 'no rewards'}.` };
     }
+    case 'recruit': {
+      // A new level-1 character: owns the class's level-1 and X cards, holds the first hand-size of them.
+      const cls = rules.classes.get(action.classId);
+      const name = String(action.name ?? '').trim();
+      if (!cls) throw Error('Choose a class.');
+      if (!name || name.length > 40) throw Error('Give the character a name of up to 40 characters.');
+      const owned = [...rules.cards.values()].filter(c => c.classId === cls.id && (c.level === 1 || c.level === '1' || c.level === 'X')).map(c => c.id);
+      const ids = new Set(state.members.map(m => m.id));
+      let id = `${cls.id}-${name.toLowerCase().replace(/\W+/g, '-')}`;
+      for (let n = 2; ids.has(id); n++) id = `${cls.id}-${name.toLowerCase().replace(/\W+/g, '-')}-${n}`;
+      const gold = int(action.gold ?? 0, 'Starting gold');
+      const member: Member = {
+        id, name, classId: cls.id, level: 1, xp: 0, gold, checks: 0, perkPoints: 0, perks: {},
+        ownedCards: owned, hand: owned.slice(0, cls.handSize), items: [], equipped: [],
+        active: state.members.filter(m => m.active && !m.retired).length < 4, retired: false, notes: '',
+      };
+      return { state: { ...state, members: [...state.members, member] }, event: `${name} the ${cls.name} joins the campaign${gold ? ` with ${gold} gold` : ''}.` };
+    }
     case 'set-scenario': {
       const title = rules.scenarioTitle(action.scenario);
       if (!title || !['locked', 'available', 'completed'].includes(action.status)) throw Error('Unknown scenario or status.');
@@ -247,6 +275,7 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       return { state: next, event: `Manual override: ${action.path} = ${JSON.stringify(action.value)}${action.note ? ` (${action.note})` : ''}.` };
     }
     default:
+      if (outpostActions.includes((action as { type: string }).type)) return applyOutpost(state, action as OutpostAction, rules);
       throw Error('Unknown campaign action.');
   }
 }

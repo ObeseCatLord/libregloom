@@ -11,6 +11,9 @@ import {
   activeRevisions, seedFromImport, type CampaignAction, type CampaignJournal, type CampaignState, type Member,
 } from './state';
 import { exportFile, hostCampaign, importFile, joinCampaign, loadJournal, type CampaignView } from './store';
+import {
+  HERBS, MATERIALS, RESOURCES, craftable, enhancementCost, eventText, newOutpost, prosperityFor, season, stickerLabel, stickersFor, title,
+} from './outpost';
 import { heroCrestSvg } from '../ui/crests';
 import { formatAbilityRow } from '../ui-tokens';
 import '../style.css';
@@ -114,7 +117,7 @@ function paint(error?: string) {
   if (!view) return;
   const s = state();
   $('#campaign-name').textContent = s.name;
-  const level = prosperityLevel(s.prosperityXp);
+  const level = rules.ruleset === 'gh' ? prosperityLevel(s.prosperityXp) : prosperityFor(rules.ruleset, s.prosperityXp);
   $('#campaign-summary').replaceChildren(
     h('span', {}, `Prosperity ${level} `, h('small', {}, `(${s.prosperityXp} ✓)`)), ' · ',
     h('span', {}, `Reputation ${s.reputation > 0 ? '+' : ''}${s.reputation}`),
@@ -125,6 +128,7 @@ function paint(error?: string) {
   else say(`Saved in this browser · revision ${revision()}`);
   paintMembers(s);
   paintScenarios(s);
+  paintOutpost(s);
   paintLog();
   paintShare();
   paintSheet();
@@ -168,7 +172,22 @@ function paintMembers(s: CampaignState) {
       h('summary', {}, `Retired (${retired.length})`),
       h('div', { class: 'bench-pop' }, ...retired.map(tabFor))));
   }
+  parts.push(recruitForm());
   nav.replaceChildren(...parts.filter((c): c is Node => Boolean(c)));
+}
+
+/** Starts a new level-1 character of any class in the import. */
+function recruitForm() {
+  const name = h('input', { name: 'recruit-name', placeholder: 'Name', 'aria-label': 'New character name', maxlength: '40' }) as HTMLInputElement;
+  const classes = [...rules.classes.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const cls = h('select', { name: 'recruit-class', 'aria-label': 'Class' }, ...classes.map(c => h('option', { value: c.id }, c.name))) as HTMLSelectElement;
+  const gold = h('input', { name: 'recruit-gold', type: 'number', min: '0', value: '0', 'aria-label': 'Starting gold', style: 'width:5em' }) as HTMLInputElement;
+  return h('details', { class: 'bench-dropdown recruit' },
+    h('summary', {}, 'New character'),
+    h('form', { class: 'bench-pop', onsubmit: (e: Event) => {
+      e.preventDefault();
+      submit({ type: 'recruit', name: name.value, classId: cls.value, gold: Number(gold.value) || 0 });
+    } }, name, cls, h('label', {}, 'Gold ', gold), h('button', { type: 'submit' }, 'Recruit')));
 }
 
 function paintScenarios(s: CampaignState) {
@@ -241,8 +260,116 @@ function paintSheet() {
         canLevel ? `Level up to ${m.level + 1}…` : next === null ? 'Max level' : `Level ${m.level + 1} at ${next} XP`))),
     handSection(m),
     h('div', { class: 'split' }, perkSection(m, deck), itemSection(m)),
+    ...[rules.outpost?.buildings.length ? h('div', { class: 'split' }, resourceSection(m), craftSection(m)) : null, enhanceSection(m)].filter((c): c is HTMLElement => c !== null),
     overrideSection(m),
   );
+}
+
+// ---- outpost (Frosthaven) ------------------------------------------------------
+
+const pm = (label: string, act: (d: number) => void, aria: string) => h('span', { class: 'pm' },
+  h('button', { type: 'button', class: 'quiet', 'aria-label': `${aria} −1`, onclick: () => act(-1) }, '−'), label,
+  h('button', { type: 'button', class: 'quiet', 'aria-label': `${aria} +1`, onclick: () => act(1) }, '+'));
+
+function paintOutpost(s: CampaignState) {
+  const panel = $('#outpost-panel');
+  const data = rules.outpost;
+  if (!data || !data.buildings.length) { panel.hidden = true; return; }
+  panel.hidden = false;
+  const o = s.outpost ?? newOutpost(data);
+  const prosperity = prosperityFor(rules.ruleset, s.prosperityXp);
+  const stat = (field: 'morale' | 'soldiers' | 'inspiration' | 'defense') =>
+    pm(` ${title(field)} ${o[field]} `, d => submit({ type: 'outpost', field, delta: d }), title(field));
+  const supply = h('div', { class: 'supply' }, ...RESOURCES.map(k => pm(` ${k} ${o.supply[k] ?? 0} `, d => submit({ type: 'resources', delta: { [k]: d } }), `Supply ${k}`)));
+  const buildingRows = data.buildings.map(b => {
+    const have = o.buildings[b.name];
+    const level = have?.level ?? 0;
+    const cost = level === 0 ? b.costs : b.upgrades?.[level - 1];
+    // effectNormal lists each level's label, such as "%data.buildings.inn.1%".
+    const ref = b.effectNormal?.[Math.max(0, level - 1)]?.match(/%data\.buildings\.([^.%]+)\.([^%]+)%/);
+    const label = ref ? (data.labels.buildings[ref[1]] as Record<string, string> | undefined)?.[ref[2]] : undefined;
+    const effect = label?.replace(/<[^>]+>/g, ' ').replace(/%[^%]+%/g, '…') ?? '';
+    const costText = cost ? Object.entries(cost).filter(([, v]) => v).map(([k, v]) => `${v} ${k}`).join(', ') : '';
+    const locked = level === 0 && !b.prosperityUnlock && !(o.unlocked ?? []).includes(b.name);
+    const blocked = !cost || locked || (cost.prosperity ?? 0) > prosperity || (b.requires && !o.buildings[b.requires]?.level);
+    return h('li', { title: effect },
+      h('strong', {}, title(b.name)), ` ${level ? `level ${level}${have?.wrecked ? ' (wrecked)' : ''}` : 'not built'} `,
+      locked ? h('button', { type: 'button', class: 'quiet', title: 'The story unlocks this building', onclick: () => submit({ type: 'unlock-building', building: b.name }) }, 'Unlock') : null,
+      cost ? h('button', { type: 'button', disabled: Boolean(blocked), title: costText, onclick: () => submit({ type: 'build', building: b.name }) }, `${level ? 'Upgrade' : 'Build'} (${costText})`) : null,
+      level ? h('button', { type: 'button', class: 'quiet', onclick: () => submit({ type: 'wreck', building: b.name, wrecked: !have!.wrecked }) }, have!.wrecked ? 'Rebuild' : 'Wreck') : null,
+      effect ? h('small', { class: 'muted' }, ` ${effect}`) : null);
+  });
+  // Events: draw one at random from a deck, read it, pick an option and outcome.
+  const decks = Object.keys(o.decks);
+  const deckPick = h('select', { 'aria-label': 'Event deck' }, ...decks.map(d => h('option', { value: d }, `${title(d)} (${o.decks[d].length})`))) as HTMLSelectElement;
+  const preferred = decks.find(d => d.startsWith(season(Math.max(1, o.week)))) ?? decks[0];
+  if (preferred) deckPick.value = preferred;
+  const eventBox = h('div', { class: 'event-box' });
+  const draw = () => {
+    const deck = o.decks[deckPick.value] ?? [];
+    if (!deck.length) { eventBox.replaceChildren(h('p', { class: 'muted' }, 'That deck is empty.')); return; }
+    const card = data.events.find(e => e.cardId === deck[Math.floor(Math.random() * deck.length)]);
+    if (!card) return;
+    eventBox.replaceChildren(
+      h('h4', {}, `Event ${card.cardId}`), h('p', {}, eventText(data, card.narrative)),
+      ...(card.options ?? []).map(opt => h('div', { class: 'event-option' },
+        h('p', {}, h('strong', {}, `${opt.label}: `), eventText(data, opt.narrative)),
+        ...(opt.outcomes ?? []).map((out, i) => h('div', { class: 'event-outcome' },
+          h('p', {}, out.condition && out.condition.type !== 'otherwise' ? `If ${out.condition.type} ${(out.condition.values ?? []).join(', ')}: ` : '', eventText(data, out.narrative)),
+          h('button', { type: 'button', onclick: () => { submit({ type: 'event', deck: deckPick.value, card: card.cardId, option: opt.label, outcome: i }); eventBox.replaceChildren(); } }, `Resolve ${opt.label}${(opt.outcomes ?? []).length > 1 ? ` · outcome ${i + 1}` : ''}`))))));
+  };
+  panel.replaceChildren(
+    h('h2', {}, 'Outpost'),
+    h('p', {}, `Week ${o.week} · ${season(Math.max(1, o.week))} · prosperity ${prosperity} · party gold ${s.partyGold} `,
+      h('button', { type: 'button', onclick: () => submit({ type: 'advance-week' }) }, 'Next week')),
+    h('p', {}, stat('morale'), stat('soldiers'), stat('inspiration'), stat('defense')),
+    h('p', {}, 'Give gold to the party: ', ...s.members.filter(x => x.active && !x.retired).map(x =>
+      pm(` ${x.name} (${x.gold}) `, d => submit({ type: 'party-gold', member: x.id, amount: d * 5 }), `${x.name} gold to party`))),
+    h('h3', {}, 'Frosthaven supply'), supply,
+    h('details', {}, h('summary', {}, 'Buildings'), h('ul', { class: 'buildings' }, ...buildingRows)),
+    h('details', {}, h('summary', {}, 'Events'), h('p', {}, deckPick, h('button', { type: 'button', onclick: draw }, 'Draw an event')), eventBox),
+  );
+}
+
+function resourceSection(m: Member) {
+  return h('section', { class: 'resources' },
+    h('h3', {}, 'Resources'),
+    h('p', { class: 'muted' }, 'Materials and herbs this character carries. Loot from a scenario goes here.'),
+    ...[MATERIALS, HERBS].map(group => h('p', {}, ...group.map(k => pm(` ${k} ${m.resources?.[k] ?? 0} `, d => submit({ type: 'resources', member: m.id, delta: { [k]: d } }), `${m.name} ${k}`)))));
+}
+
+function craftSection(m: Member) {
+  const list = craftable(state(), m, rules).filter(x => !m.items.includes(x.item.id));
+  const ready = list.filter(x => !x.missing.length);
+  const pick = h('select', { 'aria-label': 'Item to craft or brew' }, ...ready.map(x => h('option', { value: x.item.id },
+    `${x.item.name} (${Object.entries(x.item.resources ?? {}).map(([k, v]) => `${v} ${k}`).join(', ')})`))) as HTMLSelectElement;
+  return h('section', { class: 'craft' },
+    h('h3', {}, 'Craft and brew'),
+    ready.length ? h('p', {}, pick, h('button', { type: 'button', onclick: () => submit({ type: 'craft', member: m.id, item: pick.value }) }, 'Craft')) : h('p', { class: 'muted' }, 'Nothing craftable with these resources and buildings.'),
+    h('p', { class: 'muted' }, `${list.length - ready.length} more need resources or buildings.`));
+}
+
+function enhanceSection(m: Member) {
+  const fh = rules.ruleset !== 'gh';
+  const cards = m.ownedCards.map(id => rules.cards.get(id)).filter((c): c is ImportedCard => Boolean(c?.top.slots?.length || c?.bottom.slots?.length));
+  if (!cards.length) return null;
+  const o = state().outpost ?? newOutpost(rules.outpost);
+  const options = cards.flatMap(c => (['top', 'bottom'] as const).flatMap(half => (c[half].slots ?? [])
+    .filter(slot => !(m.enhancements ?? []).some(e => e.card === c.id && e.half === half && e.slot === slot.path))
+    .flatMap(slot => stickersFor(slot, rules.ruleset).map(sticker => {
+      const cost = enhancementCost({ ruleset: rules.ruleset, slot, sticker, cardLevel: typeof c.level === 'number' ? c.level : 1, lost: c[half].lost,
+        persistent: c[half].active === 'Persistent', previous: (m.enhancements ?? []).filter(e => e.card === c.id && e.half === half).length,
+        enhancerLevel: rules.ruleset === 'fh' ? o.buildings.enhancer?.level ?? 0 : 0 });
+      return { c, half, slot, sticker, cost };
+    })))).filter(x => x.cost > 0);
+  const pick = h('select', { 'aria-label': 'Enhancement' }, ...options.map((x, i) => h('option', { value: String(i) },
+    `${x.c.name} ${x.half} · ${x.slot.action.replace(':', ' ')} · ${stickerLabel(x.sticker)} · ${x.cost} gold`))) as HTMLSelectElement;
+  return h('section', { class: 'enhance' },
+    h('h3', {}, 'Enhancements'),
+    ...(m.enhancements ?? []).map(e => h('p', { class: 'muted' }, `${rules.cards.get(e.card)?.name} ${e.half}: ${stickerLabel(e.sticker)}`)),
+    options.length ? h('p', {}, pick, h('button', { type: 'button', onclick: () => { const x = options[Number(pick.value)]; submit({ type: 'enhance', member: m.id, card: x.c.id, half: x.half, slot: x.slot.path, sticker: x.sticker }); } }, 'Enhance'))
+      : h('p', { class: 'muted' }, 'No enhancement slots left.'),
+    h('p', { class: 'muted' }, fh ? 'Costs follow the Frosthaven / Second Edition table (the enhancer building lowers them).' : 'Costs follow the first-edition table; prosperity limits how many cards can be enhanced.'));
 }
 
 const stat = (label: string, value: string, extra?: Child) => h('div', {}, h('dt', {}, label), h('dd', {}, value, extra ?? null));

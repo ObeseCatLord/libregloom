@@ -9,8 +9,9 @@ import type { Hex } from '../hex';
 export const IMPORTER_VERSION = 5;
 
 export type Placement = 'normal' | 'elite' | null;
+import type { EnhanceSlot, HalfEffect } from './ghs';
 export interface ImportedRoom { id: string; name: string; parent: string | null; revealed: boolean; tiles: Hex[]; walls: Hex[] }
-export interface ImportedMonster { classId: string; hex: Hex; room: string; byPartySize: [Placement, Placement, Placement, Placement] }
+export interface ImportedMonster { classId: string; hex: Hex; room: string; byPartySize: [Placement, Placement, Placement, Placement]; levelOffset?: number }
 export interface ImportedProp { kind: string; prefab: string; hex: Hex; hexes: Hex[]; room: string; rotation: number; byPartySize: [Placement, Placement, Placement, Placement] }
 export interface ImportedScenario {
   id: string; file: string; title: string;
@@ -18,7 +19,13 @@ export interface ImportedScenario {
   starts: Hex[]; winObjectives: string[]; loseObjectives: string[];
   scaleToPartyLevel: boolean;
 }
-export interface CardHalf { rows: string[]; abilities: unknown; xp: number; lost: boolean; infuse?: string[]; active?: 'Round' | 'Persistent' }
+export interface CardHalf {
+  rows: string[]; abilities: unknown; xp: number; lost: boolean; infuse?: string[]; active?: 'Round' | 'Persistent';
+  /** Structured effects the table applies (Secretariat imports; see src/import/ghs.ts). */
+  effects?: HalfEffect[];
+  /** Enhancement slots on this half. */
+  slots?: EnhanceSlot[];
+}
 export interface ImportedCard { id: number; key: string; name: string; classId: string; level: number | string; initiative: number; top: CardHalf; bottom: CardHalf }
 export interface ImportedClass { id: string; name: string; health: number[]; handSize: number; cardIds: number[] }
 export interface ImportedMonsterClass {
@@ -348,6 +355,9 @@ export interface ImportedItem {
   id: string; key: string; name: string; slot: string; cost: number; count: number;
   /** How the item is used up: Spent, Consumed or Unrestricted. Digital has no use-circle count. */
   usage: string; rarity: string; prosperity: number; rows: string[];
+  /** Secretariat imports: uses before the item is spent or consumed, -1 modifier cards it adds, crafting requirements. */
+  uses?: number; minusOne?: number; persistent?: boolean;
+  resources?: Record<string, number>; requiredBuilding?: string; requiredBuildingLevel?: number; requiredItems?: string[];
 }
 export interface ImportedPerk {
   id: string; classId: string; name: string; text: string; available: number;

@@ -3,12 +3,16 @@ import type {
   ImportedCampaign, ImportedCard, ImportedClass, ImportedItem, ImportedModifier, ImportedModifierDeck, ImportedParty, ImportedPerk,
 } from '../import/digital';
 import { modifierDeck, type ModifierDeck } from './rules';
+import { importBase } from '../edition';
+import type { BuildingData, EventCard, OutpostData } from './outpost';
 
 export interface ImportFiles {
   classes: ImportedClass[]; cards: ImportedCard[]; items: ImportedItem[]; perks: ImportedPerk[];
   modifiers: { cards: ImportedModifier[]; decks: ImportedModifierDeck[] };
   scenarios: { id: string; title: string }[];
   party: ImportedParty | null; campaign: ImportedCampaign | null; importedAt?: string;
+  /** Secretariat imports: the box's rules and its outpost data. */
+  ruleset?: string; outpost?: OutpostData | null;
 }
 
 export interface CampaignRules {
@@ -23,9 +27,11 @@ export interface CampaignRules {
   scenarioTitle(id: string): string | undefined;
   classPerks(classId: string): ImportedPerk[];
   deckFor(classId: string, ticks: Record<string, number>): ModifierDeck;
+  ruleset: string;
+  outpost: OutpostData | null;
 }
 
-export function buildRules(files: Pick<ImportFiles, 'classes' | 'cards' | 'items' | 'perks' | 'modifiers' | 'scenarios'>): CampaignRules {
+export function buildRules(files: Pick<ImportFiles, 'classes' | 'cards' | 'items' | 'perks' | 'modifiers' | 'scenarios'> & Partial<Pick<ImportFiles, 'ruleset' | 'outpost'>>): CampaignRules {
   const classes = new Map(files.classes.map(c => [c.id, c]));
   const perks = new Map(files.perks.map(p => [p.id, p]));
   const standardDeck = files.modifiers.decks.find(d => d.id === 'Standard');
@@ -41,10 +47,12 @@ export function buildRules(files: Pick<ImportFiles, 'classes' | 'cards' | 'items
     scenarioTitle: id => scenarios.get(id),
     classPerks,
     deckFor: (classId, ticks) => modifierDeck(standardDeck, classPerks(classId), ticks),
+    ruleset: files.ruleset ?? 'gh',
+    outpost: files.outpost ?? null,
   };
 }
 
-export const IMPORT_BASE = '/private/digital/';
+export const IMPORT_BASE = importBase();
 
 /** Fetches the private import the dev server serves. Throws with a readable message when it is missing or too old. */
 export async function fetchImport(base = IMPORT_BASE): Promise<ImportFiles> {
@@ -52,18 +60,25 @@ export async function fetchImport(base = IMPORT_BASE): Promise<ImportFiles> {
     const response = await fetch(base + path);
     if (!response.ok) {
       if (optional) return null;
-      throw Error(`${path} is missing from the private import (${response.status}). Run npm run import-digital.`);
+      throw Error(`${path} is missing from the private import (${response.status}). Run npm run import-digital or npm run import-ghs.`);
     }
     return response.json() as Promise<V>;
   };
-  const manifest = await get<{ importer: number; importedAt: string }>('manifest.json');
+  const manifest = await get<{ importer: number; importedAt: string; ruleset?: string }>('manifest.json');
   const [classes, cards, items, perks, modifiers, scenarios, party, campaign] = await Promise.all([
     get<ImportedClass[]>('classes.json'), get<ImportedCard[]>('cards.json'), get<ImportedItem[]>('items.json'),
     get<ImportedPerk[]>('perks.json'), get<ImportFiles['modifiers']>('modifiers.json'), get<{ id: string; title: string }[]>('scenarios/index.json'),
     get<ImportedParty>('party.json', true), get<ImportedCampaign>('campaign.json', true),
   ]);
+  // Outpost data from a Secretariat import (Frosthaven has buildings and event decks).
+  const [buildings, campaignData, events, labels] = await Promise.all([
+    get<BuildingData[]>('campaign/buildings.json', true), get<OutpostData['campaign']>('campaign/campaign.json', true),
+    get<EventCard[]>('campaign/events.json', true), get<OutpostData['labels']>('campaign/labels.json', true),
+  ]);
+  const ruleset = manifest?.ruleset ?? 'gh';
   return {
     classes: classes!, cards: cards!, items: items!, perks: perks!, modifiers: modifiers!, scenarios: scenarios!,
-    party, campaign, importedAt: manifest?.importedAt,
+    party, campaign, importedAt: manifest?.importedAt, ruleset,
+    outpost: buildings || campaignData || events ? { ruleset, buildings: buildings ?? [], campaign: campaignData, events: events ?? [], labels: labels ?? { events: {}, buildings: {} } } : null,
   };
 }
