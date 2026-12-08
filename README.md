@@ -171,10 +171,35 @@ The import brings classes, ability cards, perks, summons, monsters and
 their ability decks, items, scenarios with per-party-size spawns, the rooms
 their sections reveal, scenario notes, Frosthaven loot-deck configs, and
 the campaign files (events, buildings, battle goals, personal quests,
-sections) kept as raw JSON in `campaign/` for the campaign layer.
-Secretariat has no map geometry, so every scenario gets a generated
-placeholder layout (one hexagonal floor per room, chained by doors), and
-no scenario-book prose; set up from the book and move figures as needed.
+treasures, sections, pets, trials, challenges, favors) with their English
+text. Card data can be corrected per class in
+`~/.cache/libregloom/overrides/<edition>/<class>.json` (`replace`, `rename`
+with `from`, `add`), applied on import.
+
+Secretariat has no map geometry or book prose. Without a layout source a
+scenario gets a generated placeholder map (one hexagonal floor per room,
+chained by doors). Real maps and book pages come from copies you own, each
+read into the private cache and never committed:
+
+- `npm run import-tts` reads a Tabletop Simulator mod save (Frosthaven
+  Enhanced: tile meshes, overlays, monsters per party size, book text) into
+  `tts/<edition>/layouts.json` and `books.json`.
+- `npm run import-book-maps` reads maps transcribed from the scenario book
+  (one JSON per scenario: rooms, doors, monsters per party size).
+- `npm run import-site` reads a local dump of a scenario-map site's data
+  (`site/<edition>/maps/*.json`, `infos.json`, `images.json`; the dump tool
+  is not included) into layouts, chest treasure numbers and the book pages
+  each scenario and section shows.
+- `npm run import-books` extracts scenario and section text.
+
+Book page images go in `~/.cache/libregloom/tts/<edition>-books/{scenario,
+section,solo}/` and the dev server serves them at `/private-books/`. The
+play view's story panel shows the scenario pages, each section read (a
+Frosthaven section cropped to its own box), and the conclusion once the
+scenario is won. With those sources, all GH2E campaign scenarios and 158 of
+159 Frosthaven scenarios use real maps. Crossover classes follow the
+rulebook: Frosthaven classes are offered in Gloomhaven Second Edition and
+the other way round.
 
 The table follows the edition's rules (`manifest.json` `ruleset`):
 
@@ -252,15 +277,40 @@ lost, persistent, card level, earlier stickers, the enhancer building);
 the table shows them and applies +1s, conditions, jump and elements.
 Prosperity levels follow each edition's thresholds.
 
-Known gaps in Secretariat's data: GH2E's Bladeswarm (crossed-swords) and
-the squidface class have no ability decks, and Frosthaven's Astral and
-Drill cards are placeholders. Still resolved by hand: monster focus and
-movement, push, pull and area targeting, effects on other figures (heals
-and conditions on allies, summoning placement), objective and escort
-turns, spawn positions (Secretariat places spawns at map markers this
-import has no map for, so they appear in the newest revealed room),
-outpost attacks, the town guard deck, campaign stickers, and carrying the
-table's gold, XP and resources back to the party page.
+The party page's **Campaign sheet** and each character's **Quest &
+retirement** section run the rest of the campaign (rules from the
+Gloomhaven 2025 rulebook's City Phase and campaign sheet, and Secretariat's
+managers where the rulebook is silent or for Frosthaven):
+
+- GH2E faction reputation (Demons, Merchant's Guild, Military: -10 to 12,
+  or 20 once a faction's envelope opens), the Great Oak (donations count
+  toward prosperity), imbuement and inspiration. Prosperity, imbuement and
+  reputation thresholds read their sections, and a section's rewards and
+  scenario unlocks are applied.
+- Class unlocks (starting classes open; unlocking a class adds its events),
+  personal quests (draw two, keep one, track each requirement), retirement
+  (prosperity, the quest's class or a random scenario and item design, the
+  next quest, the class's and the quest's sections, a second quest for
+  inspiration) and abandoning, perk marks for a player's retired characters,
+  starting gold by prosperity, prosperity levelling and masteries.
+- Battle goals (deal three, keep one), the treasure index, GH2E city and road
+  events, the GH2E shop supply, and Frosthaven pets, trials, challenges and
+  favors.
+- A finished table sends each character's XP (with the success bonus),
+  gold, resources and numbered treasures to the party page, which pre-fills
+  **Record an outcome** with them and the scenario's own rewards, unlocks
+  and conclusions.
+
+Every random draw happens in the page and travels in the command, so a
+saved campaign replays the same way.
+
+Still resolved by hand: monster focus and movement, push, pull and area
+targeting, effects on other figures (heals and conditions on allies,
+summoning placement), objective and escort turns, spawn positions on
+placeholder maps, outpost attacks, the town guard deck, campaign stickers,
+battle goals and personal-quest progress from the table, item reputation
+requirements (not in the data), and the text of campaign sections that no
+scenario page shows. Solo scenarios have no maps for GH2E.
 
 ## License and content
 
