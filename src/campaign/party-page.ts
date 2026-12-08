@@ -16,7 +16,7 @@ import {
 } from './outpost';
 import { heroCrestSvg } from '../ui/crests';
 import { campaignSheet, characterProgress, recruitableClasses, type Ctx } from './progress-page';
-import { prosperityLevelOf, startingGold, tracksClasses } from './progress';
+import { inSupply, prosperityLevelOf, startingGold, tracksClasses } from './progress';
 import { formatAbilityRow } from '../ui-tokens';
 import '../style.css';
 import './party.css';
@@ -499,7 +499,8 @@ function itemSection(m: Member) {
   const problems = equipProblems(equipped, m.level);
   const slotName: Record<string, string> = { Head: 'Head', Body: 'Body', Legs: 'Legs', OneHand: 'One hand', TwoHand: 'Two hands', SmallItem: 'Small', QuestItem: 'Quest' };
   const input = h('input', { list: 'item-options', id: 'item-search', placeholder: 'Find an item by name or number', autocomplete: 'off' }) as HTMLInputElement;
-  const options = h('datalist', { id: 'item-options' }, ...[...rules.items.values()].map(i => h('option', { value: `${i.name} (#${i.id})` })));
+  const st = state();
+  const options = h('datalist', { id: 'item-options' }, ...[...rules.items.values()].map(i => h('option', { value: `${i.name} (#${i.id})` }, inSupply(st, rules, i.id) ? 'in the shop' : 'not in the shop')));
   const pick = () => {
     const text = input.value.trim();
     const byNumber = text.match(/#?(\d+)\)?$/)?.[1];
@@ -613,7 +614,14 @@ function openRecord() {
   const unlock = h('input', { name: 'unlock', list: 'unlock-options', placeholder: 'Scenario names, comma separated', autocomplete: 'off' });
   // The scenario's rewards and unlocks from the import, shown and prefilled for the chosen scenario.
   const rewardNote = h('small', { class: 'muted' });
+  const endings = h('div', {});
   const showRewards = () => {
+    // Conclusion sections that end this scenario; with several, the table ticks the one it reached.
+    const ends = [...(rules.progress?.sections.values() ?? [])].filter(x => x.conclusion && x.parent === select.value);
+    const items = (rules.progress?.scenarioRewards.get(select.value)?.rewards?.items ?? []) as string[];
+    endings.replaceChildren(
+      ...ends.map(x => h('label', {}, h('input', { type: 'checkbox', name: 'conclusion', value: x.index, checked: ends.length === 1 }), ` Read conclusion ${x.index}${x.title ? ` (${x.title})` : ''}`)),
+      items.length && party.length ? h('label', {}, 'Reward items go to ', h('select', { name: 'itemsTo' }, ...party.map(m => h('option', { value: m.id }, m.name)))) : '');
     const info = rules.progress?.scenarioRewards.get(select.value);
     const r = info?.rewards ?? {};
     rewardNote.textContent = Object.keys(r).filter(k => !['hints', 'valueMapping', 'ignoredBonus'].includes(k)).map(k => `${k} ${typeof r[k] === 'object' ? JSON.stringify(r[k]).replace(/["{}[\]]/g, '') : r[k]}`).join('; ') || 'none listed';
@@ -641,6 +649,7 @@ function openRecord() {
         ...(['xp', 'gold', 'checks'] as const).map(k => h('td', {}, h('input', { type: 'number', min: '0', step: '1', value: '0', name: `${m.id}.${k}`, 'aria-label': `${m.name} ${k}` }))))))),
     h('p', { class: 'muted' }, 'Enter totals from the table: XP from cards plus the success bonus (4 + 2 × scenario level), and gold from looted coins.'),
     rules.progress ? h('label', {}, h('input', { type: 'checkbox', name: 'apply', checked: true }), ' Apply the scenario’s own rewards on a win: ', rewardNote) : null,
+    endings,
     goalBoxes,
     h('label', {}, 'Unlocked scenarios', unlock, unlockList),
     h('div', { class: 'row' }, num('prosperity', 'Prosperity ±'), num('reputation', 'Reputation ±')),
@@ -658,7 +667,8 @@ function openRecord() {
     }]));
     submit({ type: 'record-scenario', scenario: String(data.get('scenario')), success: data.get('success') === '1', results,
       unlock: unlockIds, prosperity: Number(data.get('prosperity')) || 0, reputation: Number(data.get('reputation')) || 0,
-      ...(rules.progress && data.get('apply') ? { applyRewards: true } : {}) });
+      ...(rules.progress && data.get('apply') ? { applyRewards: true, ...(data.get('itemsTo') ? { itemsTo: String(data.get('itemsTo')) } : {}) } : {}),
+      ...(data.getAll('conclusion').length ? { conclusions: data.getAll('conclusion').map(String) } : {}) });
     dialog.close();
   });
   dialog.replaceChildren(form);

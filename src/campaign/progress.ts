@@ -63,12 +63,12 @@ export type ProgressAction =
   | { type: 'unlock-class'; classId: string; locked?: boolean }
   | { type: 'personal-quest'; member: string; quest: string | null }
   | { type: 'pq-progress'; member: string; requirement: number; value: number }
-  | { type: 'retire'; member: string; extraQuest?: string; scenario?: string; item?: string }
+  | { type: 'retire'; member: string; extraQuest?: string; scenario?: string; item?: string; abandon?: boolean }
   | { type: 'battle-goal'; member: string; goal: string | null }
   | { type: 'treasure'; treasure: string; member: string; scenario?: string; item?: string }
   | { type: 'mastery'; member: string; mastery: number; on: boolean }
   | { type: 'pet'; pet: string; on: boolean }
-  | { type: 'trial'; trial: number | null; passed?: boolean }
+  | { type: 'trial'; member: string; passed?: boolean }
   | { type: 'challenge'; challenge: number; state: 'active' | 'done' | null }
   | { type: 'favor'; favor: string; delta: number };
 
@@ -114,7 +114,7 @@ export function availableQuests(state: CampaignState, rules: CampaignRules): Per
   return all.filter(q => {
     const unlocked = q.unlockBuilding ? Object.entries(built).some(([name, b]) => b.level > 0 && name === q.unlockBuilding)
       : !(targets.has(q.cardId) || (q.altId && targets.has(q.altId))) || (state.unlockedQuests ?? []).includes(q.cardId);
-    return unlocked && !held.has(pqKey(q));
+    return unlocked && !held.has(pqKey(q)) && !(state.completedQuests ?? []).includes(q.cardId);
   });
 }
 /** A requirement's target count; Frosthaven's "80+20xP" counts prosperity. */
@@ -268,16 +268,22 @@ function step(state: CampaignState, action: ProgressAction, rules: CampaignRules
       return { state: { ...state, pets }, event: `${action.on ? 'Captured' : 'Released'} the ${petName(rules, pet.id)}.` };
     }
     case 'trial': {
-      const trials = state.trials ?? { active: null, passed: [] };
-      if (action.trial === null) {
-        if (trials.active === null) throw Error('No trial is active.');
-        const passed = action.passed ? uniq([...trials.passed, trials.active]) : trials.passed;
-        const name = rules.progress?.labels.trials[String(trials.active)]?.name ?? trials.active;
+      // The Hall of Revelry deals trials in deck order, one per character (Secretariat's TrialsManager).
+      const m = memberOf(state, action.member);
+      if (m.retired) throw Error(`${m.name} has left the campaign.`);
+      const t = state.trials ?? { next: 0, passed: [] };
+      const label = (id: number) => rules.progress?.labels.trials[String(id)]?.name ?? id;
+      if (m.trial !== undefined) {
+        const passed = action.passed ? uniq([...t.passed, m.trial]) : t.passed;
         const all = (data?.trials.length ?? 0) > 0 && passed.length >= (data?.trials.length ?? 0);
-        return { state: { ...state, trials: { active: null, passed } }, event: `${action.passed ? 'Passed' : 'Set aside'} the trial “${name}”.${all ? ' The trials deck is complete: read section 187.1.' : ''}` };
+        return {
+          state: withMember({ ...state, trials: { ...t, passed } }, m.id, x => ({ ...x, trial: undefined })),
+          event: `${m.name} ${action.passed ? 'passed' : 'set aside'} the trial “${label(m.trial)}”.${all ? ' The trials deck is complete: read section 187.1.' : ''}`,
+        };
       }
-      if (!data?.trials.some(t => t.cardId === action.trial)) throw Error('Unknown trial.');
-      return { state: { ...state, trials: { ...trials, active: action.trial } }, event: `Took the trial “${rules.progress?.labels.trials[String(action.trial)]?.name ?? action.trial}”.` };
+      const card = data?.trials[t.next];
+      if (!card) throw Error('The trials deck is empty.');
+      return { state: withMember({ ...state, trials: { ...t, next: t.next + 1 } }, m.id, x => ({ ...x, trial: card.cardId })), event: `${m.name} draws the trial “${label(card.cardId)}”.` };
     }
     case 'challenge': {
       if (!data?.challenges.some(c => c.cardId === action.challenge)) throw Error('Unknown challenge.');
@@ -331,6 +337,11 @@ export function readSection(state: CampaignState, id: string, rules: CampaignRul
   if ((state.sectionsRead ?? []).includes(id)) return { state, notes: [`Section ${id} was already read.`] };
   let next: CampaignState = { ...state, sectionsRead: [...(state.sectionsRead ?? []), id] };
   const notes = [`Read section ${id}${section?.title ? ` (${section.title})` : ''}.`];
+  const opened = (section?.unlocks ?? []).filter(x => rules.scenarioTitle(x) && next.scenarios[x] !== 'completed');
+  if (opened.length) {
+    next = { ...next, scenarios: { ...next.scenarios, ...Object.fromEntries(opened.map(x => [x, 'available' as const])) } };
+    notes.push(`Unlocked ${opened.map(x => rules.scenarioTitle(x)).join(', ')}.`);
+  }
   if (section?.rewards) {
     const r = applyRewards(next, section.rewards, rules, section.customText);
     next = r.state;
@@ -349,7 +360,8 @@ export function readCrossedSections(state: CampaignState, rules: CampaignRules):
     const read = new Set(next.sectionsRead ?? []);
     const due: string[] = [];
     const checks = prosperityChecks(next, rules.ruleset);
-    for (const [at, section] of Object.entries(c.prosperitySections ?? {})) if (checks >= Number(at) && !read.has(section)) due.push(section);
+    // "Prosperity 3" (key 11) is read on the box that starts level 3, past 11 marks.
+    for (const [at, section] of Object.entries(c.prosperitySections ?? {})) if (checks > Number(at) && !read.has(section)) due.push(section);
     for (const [at, section] of Object.entries(c.imbuementSections ?? {})) if ((next.imbuement ?? 0) >= Number(at) && !read.has(section)) due.push(section);
     for (const r of c.reputationSections ?? []) {
       if (!/^\d+\.\d+$/.test(r.section) || read.has(r.section)) continue;
@@ -368,7 +380,7 @@ export function readCrossedSections(state: CampaignState, rules: CampaignRules):
 }
 
 /** Applies Secretariat-style rewards ({ gold: 15, prosperity: 1, events: ["city:C-83"], ... }); what it cannot apply it lists. */
-export function applyRewards(state: CampaignState, rewards: Record<string, unknown>, rules: CampaignRules, customText?: string, only?: string[]): { state: CampaignState; notes: string[] } {
+export function applyRewards(state: CampaignState, rewards: Record<string, unknown>, rules: CampaignRules, customText?: string, only?: string[], recipient?: string): { state: CampaignState; notes: string[] } {
   let s = state;
   const notes: string[] = [];
   const party = () => s.members.filter(m => m.active && !m.retired);
@@ -439,8 +451,17 @@ export function applyRewards(state: CampaignState, rewards: Record<string, unkno
         notes.push(`${(value as { type: string; value: number }[]).map(r => `${r.value} ${r.type}`).join(', ')} to the supply`);
         break;
       }
-      case 'items': case 'itemDesigns': case 'itemBlueprints': {
-        const ids = (value as string[]).map(id => `${rules.ruleset}-${id.replace(/-.*$/, '')}`);
+      case 'items': if (recipient && s.members.some(m => m.id === recipient)) {
+        // Reward items go to a character the table picks (Secretariat's finish dialog).
+        const ids = (value as string[]).map(id => `${rules.ruleset}-${id.replace(/[-:].*$/, '')}`).filter(id => rules.items.has(id));
+        const who = s.members.find(m => m.id === recipient)!;
+        s = withMember(s, recipient, x => ({ ...x, items: [...x.items, ...ids.filter(id => !x.items.includes(id))] }));
+        notes.push(`${who.name} gains ${ids.map(id => rules.items.get(id)!.name).join(', ')}`);
+        break;
+      }
+      // falls through: no recipient, so the items join the supply
+      case 'itemDesigns': case 'itemBlueprints': {
+        const ids = (value as string[]).map(id => `${rules.ruleset}-${id.replace(/[-:].*$/, '')}`);
         s = { ...s, unlockedItems: uniq([...(s.unlockedItems ?? []), ...ids]) };
         notes.push(`${ids.map(id => rules.items.get(id)?.name ?? id).join(', ')} available to buy`);
         break;
@@ -483,8 +504,17 @@ function expandRange(range: string): string[] {
 function retire(state: CampaignState, action: Extract<ProgressAction, { type: 'retire' }>, rules: CampaignRules): { state: CampaignState; event: string } {
   const m = memberOf(state, action.member);
   if (m.retired) throw Error(`${m.name} has already retired.`);
+  if (action.abandon) {
+    // Abandoned (rulebook p. 56): the personal quest goes back to the deck, items to the supply, gold is lost.
+    return { state: withMember(state, m.id, x => ({ ...x, retired: true, abandoned: true, active: false, gold: 0, items: [], equipped: [], personalQuest: undefined, pqProgress: undefined })), event: `${m.name} is abandoned; their personal quest returns to the deck.` };
+  }
+  // A character retires on fulfilling their quest, or at 585 XP once the quest deck ran out.
+  const deckEmpty = !m.personalQuest && !availableQuests(state, rules).length;
+  if (rules.progress?.personalQuests.length && !questDone(m, rules, state) && !(deckEmpty && m.xp >= 585)) {
+    throw Error(`${m.name} has not fulfilled their personal quest. Abandon the character instead, or correct the quest progress.`);
+  }
   const notes: string[] = [];
-  const firstEver = !state.members.some(x => x.retired);
+  const firstEver = !state.members.some(x => x.retired && !x.abandoned);
   // The character leaves: items return to the supply, gold is lost (rulebook p. 55).
   let s = withMember(state, m.id, x => ({ ...x, retired: true, active: false, gold: 0, items: [], equipped: [] }));
   const gain = rules.ruleset === 'gh' ? 1 : 2;
@@ -533,7 +563,7 @@ function retire(state: CampaignState, action: Extract<ProgressAction, { type: 'r
   const read = [firstEver ? FIRST_RETIREMENT[rules.ruleset] : undefined, skipClass ? undefined : own?.index, pq?.index].filter((x): x is string => !!x);
   for (const id of read) {
     if ((s.sectionsRead ?? []).includes(id)) continue;
-    const r = readSection(s, id, rules); s = r.state; notes.push(...r.notes);
+    const r = readSection(s, id, rules); s = r.state; notes.push(...r.notes.map(n => n.replace(/\.+$/, '')));
   }
   return { state: s, event: `${m.name} retires${quest ? `, having completed “${questName(rules, quest)}”` : ''}: ${notes.join('; ')}.` };
 }
@@ -588,4 +618,13 @@ export function randomScenarioPool(state: CampaignState, rules: CampaignRules) {
 export function randomItemPool(state: CampaignState, rules: CampaignRules, blueprint = false) {
   const open = new Set(state.unlockedItems ?? []);
   return [...rules.items.values()].filter(i => !open.has(i.id) && i.rarity === (blueprint ? 'Blueprint' : 'Random')).map(i => i.id);
+}
+
+/** Whether an item is in the shop: GH2E items open by prosperity, plus designs the campaign unlocked. */
+export function inSupply(state: CampaignState, rules: CampaignRules, itemId: string) {
+  const item = rules.items.get(itemId);
+  if (!item) return false;
+  if (rules.ruleset !== 'gh2e') return true;
+  if ((state.unlockedItems ?? []).includes(itemId)) return true;
+  return item.prosperity > 0 && item.prosperity <= prosperityLevelOf(state, rules.ruleset);
 }

@@ -142,14 +142,9 @@ function frosthavenExtras(c: Ctx): HTMLElement[] {
       }))));
   }
   if (data.trials.length) {
-    const t = s.trials ?? { active: null, passed: [] };
-    const left = data.trials.filter(x => !t.passed.includes(x.cardId) && x.cardId !== t.active);
-    const active = t.active !== null ? L.trials[String(t.active)] : undefined;
-    out.push(h('details', {}, h('summary', {}, `Trials (${t.passed.length} of ${data.trials.length} passed)`),
-      active ? h('div', {}, h('p', {}, h('strong', {}, active.name), ` ${active.text}`),
-        h('button', { type: 'button', onclick: () => submit({ type: 'trial', trial: null, passed: true }) }, 'Passed'),
-        h('button', { type: 'button', class: 'quiet', onclick: () => submit({ type: 'trial', trial: null, passed: false }) }, 'Set aside'))
-        : h('button', { type: 'button', disabled: !left.length, onclick: () => submit({ type: 'trial', trial: pick(left).cardId }) }, 'Draw a trial'),
+    const t = s.trials ?? { next: 0, passed: [] };
+    out.push(h('details', {}, h('summary', {}, `Trials (${t.passed.length} of ${data.trials.length} passed, ${data.trials.length - t.next} left in the deck)`),
+      h('p', { class: 'muted' }, 'With the Hall of Revelry, each character draws a trial on their sheet.'),
       t.passed.length ? h('p', { class: 'muted' }, `Passed: ${t.passed.map(id => L.trials[String(id)]?.name ?? id).join(', ')}`) : null));
   }
   if (data.challenges.length) {
@@ -229,6 +224,16 @@ export function characterProgress(c: Ctx, m: Member): HTMLElement | null {
       dealt, h('small', { class: 'muted' }, 'Kept privately at the table; record the checkmarks with the scenario outcome.')));
   }
 
+  // Frosthaven trial.
+  if (!m.retired && data.trials.length && (s.outpost?.buildings['hall-of-revelry']?.level || m.trial !== undefined)) {
+    const label = m.trial !== undefined ? data.labels.trials[String(m.trial)] : undefined;
+    sections.push(h('div', {}, h('h4', {}, 'Trial'),
+      label ? h('p', {}, h('strong', {}, label.name), ` ${label.text} `,
+        h('button', { type: 'button', onclick: () => submit({ type: 'trial', member: m.id, passed: true }) }, 'Passed'),
+        h('button', { type: 'button', class: 'quiet', onclick: () => submit({ type: 'trial', member: m.id, passed: false }) }, 'Set aside'))
+        : h('button', { type: 'button', disabled: (s.trials?.next ?? 0) >= data.trials.length, onclick: () => submit({ type: 'trial', member: m.id }) }, 'Draw a trial')));
+  }
+
   // Masteries.
   const cls = rules.classes.get(m.classId);
   if (cls?.masteries?.length) {
@@ -263,9 +268,13 @@ function retireControls(c: Ctx, m: Member, ready: boolean) {
     extra.replaceChildren(...shuffle(unavailable).slice(0, 2).map(q => h('p', {}, h('strong', {}, questName(rules, q)), ' ',
       h('button', { type: 'button', onclick: () => go(q.cardId) }, 'Retire completing this too'))));
   };
+  const abandon = () => {
+    if (confirm(`Abandon ${m.name}? Their personal quest returns to the deck, their items to the supply, and their gold is lost.`)) submit({ type: 'retire', member: m.id, abandon: true });
+  };
   return h('div', { class: 'row' },
-    h('button', { type: 'button', class: ready ? 'primary' : '', onclick: () => go(), title: ready ? 'The personal quest is fulfilled.' : 'Retire anyway' }, ready ? 'Retire (quest fulfilled)' : 'Retire'),
-    cost ? h('button', { type: 'button', class: 'quiet', disabled: o.inspiration < cost, onclick: offerExtra, title: `Spend ${cost} inspiration for a second personal quest` }, `Second quest (${cost} inspiration)`) : null,
+    h('button', { type: 'button', class: 'primary', disabled: !ready, onclick: () => go(), title: ready ? 'The personal quest is fulfilled.' : 'Fulfil the personal quest first.' }, 'Retire'),
+    h('button', { type: 'button', class: 'quiet', onclick: abandon }, 'Abandon'),
+    cost ? h('button', { type: 'button', class: 'quiet', disabled: !ready || o.inspiration < cost, onclick: offerExtra, title: `Spend ${cost} inspiration for a second personal quest` }, `Second quest (${cost} inspiration)`) : null,
     extra);
 }
 

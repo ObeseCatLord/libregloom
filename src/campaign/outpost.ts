@@ -35,9 +35,9 @@ export interface BuildingData {
   id?: string; name: string; costs: Record<string, number>; upgrades?: Record<string, number>[];
   requires?: string; prosperityUnlock?: boolean; effectNormal?: string[]; rewards?: Record<string, unknown>[];
 }
-export interface EventOutcome { condition?: { type: string; values?: unknown[] }; narrative?: string; effects?: (EventEffect | string)[] }
+export interface EventOutcome { condition?: { type: string; values?: unknown[] }; narrative?: string; effects?: (EventEffect | string)[]; returnToDeck?: boolean; removeFromDeck?: boolean }
 export interface EventEffect { type: string; values?: unknown[]; alt?: string; condition?: { type: string; values?: unknown[] } }
-export interface EventCard { cardId: string; type: string; narrative?: string; options?: { label: string; narrative?: string; outcomes?: EventOutcome[] }[] }
+export interface EventCard { cardId: string; type: string; narrative?: string; options?: { label: string; narrative?: string; outcomes?: EventOutcome[]; returnToDeck?: boolean; removeFromDeck?: boolean }[] }
 export interface OutpostData {
   ruleset: string;
   buildings: BuildingData[];
@@ -295,7 +295,9 @@ export function applyOutpost(state: CampaignState, action: OutpostAction, rules:
       const option = card?.options?.find(x => x.label === action.option);
       const outcome = option?.outcomes?.[action.outcome];
       if (!card || !option || !outcome) throw Error('Choose an option and its outcome.');
-      let s: CampaignState = { ...state, outpost: { ...o, decks: { ...o.decks, [action.deck]: deck.filter(c => c !== action.card) } } };
+      // Resolved events leave the deck unless the option or outcome returns it (Secretariat's applyEvent).
+      const back = !option.removeFromDeck && !outcome.removeFromDeck && (option.returnToDeck || outcome.returnToDeck);
+      let s: CampaignState = { ...state, outpost: { ...o, decks: { ...o.decks, [action.deck]: back ? [...deck.filter(c => c !== action.card), action.card] : deck.filter(c => c !== action.card) } } };
       const notes: string[] = [];
       for (const e of outcome.effects ?? []) {
         if (typeof e === 'string') continue;
@@ -303,7 +305,7 @@ export function applyOutpost(state: CampaignState, action: OutpostAction, rules:
         s = r.state;
         if (r.text) notes.push(r.text);
       }
-      return { state: s, event: `Event ${action.card}, option ${action.option}: ${notes.join('; ') || 'no automatic effect'}.` };
+      return { state: s, event: `Event ${action.card}, option ${action.option}: ${notes.join('; ') || 'no automatic effect'}${back ? '; the card returns to the deck' : ''}.` };
     }
     case 'enhance': {
       const m = member(state, action.member);
@@ -379,7 +381,33 @@ function applyEventEffect(state: CampaignState, e: EventEffect, rules: CampaignR
       if (!rules.scenarioTitle(id)) return { state, text: `unlock scenario ${id} (resolve by hand)` };
       return { state: { ...state, scenarios: { ...state.scenarios, [id]: state.scenarios[id] === 'completed' ? 'completed' : 'available' } }, text: `unlocked ${rules.scenarioTitle(id)}` };
     }
-    case 'noEffect': case 'removeEvent': return { state, text: '' };
+    case 'reputationFaction': case 'loseReputationFaction': {
+      // GH2E faction reputation: -10 to 12, or 20 once the faction's envelope opens.
+      const faction = String(v[0] ?? '');
+      const d = (Number(v[1]) || 0) * (e.type === 'loseReputationFaction' ? -1 : 1);
+      const now = state.factions?.[faction] ?? 0;
+      const max = (state.factionUnlocks ?? []).includes(faction) ? 20 : Math.max(12, now);
+      return { state: { ...state, factions: { ...state.factions, [faction]: Math.max(-10, Math.min(max, now + d)) } }, text: `${title(faction)} reputation ${d > 0 ? '+' : ''}${d}` };
+    }
+    case 'gold': case 'loseGold': case 'experience': case 'battleGoal': {
+      // Each character in the party.
+      const field = e.type === 'experience' ? 'xp' : e.type === 'battleGoal' ? 'checks' : 'gold';
+      const d = e.type === 'loseGold' ? -n : n;
+      const members = state.members.map(m => {
+        if (!m.active || m.retired) return m;
+        if (field === 'checks') { const t = m.checks + d; return { ...m, checks: t % 3, perkPoints: m.perkPoints + Math.floor(t / 3) }; }
+        return { ...m, [field]: Math.max(0, m[field] + d) };
+      });
+      return { state: { ...state, members }, text: `each character ${d > 0 ? '+' : ''}${d} ${field === 'checks' ? '✓' : field === 'xp' ? 'XP' : 'gold'}` };
+    }
+    case 'removeEvent': {
+      const [deck, card] = v.map(String);
+      if (!deck || !card || !o.decks[deck]) return { state, text: '' };
+      return { state: set({ decks: { ...o.decks, [deck]: o.decks[deck].filter(c => c !== card) } }), text: `remove event ${card}` };
+    }
+    case 'scenarioCondition': case 'traitScenarioCondition': return { state, text: `next scenario: start with ${v.join(' ')}` };
+    case 'scenarioDamage': return { state, text: `next scenario: suffer ${n} damage` };
+    case 'noEffect': case 'outcome': return { state, text: '' };
     default: return { state, text: `${e.type}${v.length ? ` ${v.join(' ')}` : ''} (resolve by hand)` };
   }
 }

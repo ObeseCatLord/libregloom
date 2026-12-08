@@ -8,7 +8,7 @@ import {
 } from './rules';
 import type { CampaignRules } from './data';
 import { applyOutpost, newOutpost, outpostActions, type Enhancement, type Outpost, type OutpostAction } from './outpost';
-import { applyProgress, applyRewards, availableQuests, readCrossedSections, personalQuest, progressActions, questName, type ProgressAction } from './progress';
+import { applyProgress, applyRewards, availableQuests, inSupply, readCrossedSections, readSection, personalQuest, progressActions, questName, type ProgressAction } from './progress';
 
 export const STATE_FORMAT = 'libregloom-campaign';
 export const STATE_VERSION = 1;
@@ -42,6 +42,10 @@ export interface Member {
   player?: string;
   /** Donated to the Great Oak this City Phase. */
   donated?: boolean;
+  /** Left the campaign without fulfilling the quest (does not count toward the player's perk marks). */
+  abandoned?: boolean;
+  /** Frosthaven trial card the character is attempting. */
+  trial?: number;
 }
 
 export interface CampaignState {
@@ -67,7 +71,7 @@ export interface CampaignState {
   /** Numbered treasures looted, and item designs added to the supply. */
   treasures?: string[]; unlockedItems?: string[];
   /** Frosthaven: pets in the stable, the trial in play and those passed, challenges kept and completed, favors. */
-  pets?: string[]; trials?: { active: number | null; passed: number[] };
+  pets?: string[]; trials?: { next: number; passed: number[] };
   challenges?: { active: number[]; done: number[] }; favors?: Record<string, number>;
 }
 
@@ -88,8 +92,10 @@ export type CampaignAction =
   | { type: 'record-scenario'; scenario: string; success: boolean;
     results: Record<string, { xp: number; gold: number; checks: number }>;
     unlock: string[]; prosperity: number; reputation: number;
-    /** Also apply the scenario's own rewards from the import (gold, prosperity, items, reputation...). */
-    applyRewards?: boolean }
+    /** Also apply the scenario's own rewards from the import (gold, prosperity, items, reputation...); reward items go to itemsTo. */
+    applyRewards?: boolean; itemsTo?: string;
+    /** Conclusion sections read on a win (a scenario with several endings names the one the table reached). */
+    conclusions?: string[] }
   | { type: 'set-scenario'; scenario: string; status: QuestStatus }
   | { type: 'override'; path: string; value: unknown; note?: string }
   | { type: 'rollback'; to: number };
@@ -212,6 +218,7 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       if (!item) throw Error('Unknown item.');
       // Frosthaven items are crafted from resources, not bought; crafting is not modelled yet.
       if (action.type === 'buy' && item.cost === 0 && action.price === undefined) throw Error(`${item.name} has no shop price (it is crafted or found). Use Add instead.`);
+      if (action.type === 'buy' && rules.progress && !inSupply(state, rules, item.id)) throw Error(`${item.name} is not in the shop yet (prosperity or a design unlocks it). Use Add for items found another way.`);
       const adding = action.type === 'buy' || action.type === 'add-item';
       const price = action.type === 'buy' ? int(action.price ?? item.cost, 'Price')
         : action.type === 'sell' ? int(action.price ?? sellPrice(item), 'Price') : 0;
@@ -270,8 +277,9 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       const auto: string[] = [];
       if (action.success && action.applyRewards) {
         const rewards = rules.progress?.scenarioRewards.get(action.scenario)?.rewards;
-        if (rewards) { const r = applyRewards(next, rewards, rules); next = r.state; auto.push(...r.notes); }
+        if (rewards) { const r = applyRewards(next, rewards, rules, undefined, undefined, action.itemsTo); next = r.state; auto.push(...r.notes); }
       }
+      if (action.success) for (const id of action.conclusions ?? []) { const r = readSection(next, id, rules); next = r.state; auto.push(...r.notes.map(n => n.replace(/\.$/, ''))); }
       if (action.success && (rules.ruleset === 'gh2e' || rules.ruleset === 'fh')) {
         const bonus = Math.max(0, 4 - Object.keys(action.results ?? {}).length);
         if (bonus) {
@@ -306,7 +314,7 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       if (state.unlockedClasses && cls.locked && !state.unlockedClasses.includes(cls.id)) throw Error(`The ${cls.name} class is still locked.`);
       // A player's new character gains one perk mark per character that player has retired (rulebook p. 56).
       const player = action.player?.trim() || undefined;
-      const lineage = player ? state.members.filter(m => m.retired && m.player === player).length : 0;
+      const lineage = player ? state.members.filter(m => m.retired && !m.abandoned && m.player === player).length : 0;
       const quest = action.personalQuest ? personalQuest(rules, action.personalQuest) : undefined;
       if (action.personalQuest && (!quest || !availableQuests(state, rules).includes(quest))) throw Error('That personal quest is not in the available deck.');
       const member: Member = {
