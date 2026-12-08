@@ -5,7 +5,7 @@
 // logged like any other and can be rewound.
 import { hexKey, type Hex } from '../hex';
 import type { PartyMember } from '../import/digital';
-import type { Content } from './content';
+import type { BookPage, Content } from './content';
 import type { Enhancement } from '../campaign/outpost';
 import { cardFace, monsterCardDeltas, monsterCardLines, monsterStats, statLine, type CardFace, type Stats } from './text';
 import { evalExpr, evalFormula, FH_LOOT_CARDS, type HalfEffect, type ImportedObjective, type RuleIdentifier, type ScenarioRule } from '../import/ghs';
@@ -1432,13 +1432,20 @@ export function createRules(content: Content) {
       pendingAttack: s.pendingAttack ?? null,
       sections: s.sections ?? [],
       story: content.story ? (() => {
-        const index = (scenario as { bookIndex?: string; index?: string }).bookIndex ?? (scenario as { index?: string }).index ?? '';
+        // Solo scenarios share campaign numbers: only their own book entry (bookIndex) applies.
+        const sc = scenario as { bookIndex?: string; index?: string };
+        const index = sc.bookIndex ?? (s.scenarioId.startsWith('solo-') ? '' : sc.index ?? '');
         const site = content.story!.site?.[index];
-        const img = (p: string) => `/private-books/${content.edition ?? 'gh2e'}/${p}`;
+        const img = (p: BookPage | string): BookPage => {
+          const page = typeof p === 'string' ? { src: p } : p;
+          return { ...page, src: `/private-books/${content.edition ?? 'gh2e'}/${page.src}` };
+        };
         return {
           scenario: content.story!.scenarios[index] ?? site?.goal ?? null,
           scenarioImages: (site?.scenarioPages ?? []).map(img),
           sections: (s.sections ?? []).map(id => ({ id, text: content.story!.sections[id] ?? '', image: site?.sectionPages[id] ? img(site.sectionPages[id]) : null })),
+          // The ending is read once the scenario is won (a scenario with several endings lists each).
+          conclusions: s.result === 'won' ? (site?.conclusions ?? []).map(img) : [],
         };
       })() : null,
       sectionChoices: [...new Set([...Object.keys(sectionRooms), ...rules.flatMap(r => (r.section ? [r.section] : []))])].filter(id => !(s.sections ?? []).includes(id)),

@@ -36,11 +36,14 @@ export interface Content {
   story?: {
     scenarios: Record<string, string>; sections: Record<string, string>;
     /** Per scenario: goal, and the book page images it and its sections show. */
-    site?: Record<string, { goal: string | null; scenarioPages: string[]; sectionPages: Record<string, string> }>;
+    site?: Record<string, { goal: string | null; scenarioPages: string[]; sectionPages: Record<string, BookPage>; conclusions?: BookPage[] }>;
   } | null;
   /** Where book page images are served (dev server). */
   edition?: string;
 }
+
+/** A book page image; `crop` is the box (of a pw × ph page) holding just the part meant. */
+export interface BookPage { src: string; crop?: { x: number; y: number; w: number; h: number; pw: number; ph: number } }
 
 /** The import must carry importer 3's card text (nested rows, active bonuses). */
 export const NEEDS_IMPORTER = 5;

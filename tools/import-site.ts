@@ -31,7 +31,10 @@ const outName = arg('out-name', 'layouts.json');
 interface Item { tile1: string; tile2: string; q: number; r: number; hex_rotate: number; variants: string[] | null; info_id: number; map_item_kind: number; misc?: string }
 interface MapState { tiles: Item[]; doors: Item[]; start: Item[]; overlays: Item[]; tokens: Item[]; monsters: Item[]; revealed_tiles?: string[] }
 interface Section { section_index: number; label: string; tiles?: string[]; special_rules?: unknown; pages?: unknown; forteller?: unknown }
-interface Page { book_id: number; page_path: string; hide?: { label: string }[] }
+interface Rect { label: string; x: number; y: number; width: number; height: number }
+interface Page { book_id: number; page_path: string; crop?: Rect; hide?: Rect[] }
+/** A book page image, and for a whole printed page the box holding just the part meant (x, y, w, h of pw × ph). */
+interface BookPage { src: string; crop?: { x: number; y: number; w: number; h: number; pw: number; ph: number } }
 interface Info { info_id: number; name: string; object_code: string; goal?: string; sections?: Section[]; tiles?: string[]; special_rules?: unknown; conclusion?: unknown; forteller?: unknown; pages?: Page[] }
 interface ImageInfo { info_id: number; name: string; object_code?: string; hexes?: Hex[]; map_item_kind?: number }
 
@@ -57,7 +60,12 @@ function hexesOf(it: Item, dir: number): Hex[] {
 const KIND: Record<number, string> = { 4: 'plate', 9: 'difficult', 10: 'hazard', 11: 'icy', 12: 'obstacle', 13: 'trap', 14: 'chest', 19: 'loot', 21: 'difficult', 6: 'obstacle', 15: 'token', 20: 'token', 23: 'prop', 5: 'prop' };
 const FLOOR_KINDS = new Set([3, 4, 5, 8, 9, 10, 11, 13, 14, 15, 19, 20, 21, 23]);
 
+/** A book page's file name: plain page numbers padded to three digits ("4" → "004", "95b" → "095b"). */
+const pagePath = (path: string) => /^\d+[a-z]?$/.test(path) ? path.padStart(/[a-z]$/.test(path) ? 4 : 3, '0') : path;
 const maps = readdirSync(join(site, 'maps')).filter(f => f.endsWith('.json')).map(f => ({ id: Number(f.replace('.json', '')), data: JSON.parse(readFileSync(join(site, 'maps', f), 'utf8')) as { map_state: MapState } }));
+// Every book the site knows, by id → its image folder ("books/gh2/scenario").
+interface Book { info_id: number; base_path: string; page_width: number; page_height: number }
+const books = new Map<number, Book>(maps.flatMap(m => ((m.data as { scenario_pages_page?: { books?: Book[] } }).scenario_pages_page?.books ?? []).map(b => [b.info_id, b] as [number, Book])));
 
 // Which way does the site turn tiles? The right direction puts every placed item on a tile hex.
 function score(dir: number) {
@@ -149,15 +157,28 @@ for (const { id, data } of maps) {
   if (strays.length) problems.push(`scenario ${code}: ${strays.length} monsters off the tiles`);
   const goal = /all enemies in it are dead/i.test(info.goal ?? '') ? { type: 'defeat-all' } : null;
   layouts[code] = { index: code, name: info.name, rooms: all, doors, goal, source: 'site' };
-  // Book pages: scenario-book pages are numbered ("4"), section pages are "<scenario>.<section>" ("001.011.1").
-  const pages = info.pages ?? [];
-  const scenarioPages = pages.filter(p => /^\d+$/.test(p.page_path)).map(p => `scenario/${p.page_path.padStart(3, '0')}.webp`);
-  const sectionPages: Record<string, string> = {};
-  for (const p of pages) {
-    const m = /^\d+\.(\d+)\.(.+)$/.exec(p.page_path);
-    if (m) sectionPages[p.hide?.[0]?.label ?? `${Number(m[1])}.${m[2]}`] = `section/${p.page_path}.webp`;
+  // Book pages, each in its book's folder ("scenario", "section", "solo"): numbered pages are padded
+  // ("4" → 004), cut-out GH2E sections keep their path ("001.011.1"). A page's labels name the sections on it.
+  const scenarioPages: string[] = [];
+  const sectionPages: Record<string, BookPage> = {};
+  const conclusions: BookPage[] = [];
+  for (const p of info.pages ?? []) {
+    const book = books.get(p.book_id);
+    const folder = book?.base_path.split('/').pop() ?? '';
+    if (!book || !folder) continue;
+    const src = `${folder}/${pagePath(p.page_path)}.webp`;
+    if (folder === 'scenario' || folder === 'solo') { if (!scenarioPages.includes(src)) scenarioPages.push(src); continue; }
+    // Whole printed pages (Frosthaven) hold other scenarios' sections too: keep only the box for this one.
+    const page = (r?: Rect): BookPage => r && book.page_width && (r.width < book.page_width || r.height < book.page_height)
+      ? { src, crop: { x: r.x, y: r.y, w: r.width, h: r.height, pw: book.page_width, ph: book.page_height } } : { src };
+    const rects = p.hide ?? [];
+    const named = rects.flatMap(r => { const id = /\d+\.\d+/.exec(r.label)?.[0]; return id ? [[id, r] as const] : []; });
+    for (const [id, r] of named) sectionPages[id] ??= page(r);
+    const end = rects.find(r => /^Conclusion/.test(r.label));
+    if (end) conclusions.push(page(end));
+    if (!named.length && !end) sectionPages[p.page_path] ??= page(p.crop);
   }
-  story[code] = { name: info.name, goal: info.goal ?? null, conclusion: info.conclusion ?? null, scenarioPages, sectionPages,
+  story[code] = { name: info.name, goal: info.goal && !/^unknown at this time/i.test(info.goal) ? info.goal : null, conclusion: info.conclusion ?? null, scenarioPages, sectionPages, conclusions,
     sections: (info.sections ?? []).map(s => ({ label: s.label, specialRules: s.special_rules ?? null })) };
 }
 mkdirSync(out, { recursive: true });

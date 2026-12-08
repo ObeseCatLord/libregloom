@@ -25,10 +25,10 @@ function privateImport(): Plugin {
       createReadStream(path).on('error', next).pipe(res);
     });
   };
-  // Book page images you own (scenario and section pages), by edition: /private-books/<edition>/<book>/<page>.webp
+  // Book page images you own (scenario, section and solo pages), by edition: /private-books/<edition>/<book>/<page>.webp
   const books = (server: ViteDevServer | PreviewServer) => {
     server.middlewares.use('/private-books/', (req, res, next) => {
-      const m = decodeURIComponent((req.url ?? '/').split('?')[0]).match(/^\/([a-z0-9-]+)\/(scenario|section)\/([\w.-]+\.(webp|png))$/);
+      const m = decodeURIComponent((req.url ?? '/').split('?')[0]).match(/^\/([a-z0-9-]+)\/(scenario|section|solo)\/([\w.-]+\.(webp|png))$/);
       if (!m) { res.statusCode = 404; res.end(); return; }
       const root = join(caches, 'tts', `${m[1]}-books`);
       const path = normalize(join(root, m[2], m[3]));

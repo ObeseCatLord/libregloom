@@ -21,6 +21,14 @@ import {
 import { IMPORTER_VERSION } from '../src/import/digital';
 import type { ScenarioLayout } from '../src/import/tts';
 
+/** Pages of the Frosthaven solo scenario book each solo scenario is printed on. */
+const FH_SOLO_PAGES: Record<string, number[]> = {
+  'Wonder of Nature': [2], 'Race Against the Clock': [3, 4], 'Scouting Ambush': [4, 5], 'The Dead of Night': [6],
+  'Bones in the Dirt': [7], 'Divide and Conquer': [8, 9], 'Path of Ancestry': [9, 10], 'Crumbling Descent': [11, 12],
+  'Tuning the Resonance': [12, 13], 'A Magnificent Trap': [14], 'A Collection of Suffering': [15], 'Fighting Snow with Snow': [16],
+  'Under the Ice': [17, 18], 'Recharge': [18, 19], 'Boiler Room': [20, 21], 'Wet Work': [21, 22], 'Crash Against the Waves': [22, 23],
+};
+
 type Json = Record<string, unknown>;
 const argv = process.argv.slice(2);
 const opt = (name: string) => argv.flatMap((a, i) => (a === `--${name}` ? [argv[i + 1]] : []));
@@ -229,6 +237,11 @@ for (const edition of editions) {
     const books = existsSync(booksFile) ? JSON.parse(readFileSync(booksFile, 'utf8')) : { scenarios: {}, sections: {} };
     // Scenario goals and the book pages each scenario and section shows (as images in the private cache).
     const site = existsSync(siteStoryFile) ? JSON.parse(readFileSync(siteStoryFile, 'utf8')) : {};
+    // Solo scenarios' pages in the solo book (the site's map pages do not list them), by title.
+    if (edition === 'fh') for (const sc of scenarios) {
+      const pages = FH_SOLO_PAGES[sc.title.replace(/^Solo: /, '')];
+      if (pages && sc.bookIndex) site[sc.bookIndex] = { goal: null, scenarioPages: pages.map(n => `solo/${String(n).padStart(3, '0')}.webp`), sectionPages: {}, conclusions: [] };
+    }
     write('story.json', { ...books, site });
   }
   // Event and building text for the outpost (label/events/en.json and the buildings labels).

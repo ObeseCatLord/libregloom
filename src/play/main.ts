@@ -2,7 +2,7 @@
 // import, owns the journal and sends each seat a filtered view; every seat
 // (host included) renders only that view and sends commands back.
 import { hexKey, type Hex } from '../hex';
-import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER } from './content';
+import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
 import { hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
 import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type FigureView, type Journal, type PlayView, type SeatMember, type Zone } from './rules';
 import { PlayScene, type Pick } from './scene';
@@ -648,13 +648,25 @@ function summonButtons(v: PlayView, f: FigureView) {
 /** The scenario-book page and the text of every section read so far; the newest section opens. */
 function storyBlocks(v: PlayView) {
   if (!v.story) return [];
-  const block = (title: string, text: string, images: string[], open: boolean) => h('details', { className: 'story', open } as Partial<HTMLDetailsElement>,
+  // A whole printed page shows only the box for this part: scaled so the box fills the width.
+  const pageImage = (p: BookPage, alt: string) => {
+    const img = h('img', { className: 'story-page', src: p.src, alt, loading: 'lazy' });
+    if (!p.crop) return img;
+    const c = p.crop;
+    img.className = 'story-page cropped';
+    Object.assign(img.style, { width: `${(c.pw / c.w) * 100}%`, left: `${(-c.x / c.w) * 100}%`, top: `${(-c.y / c.w) * 100}cqw` });
+    const box = h('div', { className: 'story-crop' }, img);
+    box.style.aspectRatio = `${c.w} / ${c.h}`;
+    return box;
+  };
+  const block = (title: string, text: string, images: BookPage[], open: boolean) => h('details', { className: 'story', open } as Partial<HTMLDetailsElement>,
     h('summary', { textContent: title }),
-    ...images.map(src => h('img', { className: 'story-page', src, alt: title, loading: 'lazy' })),
-    text ? h('p', { className: 'story-text', textContent: text }) : null);
+    text ? h('p', { className: 'story-text', textContent: text }) : null,
+    ...images.map(p => pageImage(p, title)));
   return [
     ...(v.story.scenario || v.story.scenarioImages.length ? [block('Scenario book', v.story.scenario ?? '', v.story.scenarioImages, false)] : []),
-    ...v.story.sections.map((s, i) => block(`Section ${s.id}`, s.image ? '' : s.text || '(no text for this section)', s.image ? [s.image] : [], i === v.story!.sections.length - 1)),
+    ...v.story.sections.map((s, i) => block(`Section ${s.id}`, s.text || (s.image ? '' : '(no text for this section)'), s.image ? [s.image] : [], i === v.story!.sections.length - 1 && !v.story!.conclusions.length)),
+    ...v.story.conclusions.map((p, i) => block(v.story!.conclusions.length > 1 ? `Conclusion (${i + 1} of ${v.story!.conclusions.length}: read the one the book points to)` : 'Conclusion', '', [p], true)),
   ];
 }
 
