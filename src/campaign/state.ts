@@ -7,7 +7,8 @@ import {
   CHECKS_PER_PERK, MAX_LEVEL, cardLevel, handProblems, levelUpChoices, maxHp, nextLevelXp, sellPrice,
 } from './rules';
 import type { CampaignRules } from './data';
-import { applyOutpost, outpostActions, type Enhancement, type Outpost, type OutpostAction } from './outpost';
+import { applyOutpost, newOutpost, outpostActions, type Enhancement, type Outpost, type OutpostAction } from './outpost';
+import { applyProgress, applyRewards, availableQuests, readCrossedSections, personalQuest, progressActions, questName, type ProgressAction } from './progress';
 
 export const STATE_FORMAT = 'libregloom-campaign';
 export const STATE_VERSION = 1;
@@ -31,6 +32,16 @@ export interface Member {
   /** Frosthaven: the character's own materials and herbs. */
   resources?: Record<string, number>;
   enhancements?: Enhancement[];
+  /** Personal quest card and progress per requirement. */
+  personalQuest?: string; pqProgress?: number[];
+  /** Battle goal chosen for the next scenario. */
+  battleGoal?: string;
+  /** Masteries achieved (indices into the class's list). */
+  masteries?: number[];
+  /** Who plays the character: retired characters give their player's next character perk marks. */
+  player?: string;
+  /** Donated to the Great Oak this City Phase. */
+  donated?: boolean;
 }
 
 export interface CampaignState {
@@ -43,13 +54,27 @@ export interface CampaignState {
   /** Where the state came from, for the sheet header. */
   source: { kind: 'digital-import' | 'file' | 'empty'; campaign: string; importedAt?: string };
   notes: string;
-  /** Frosthaven's outpost: calendar, morale, supply, buildings and event decks. */
+  /** Frosthaven's outpost: calendar, morale, supply, buildings and event decks (GH2E keeps its event decks and inspiration here too). */
   outpost?: Outpost;
+  /** GH2E faction reputation (-10 to 12, or 20 once a faction's envelope opens) and imbuement. */
+  factions?: Record<string, number>; factionUnlocks?: string[]; imbuement?: number;
+  /** Campaign sections read (prosperity, reputation, retirement, ...). */
+  sectionsRead?: string[];
+  /** Classes unlocked beyond the starting ones; absent in saves from before class unlocks (every class open). */
+  unlockedClasses?: string[];
+  /** Personal quests added to the deck, and those completed by retirement. */
+  unlockedQuests?: string[]; completedQuests?: string[];
+  /** Numbered treasures looted, and item designs added to the supply. */
+  treasures?: string[]; unlockedItems?: string[];
+  /** Frosthaven: pets in the stable, the trial in play and those passed, challenges kept and completed, favors. */
+  pets?: string[]; trials?: { active: number | null; passed: number[] };
+  challenges?: { active: number[]; done: number[] }; favors?: Record<string, number>;
 }
 
 export type CampaignAction =
-  | { type: 'recruit'; name: string; classId: string; gold?: number }
+  | { type: 'recruit'; name: string; classId: string; gold?: number; player?: string; personalQuest?: string }
   | OutpostAction
+  | ProgressAction
   | { type: 'level-up'; member: string; card: number; perk: string | null }
   | { type: 'set-hand'; member: string; cards: number[] }
   | { type: 'tick-perk'; member: string; perk: string }
@@ -62,7 +87,9 @@ export type CampaignAction =
   | { type: 'equip'; member: string; item: string; on: boolean }
   | { type: 'record-scenario'; scenario: string; success: boolean;
     results: Record<string, { xp: number; gold: number; checks: number }>;
-    unlock: string[]; prosperity: number; reputation: number }
+    unlock: string[]; prosperity: number; reputation: number;
+    /** Also apply the scenario's own rewards from the import (gold, prosperity, items, reputation...). */
+    applyRewards?: boolean }
   | { type: 'set-scenario'; scenario: string; status: QuestStatus }
   | { type: 'override'; path: string; value: unknown; note?: string }
   | { type: 'rollback'; to: number };
@@ -238,7 +265,27 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
         prosperityXp: next.prosperityXp + int(action.prosperity ?? 0, 'Prosperity'),
         reputation: Math.max(-20, Math.min(20, next.reputation + int(action.reputation ?? 0, 'Reputation'))),
       };
+      // Campaign upkeep: the scenario's own rewards, inspiration for a party under four (GH2E and Frosthaven),
+      // and the end of this City Phase's battle goals and donations.
+      const auto: string[] = [];
+      if (action.success && action.applyRewards) {
+        const rewards = rules.progress?.scenarioRewards.get(action.scenario)?.rewards;
+        if (rewards) { const r = applyRewards(next, rewards, rules); next = r.state; auto.push(...r.notes); }
+      }
+      if (action.success && (rules.ruleset === 'gh2e' || rules.ruleset === 'fh')) {
+        const bonus = Math.max(0, 4 - Object.keys(action.results ?? {}).length);
+        if (bonus) {
+          const o = next.outpost ?? newOutpost(rules.outpost);
+          next = { ...next, outpost: { ...o, inspiration: o.inspiration + bonus } };
+          auto.push(`inspiration +${bonus}`);
+        }
+      }
+      if (next.members.some(m => m.battleGoal || m.donated)) next = { ...next, members: next.members.map(m => ({ ...m, battleGoal: undefined, donated: undefined })) };
+      const settled = readCrossedSections(next, rules);
+      next = settled.state;
+      auto.push(...settled.notes);
       const extra = [
+        ...auto,
         action.unlock?.length ? `unlocked ${action.unlock.map(id => rules.scenarioTitle(id)).join(', ')}` : '',
         action.prosperity ? `prosperity ${action.prosperity > 0 ? '+' : ''}${action.prosperity}` : '',
         action.reputation ? `reputation ${action.reputation > 0 ? '+' : ''}${action.reputation}` : '',
@@ -256,12 +303,22 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       let id = `${cls.id}-${name.toLowerCase().replace(/\W+/g, '-')}`;
       for (let n = 2; ids.has(id); n++) id = `${cls.id}-${name.toLowerCase().replace(/\W+/g, '-')}-${n}`;
       const gold = int(action.gold ?? 0, 'Starting gold');
+      if (state.unlockedClasses && cls.locked && !state.unlockedClasses.includes(cls.id)) throw Error(`The ${cls.name} class is still locked.`);
+      // A player's new character gains one perk mark per character that player has retired (rulebook p. 56).
+      const player = action.player?.trim() || undefined;
+      const lineage = player ? state.members.filter(m => m.retired && m.player === player).length : 0;
+      const quest = action.personalQuest ? personalQuest(rules, action.personalQuest) : undefined;
+      if (action.personalQuest && (!quest || !availableQuests(state, rules).includes(quest))) throw Error('That personal quest is not in the available deck.');
       const member: Member = {
-        id, name, classId: cls.id, level: 1, xp: 0, gold, checks: 0, perkPoints: 0, perks: {},
+        id, name, classId: cls.id, level: 1, xp: 0, gold, checks: 0, perkPoints: lineage, perks: {},
         ownedCards: owned, hand: owned.slice(0, cls.handSize), items: [], equipped: [],
         active: state.members.filter(m => m.active && !m.retired).length < 4, retired: false, notes: '',
+        ...(player ? { player } : {}), ...(quest ? { personalQuest: quest.cardId, pqProgress: quest.requirements.map(() => 0) } : {}),
       };
-      return { state: { ...state, members: [...state.members, member] }, event: `${name} the ${cls.name} joins the campaign${gold ? ` with ${gold} gold` : ''}.` };
+      return {
+        state: { ...state, members: [...state.members, member] },
+        event: `${name} the ${cls.name} joins the campaign${gold ? ` with ${gold} gold` : ''}${lineage ? ` and ${lineage} perk mark${lineage > 1 ? 's' : ''} from ${player}'s retired characters` : ''}${quest ? `, on the personal quest “${questName(rules, quest)}”` : ''}.`,
+      };
     }
     case 'set-scenario': {
       const title = rules.scenarioTitle(action.scenario);
@@ -276,6 +333,7 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
     }
     default:
       if (outpostActions.includes((action as { type: string }).type)) return applyOutpost(state, action as OutpostAction, rules);
+      if (progressActions.includes((action as { type: string }).type)) return applyProgress(state, action as ProgressAction, rules);
       throw Error('Unknown campaign action.');
   }
 }

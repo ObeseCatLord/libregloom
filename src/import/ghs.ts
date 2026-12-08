@@ -45,6 +45,8 @@ export class Labels {
   }
 
   private placeholder(key: string, depth: number): string {
+    if (/^(data|game)\.section:/.test(key)) return `section ${key.split(':')[1]}`;
+    if (/^game\.scenarioNumber:/.test(key)) return `scenario ${key.split(':')[1]}`;
     if (key.startsWith('data.')) {
       const hit = this.lookup(key.slice(5));
       if (hit !== undefined) return this.expand(hit, depth + 1);
@@ -327,6 +329,9 @@ export function readGhsClass(doc: Json, cards: ImportedCard[], labels: Labels): 
   return {
     id, name: className(doc, labels), health: stats.map(s => Number(s.health)), handSize: Number(doc.handSize ?? 10),
     cardIds: cards.filter(c => c.classId === id).map(c => c.id),
+    ...(doc.spoiler === true ? { locked: true } : {}),
+    ...(typeof doc.unlockEvent === 'string' ? { unlockEvent: doc.unlockEvent } : {}),
+    ...(Array.isArray(doc.masteries) ? { masteries: (doc.masteries as string[]).map(m => labels.expand(m)) } : {}),
   };
 }
 

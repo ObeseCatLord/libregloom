@@ -5,6 +5,7 @@ import type {
 import { modifierDeck, type ModifierDeck } from './rules';
 import { importBase } from '../edition';
 import type { BuildingData, EventCard, OutpostData } from './outpost';
+import type { ProgressData, SectionData } from './progress';
 
 export interface ImportFiles {
   classes: ImportedClass[]; cards: ImportedCard[]; items: ImportedItem[]; perks: ImportedPerk[];
@@ -13,6 +14,8 @@ export interface ImportFiles {
   party: ImportedParty | null; campaign: ImportedCampaign | null; importedAt?: string;
   /** Secretariat imports: the box's rules and its outpost data. */
   ruleset?: string; outpost?: OutpostData | null;
+  /** Secretariat imports: personal quests, battle goals, treasures, sections and the Frosthaven extras. */
+  progress?: ProgressData | null;
 }
 
 export interface CampaignRules {
@@ -29,9 +32,10 @@ export interface CampaignRules {
   deckFor(classId: string, ticks: Record<string, number>): ModifierDeck;
   ruleset: string;
   outpost: OutpostData | null;
+  progress: ProgressData | null;
 }
 
-export function buildRules(files: Pick<ImportFiles, 'classes' | 'cards' | 'items' | 'perks' | 'modifiers' | 'scenarios'> & Partial<Pick<ImportFiles, 'ruleset' | 'outpost'>>): CampaignRules {
+export function buildRules(files: Pick<ImportFiles, 'classes' | 'cards' | 'items' | 'perks' | 'modifiers' | 'scenarios'> & Partial<Pick<ImportFiles, 'ruleset' | 'outpost' | 'progress'>>): CampaignRules {
   const classes = new Map(files.classes.map(c => [c.id, c]));
   const perks = new Map(files.perks.map(p => [p.id, p]));
   const standardDeck = files.modifiers.decks.find(d => d.id === 'Standard');
@@ -49,6 +53,7 @@ export function buildRules(files: Pick<ImportFiles, 'classes' | 'cards' | 'items
     deckFor: (classId, ticks) => modifierDeck(standardDeck, classPerks(classId), ticks),
     ruleset: files.ruleset ?? 'gh',
     outpost: files.outpost ?? null,
+    progress: files.progress ?? null,
   };
 }
 
@@ -75,10 +80,28 @@ export async function fetchImport(base = IMPORT_BASE): Promise<ImportFiles> {
     get<BuildingData[]>('campaign/buildings.json', true), get<OutpostData['campaign']>('campaign/campaign.json', true),
     get<EventCard[]>('campaign/events.json', true), get<OutpostData['labels']>('campaign/labels.json', true),
   ]);
+  type Raw = Record<string, unknown>;
+  const [quests, goals, treasures, sections, pets, trials, challenges, favors] = await Promise.all([
+    get<ProgressData['personalQuests']>('campaign/personal-quests.json', true), get<ProgressData['battleGoals']>('campaign/battle-goals.json', true),
+    get<string[]>('campaign/treasures.json', true), get<SectionData[]>('campaign/sections.json', true),
+    get<ProgressData['pets']>('campaign/pets.json', true), get<ProgressData['trials']>('campaign/trials.json', true),
+    get<ProgressData['challenges']>('campaign/challenges.json', true), get<ProgressData['favors']>('campaign/favors.json', true),
+  ]);
+  const scenarioIndex = scenarios as ({ id: string; title: string; rewards?: Raw; unlocks?: string[]; random?: boolean })[] | null;
+  const allLabels = (labels ?? {}) as Raw;
+  const progress: ProgressData | null = quests || sections ? {
+    personalQuests: quests ?? [], battleGoals: goals ?? [], treasures: treasures ?? [],
+    sections: new Map((sections ?? []).map(x => [String(x.index), x])),
+    campaign: campaignData as ProgressData['campaign'], pets: pets ?? [], trials: trials ?? [], challenges: challenges ?? [], favors: favors ?? [],
+    scenarioRewards: new Map((scenarioIndex ?? []).map(x => [x.id, { rewards: x.rewards, unlocks: x.unlocks, random: x.random }])),
+    labels: Object.fromEntries(['personalQuests', 'battleGoals', 'pets', 'trials', 'challenges', 'favors', 'treasures', 'factions', 'achievements']
+      .map(k => [k, (allLabels[k] ?? {})])) as unknown as ProgressData['labels'],
+  } : null;
   const ruleset = manifest?.ruleset ?? 'gh';
   return {
     classes: classes!, cards: cards!, items: items!, perks: perks!, modifiers: modifiers!, scenarios: scenarios!,
     party, campaign, importedAt: manifest?.importedAt, ruleset,
+    progress,
     outpost: buildings || campaignData || events ? { ruleset, buildings: buildings ?? [], campaign: campaignData, events: events ?? [], labels: labels ?? { events: {}, buildings: {} } } : null,
   };
 }

@@ -15,6 +15,8 @@ import {
   HERBS, MATERIALS, RESOURCES, craftable, enhancementCost, eventText, newOutpost, prosperityFor, season, stickerLabel, stickersFor, title,
 } from './outpost';
 import { heroCrestSvg } from '../ui/crests';
+import { campaignSheet, characterProgress, recruitableClasses, type Ctx } from './progress-page';
+import { prosperityLevelOf, startingGold, tracksClasses } from './progress';
 import { formatAbilityRow } from '../ui-tokens';
 import '../style.css';
 import './party.css';
@@ -57,6 +59,7 @@ let selected = sessionStorage.getItem('libregloom-party-selected') ?? '';
 /** Hand being edited, per member; dropped once saved or on switching members. */
 const drafts = new Map<string, number[]>();
 
+const ctx = (): Ctx => ({ h, submit: a => submit(a), rules, state: state(), say });
 const say = (text: string, error = false) => { status.textContent = text; status.classList.toggle('error', error); };
 const state = () => view!.history[view!.history.length - 1].state;
 const revision = () => view!.history.length - 1;
@@ -107,7 +110,10 @@ async function start() {
 function emptyState(): CampaignState {
   return {
     format: 'libregloom-campaign', version: 1, name: 'New campaign', prosperityXp: 0, reputation: 0, donations: 0, partyGold: 0,
-    scenarios: {}, achievements: [], members: [], source: { kind: 'empty', campaign: '' }, notes: '',
+    // A new campaign opens its first scenario (scenario 0 where the box has one).
+    scenarios: rules?.scenarios.has('0') ? { 0: 'available' } : rules?.scenarios.has('1') ? { 1: 'available' } : {},
+    achievements: [], members: [], source: { kind: 'empty', campaign: '' }, notes: '',
+    ...(rules && tracksClasses(rules) ? { unlockedClasses: [] } : {}),
   };
 }
 
@@ -117,10 +123,11 @@ function paint(error?: string) {
   if (!view) return;
   const s = state();
   $('#campaign-name').textContent = s.name;
-  const level = rules.ruleset === 'gh' ? prosperityLevel(s.prosperityXp) : prosperityFor(rules.ruleset, s.prosperityXp);
+  const level = rules.ruleset === 'gh' ? prosperityLevel(s.prosperityXp) : prosperityLevelOf(s, rules.ruleset);
   $('#campaign-summary').replaceChildren(
     h('span', {}, `Prosperity ${level} `, h('small', {}, `(${s.prosperityXp} ✓)`)), ' · ',
-    h('span', {}, `Reputation ${s.reputation > 0 ? '+' : ''}${s.reputation}`),
+    rules.ruleset === 'gh2e' ? h('span', {}, Object.entries(s.factions ?? {}).map(([f, v]) => `${rules.progress?.labels.factions[f] ?? f} ${v}`).join(' · ') || 'Factions 0')
+      : h('span', {}, `Reputation ${s.reputation > 0 ? '+' : ''}${s.reputation}`),
     h('span', { class: 'achievements' }, s.achievements.length ? ` · ${s.achievements.map(a => a.name).join(', ')}` : ''),
   );
   if (error) say(error, true);
@@ -129,6 +136,7 @@ function paint(error?: string) {
   paintMembers(s);
   paintScenarios(s);
   paintOutpost(s);
+  paintProgress();
   paintLog();
   paintShare();
   paintSheet();
@@ -178,16 +186,20 @@ function paintMembers(s: CampaignState) {
 
 /** Starts a new level-1 character of any class in the import. */
 function recruitForm() {
+  const st = state();
   const name = h('input', { name: 'recruit-name', placeholder: 'Name', 'aria-label': 'New character name', maxlength: '40' }) as HTMLInputElement;
-  const classes = [...rules.classes.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const player = h('input', { name: 'recruit-player', placeholder: 'Player', 'aria-label': 'Player name', maxlength: '40', size: '10' }) as HTMLInputElement;
+  // Only unlocked classes without a character in the party (rulebook p. 56).
+  const classes = recruitableClasses(st, rules);
   const cls = h('select', { name: 'recruit-class', 'aria-label': 'Class' }, ...classes.map(c => h('option', { value: c.id }, c.name))) as HTMLSelectElement;
-  const gold = h('input', { name: 'recruit-gold', type: 'number', min: '0', value: '0', 'aria-label': 'Starting gold', style: 'width:5em' }) as HTMLInputElement;
+  const gold = h('input', { name: 'recruit-gold', type: 'number', min: '0', value: String(rules.progress ? startingGold(st, rules.ruleset) : 0), 'aria-label': 'Starting gold', style: 'width:5em' }) as HTMLInputElement;
   return h('details', { class: 'bench-dropdown recruit' },
     h('summary', {}, 'New character'),
     h('form', { class: 'bench-pop', onsubmit: (e: Event) => {
       e.preventDefault();
-      submit({ type: 'recruit', name: name.value, classId: cls.value, gold: Number(gold.value) || 0 });
-    } }, name, cls, h('label', {}, 'Gold ', gold), h('button', { type: 'submit' }, 'Recruit')));
+      submit({ type: 'recruit', name: name.value, classId: cls.value, gold: Number(gold.value) || 0, ...(player.value.trim() ? { player: player.value.trim() } : {}) });
+    } }, name, player, cls, h('label', {}, 'Gold ', gold), h('button', { type: 'submit', disabled: !classes.length }, 'Recruit'),
+    rules.progress ? h('small', { class: 'muted' }, 'Draw a personal quest on the new sheet. A player gains a perk mark per character they have retired.') : null));
 }
 
 function paintScenarios(s: CampaignState) {
@@ -202,6 +214,13 @@ function paintScenarios(s: CampaignState) {
       h('a', { href: `./play.html?scenario=${encodeURIComponent(id)}`, class: 'play' }, 'Play'),
     ),
   ))));
+}
+
+function paintProgress() {
+  const panel = $('#progress-panel');
+  const parts = campaignSheet(ctx());
+  panel.hidden = !parts.length;
+  panel.replaceChildren(...parts);
 }
 
 function paintLog() {
@@ -261,6 +280,7 @@ function paintSheet() {
     handSection(m),
     h('div', { class: 'split' }, perkSection(m, deck), itemSection(m)),
     ...[rules.outpost?.buildings.length ? h('div', { class: 'split' }, resourceSection(m), craftSection(m)) : null, enhanceSection(m)].filter((c): c is HTMLElement => c !== null),
+    ...[characterProgress(ctx(), m)].filter((c): c is HTMLElement => c !== null),
     overrideSection(m),
   );
 }
@@ -591,6 +611,24 @@ function openRecord() {
   const num = (name: string, label: string, value = 0) => h('label', {}, label, h('input', { type: 'number', name, value: String(value), step: '1', min: name.includes('.') ? '0' : undefined }));
   const unlockList = h('datalist', { id: 'unlock-options' }, ...scenarios.map(([id, title]) => h('option', { value: title, 'data-id': id })));
   const unlock = h('input', { name: 'unlock', list: 'unlock-options', placeholder: 'Scenario names, comma separated', autocomplete: 'off' });
+  // The scenario's rewards and unlocks from the import, shown and prefilled for the chosen scenario.
+  const rewardNote = h('small', { class: 'muted' });
+  const showRewards = () => {
+    const info = rules.progress?.scenarioRewards.get(select.value);
+    const r = info?.rewards ?? {};
+    rewardNote.textContent = Object.keys(r).filter(k => !['hints', 'valueMapping', 'ignoredBonus'].includes(k)).map(k => `${k} ${typeof r[k] === 'object' ? JSON.stringify(r[k]).replace(/["{}[\]]/g, '') : r[k]}`).join('; ') || 'none listed';
+    (unlock as HTMLInputElement).value = (info?.unlocks ?? []).map(id => rules.scenarioTitle(id) ?? id).join(', ');
+  };
+  select.addEventListener('change', showRewards);
+  // Battle goals kept for this scenario: ticking one fills in its checkmarks.
+  const goalBoxes = h('div', { class: 'row' }, ...party.filter(m => m.battleGoal).map(m => {
+    const goal = rules.progress?.battleGoals.find(g => g.cardId === m.battleGoal);
+    const name = rules.progress?.labels.battleGoals[m.battleGoal!]?.name ?? 'battle goal';
+    return h('label', {}, h('input', { type: 'checkbox', onchange: (e: Event) => {
+      const box = form.querySelector<HTMLInputElement>(`input[name="${m.id}.checks"]`);
+      if (box) box.value = String((Number(box.value) || 0) + ((e.target as HTMLInputElement).checked ? 1 : -1) * (goal?.checks ?? 1));
+    } }), ` ${m.name} achieved “${name}”`);
+  }));
   const form = h('form', { method: 'dialog' },
     h('h2', { id: 'record-title' }, 'Record a scenario outcome'),
     h('label', {}, 'Scenario', select),
@@ -602,6 +640,8 @@ function openRecord() {
       h('tbody', {}, ...party.map(m => h('tr', {}, h('th', {}, m.name),
         ...(['xp', 'gold', 'checks'] as const).map(k => h('td', {}, h('input', { type: 'number', min: '0', step: '1', value: '0', name: `${m.id}.${k}`, 'aria-label': `${m.name} ${k}` }))))))),
     h('p', { class: 'muted' }, 'Enter totals from the table: XP from cards plus the success bonus (4 + 2 × scenario level), and gold from looted coins.'),
+    rules.progress ? h('label', {}, h('input', { type: 'checkbox', name: 'apply', checked: true }), ' Apply the scenario’s own rewards on a win: ', rewardNote) : null,
+    goalBoxes,
     h('label', {}, 'Unlocked scenarios', unlock, unlockList),
     h('div', { class: 'row' }, num('prosperity', 'Prosperity ±'), num('reputation', 'Reputation ±')),
     h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), h('button', { type: 'submit', class: 'primary', id: 'record-confirm' }, 'Record')));
@@ -617,10 +657,12 @@ function openRecord() {
       xp: Number(data.get(`${m.id}.xp`)) || 0, gold: Number(data.get(`${m.id}.gold`)) || 0, checks: Number(data.get(`${m.id}.checks`)) || 0,
     }]));
     submit({ type: 'record-scenario', scenario: String(data.get('scenario')), success: data.get('success') === '1', results,
-      unlock: unlockIds, prosperity: Number(data.get('prosperity')) || 0, reputation: Number(data.get('reputation')) || 0 });
+      unlock: unlockIds, prosperity: Number(data.get('prosperity')) || 0, reputation: Number(data.get('reputation')) || 0,
+      ...(rules.progress && data.get('apply') ? { applyRewards: true } : {}) });
     dialog.close();
   });
   dialog.replaceChildren(form);
+  if (rules.progress) showRewards();
   dialog.showModal();
 }
 

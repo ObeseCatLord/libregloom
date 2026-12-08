@@ -221,7 +221,14 @@ for (const edition of editions) {
   write('monsters.json', monsters);
   write('monster-cards.json', monsterCards);
   for (const s of scenarios) write(`scenarios/${s.id}.json`, s);
-  write('scenarios/index.json', scenarios.map(s => ({ id: s.id, title: s.title, rooms: s.rooms.length, monsters: s.monsters.length })));
+  // Random side scenarios (unlocked by random draws: treasures, retirements).
+  const randomScenarios = new Set(list(join(dir, 'scenarios')).map(f => read(join(dir, 'scenarios', f))).filter(d => d.random === true).map(d => String(d.index)));
+  write('scenarios/index.json', scenarios.map(s => ({
+    id: s.id, title: s.title, rooms: s.rooms.length, monsters: s.monsters.length,
+    // Campaign: what winning gives and opens (Secretariat's scenario rewards and unlocks).
+    ...(s.rewards ? { rewards: s.rewards } : {}), ...(s.unlocks?.length ? { unlocks: s.unlocks } : {}),
+    ...(randomScenarios.has(s.index) ? { random: true } : {}),
+  })));
   write('items.json', items);
   write('perks.json', perks);
   write('modifiers.json', modifiers);
@@ -229,7 +236,11 @@ for (const edition of editions) {
   for (const f of ['campaign', 'events', 'buildings', 'battle-goals', 'personal-quests', 'treasures', 'pets', 'challenges', 'trials', 'favors']) {
     if (existsSync(join(dir, `${f}.json`))) write(`campaign/${f}.json`, JSON.parse(readFileSync(join(dir, `${f}.json`), 'utf8')));
   }
-  write('campaign/sections.json', sectionDocs);
+  // Sections with their names and custom reward text in English (the rest of the rewards stay as Secretariat wrote them).
+  write('campaign/sections.json', sectionDocs.map(d => {
+    const rewards = d.rewards as Json | undefined;
+    return { ...d, title: labels.expand(String(d.name ?? '')), ...(rewards?.custom ? { customText: labels.expand(String(rewards.custom)) } : {}) };
+  }));
   // Story text extracted from the books you own (npm run import-books).
   const booksFile = join(outRoot, 'tts', edition, 'books.json');
   const siteStoryFile = join(outRoot, 'tts', edition, 'site-story.json');
@@ -246,7 +257,20 @@ for (const edition of editions) {
   }
   // Event and building text for the outpost (label/events/en.json and the buildings labels).
   const eventLabels = existsSync(join(dir, 'label/events/en.json')) ? ((read(join(dir, 'label/events/en.json')).events as Json)?.[edition] ?? {}) : {};
-  write('campaign/labels.json', { events: eventLabels, buildings: (labelTree.buildings as Json) ?? {} });
+  // Campaign text, expanded to English: personal quests, battle goals, Frosthaven's pets, trials, challenges and favors.
+  const node = (path: string): Json => (path.split('.').reduce<unknown>((n, k) => (n && typeof n === 'object' ? (n as Json)[k] : undefined), labelTree) as Json) ?? {};
+  const named = (tree: Json) => Object.fromEntries(Object.entries(tree).filter(([, v]) => v && typeof v === 'object').map(([id, v]) => {
+    const entry = v as Json;
+    const parts = Object.entries(entry).filter(([k]) => k !== '' && /^\d+$/.test(k)).map(([, t]) => labels.expand(String(t)));
+    return [id, { name: labels.expand(String(entry[''] ?? id)), text: labels.expand(String(entry.text ?? '')), parts }];
+  }));
+  write('campaign/labels.json', {
+    events: eventLabels, buildings: (labelTree.buildings as Json) ?? {},
+    personalQuests: named(node(`personalQuest.${edition}`)), battleGoals: named(node('battleGoals')),
+    pets: named(node('pets')), trials: named(node(`trials.${edition}`)), challenges: named(node(`challenges.${edition}`)), favors: named(node(`favors.${edition}`)),
+    treasures: Object.fromEntries(Object.entries(node(`treasures.${edition}`)).map(([k, v]) => [k, labels.expand(String(v))])),
+    factions: node(`factions.${edition}`), achievements: Object.fromEntries(Object.entries(node('globalAchievements')).map(([k, v]) => [k, labels.expand(String(typeof v === 'object' ? (v as Json)[''] ?? k : v))])),
+  });
   write('manifest.json', {
     format: 'libregloom-ghs-import', importer: IMPORTER_VERSION, ghsImporter: GHS_IMPORTER_VERSION, edition, buildId: `ghs-${edition}`,
     ruleset: edition, conditions: base.conditions ?? [], newAmStyle: base.newAmStyle === true,

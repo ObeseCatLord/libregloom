@@ -27,7 +27,11 @@ export interface CardHalf {
   slots?: EnhanceSlot[];
 }
 export interface ImportedCard { id: number; key: string; name: string; classId: string; level: number | string; initiative: number; top: CardHalf; bottom: CardHalf }
-export interface ImportedClass { id: string; name: string; health: number[]; handSize: number; cardIds: number[] }
+export interface ImportedClass {
+  id: string; name: string; health: number[]; handSize: number; cardIds: number[];
+  /** Secretariat: a class the campaign must unlock first, the events its unlock adds, and its masteries' text. */
+  locked?: boolean; unlockEvent?: string; masteries?: string[];
+}
 export interface ImportedMonsterClass {
   id: string; name: string; standeeLimit: number; deck: number[];
   levels: Record<string, number | string | unknown>[]; eliteId: string | null;
