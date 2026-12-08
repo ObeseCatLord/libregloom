@@ -69,13 +69,14 @@ function deckAbilities(ed: string, doc: Json, problems: string[]): Json[] | null
   const base = existsSync(deckFile) ? ((read(deckFile).abilities ?? []) as Json[]) : null;
   const overrideFile = join(outRoot, 'overrides', ed, `${String(doc.name)}.json`);
   if (!existsSync(overrideFile)) return base;
-  const o = read(overrideFile) as { replace?: Json[]; rename?: { cardId: number; to: string }[]; add?: Json[] };
+  const o = read(overrideFile) as { replace?: Json[]; rename?: { cardId: number; to: string; from?: string }[]; add?: Json[] };
   const out = (base ?? []).map(a => ({ ...a }));
+  // Renames first, matched by old name where IDs repeat, so replacements can then match by name.
+  for (const r of o.rename ?? []) { const a = out.find(x => x.cardId === r.cardId && (!r.from || x.name === r.from)); if (a) a.name = r.to; }
   for (const r of o.replace ?? []) {
     const at = out.findIndex(a => a.cardId === r.cardId && (a.name === r.name || !out.some(b => b !== a && b.cardId === r.cardId)));
     if (at >= 0) out[at] = r; else problems.push(`${doc.name}: override for card ${r.cardId} matches no card`);
   }
-  for (const r of o.rename ?? []) { const a = out.find(x => x.cardId === r.cardId); if (a) a.name = r.to; }
   // A transcribed card whose ID exists replaces the placeholder; others are added.
   for (const a of o.add ?? []) { const at = out.findIndex(x => x.cardId === a.cardId); if (at >= 0) out[at] = a; else out.push(a); }
   return out;
