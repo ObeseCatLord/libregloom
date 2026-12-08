@@ -33,7 +33,13 @@ export interface Content {
   summons: Map<string, ImportedSummon>;
   items?: Map<string, ImportedItem>;
   /** Scenario-book pages and section texts (npm run import-books). */
-  story?: { scenarios: Record<string, string>; sections: Record<string, string> } | null;
+  story?: {
+    scenarios: Record<string, string>; sections: Record<string, string>;
+    /** Per scenario: goal, and the book page images it and its sections show. */
+    site?: Record<string, { goal: string | null; scenarioPages: string[]; sectionPages: Record<string, string> }>;
+  } | null;
+  /** Where book page images are served (dev server). */
+  edition?: string;
 }
 
 /** The import must carry importer 3's card text (nested rows, active bonuses). */
@@ -67,6 +73,7 @@ export async function loadContent(get: Fetch, scenarioId: string): Promise<Conte
     scenario,
     ruleset: manifest?.ruleset ?? 'gh',
     summons: new Map(summons.map(x => [x.id, x])),
+    edition: manifest?.edition,
     items: new Map(items.map(x => [x.id, x])),
     story,
     classes: new Map(classes.map(c => [c.id, c])),

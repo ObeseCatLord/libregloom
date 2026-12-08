@@ -648,11 +648,13 @@ function summonButtons(v: PlayView, f: FigureView) {
 /** The scenario-book page and the text of every section read so far; the newest section opens. */
 function storyBlocks(v: PlayView) {
   if (!v.story) return [];
-  const block = (title: string, text: string, open: boolean) => h('details', { className: 'story', open } as Partial<HTMLDetailsElement>,
-    h('summary', { textContent: title }), h('p', { className: 'story-text', textContent: text }));
+  const block = (title: string, text: string, images: string[], open: boolean) => h('details', { className: 'story', open } as Partial<HTMLDetailsElement>,
+    h('summary', { textContent: title }),
+    ...images.map(src => h('img', { className: 'story-page', src, alt: title, loading: 'lazy' })),
+    text ? h('p', { className: 'story-text', textContent: text }) : null);
   return [
-    ...(v.story.scenario ? [block('Scenario book', v.story.scenario, false)] : []),
-    ...v.story.sections.map((s, i) => block(`Section ${s.id}`, s.text || '(no text for this section)', i === v.story!.sections.length - 1)),
+    ...(v.story.scenario || v.story.scenarioImages.length ? [block('Scenario book', v.story.scenario ?? '', v.story.scenarioImages, false)] : []),
+    ...v.story.sections.map((s, i) => block(`Section ${s.id}`, s.image ? '' : s.text || '(no text for this section)', s.image ? [s.image] : [], i === v.story!.sections.length - 1)),
   ];
 }
 

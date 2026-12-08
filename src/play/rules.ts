@@ -1431,10 +1431,16 @@ export function createRules(content: Content) {
       lootDeck: s.lootDeck ? { draw: s.lootDeck.draw.length, drawn: s.lootDeck.drawn } : null,
       pendingAttack: s.pendingAttack ?? null,
       sections: s.sections ?? [],
-      story: content.story ? {
-        scenario: content.story.scenarios[(scenario as { bookIndex?: string }).bookIndex ?? ''] ?? null,
-        sections: (s.sections ?? []).map(id => ({ id, text: content.story!.sections[id] ?? '' })),
-      } : null,
+      story: content.story ? (() => {
+        const index = (scenario as { bookIndex?: string; index?: string }).bookIndex ?? (scenario as { index?: string }).index ?? '';
+        const site = content.story!.site?.[index];
+        const img = (p: string) => `/private-books/${content.edition ?? 'gh2e'}/${p}`;
+        return {
+          scenario: content.story!.scenarios[index] ?? site?.goal ?? null,
+          scenarioImages: (site?.scenarioPages ?? []).map(img),
+          sections: (s.sections ?? []).map(id => ({ id, text: content.story!.sections[id] ?? '', image: site?.sectionPages[id] ? img(site.sectionPages[id]) : null })),
+        };
+      })() : null,
       sectionChoices: [...new Set([...Object.keys(sectionRooms), ...rules.flatMap(r => (r.section ? [r.section] : []))])].filter(id => !(s.sections ?? []).includes(id)),
       specialRules: rules.filter(r => r.note && (!r.section || (s.sections ?? []).includes(r.section)) && !(s.rulesDisabled ?? []).includes(r.id)).map(r => r.note),
       board: {

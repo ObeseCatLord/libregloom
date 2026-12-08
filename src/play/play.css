@@ -1352,3 +1352,4 @@ body.play #game-log button { grid-column: 2; justify-self: start; padding: 2px 6
 
 /* Scenario-book and section text in the Decks panel. */
 .story-text { white-space: pre-line; max-height: 40vh; overflow: auto; }
+.story-page { width: 100%; height: auto; border-radius: 4px; margin: 4px 0; }

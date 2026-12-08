@@ -25,7 +25,21 @@ function privateImport(): Plugin {
       createReadStream(path).on('error', next).pipe(res);
     });
   };
-  return { name: 'libregloom-private-import', configureServer: serve, configurePreviewServer: serve };
+  // Book page images you own (scenario and section pages), by edition: /private-books/<edition>/<book>/<page>.webp
+  const books = (server: ViteDevServer | PreviewServer) => {
+    server.middlewares.use('/private-books/', (req, res, next) => {
+      const m = decodeURIComponent((req.url ?? '/').split('?')[0]).match(/^\/([a-z0-9-]+)\/(scenario|section)\/([\w.-]+\.(webp|png))$/);
+      if (!m) { res.statusCode = 404; res.end(); return; }
+      const root = join(caches, 'tts', `${m[1]}-books`);
+      const path = normalize(join(root, m[2], m[3]));
+      if (!path.startsWith(root + sep) || !existsSync(path)) { res.statusCode = 404; res.end(); return; }
+      res.setHeader('Content-Type', m[4] === 'png' ? 'image/png' : 'image/webp');
+      res.setHeader('Cache-Control', 'no-store');
+      createReadStream(path).on('error', next).pipe(res);
+    });
+  };
+  const both = (server: ViteDevServer | PreviewServer) => { serve(server); books(server); };
+  return { name: 'libregloom-private-import', configureServer: both, configurePreviewServer: both };
 }
 
 export default defineConfig({

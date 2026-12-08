@@ -847,12 +847,37 @@ export function applyLayout(sc: GhsScenario, layout: ScenarioLayout, monsterIds:
   const monsters: ImportedMonster[] = [];
   const props: ImportedProp[] = [];
   const objectives: ImportedObjective[] = [];
+  // Scenario-specific monster IDs Secretariat uses ("the-prime-demon-scenario-25" for "prime-demon").
+  const own = [...new Set(sc.monsters.map(m => m.classId))];
+  const simple = (t: string) => t.toLowerCase().replace(/[^a-z]/g, '');
+  /** Close enough to be the same name ("Cherith" / "Chereth"): same letters bar one. */
+  const near = (a: string, b: string) => {
+    if (a === b) return true;
+    if (Math.abs(a.length - b.length) > 1 || a.length < 4) return false;
+    let diff = 0; for (let k = 0; k < Math.max(a.length, b.length); k++) if (a[k] !== b[k]) diff++;
+    return diff <= 1;
+  };
   for (const r of layout.rooms) {
     const room = idFor(r.number);
     for (const m of r.monsters) {
-      const classId = [m.name, ...(m.aliases ?? [])].find(n => monsterIds.has(n));
-      if (!classId) problems.push(`scenario ${sc.index}: monster ${m.name} is not in the import`);
-      monsters.push({ classId: classId ?? m.name, hex: m.hex, room, byPartySize: m.byPartySize, ...(m.levelOffset ? { levelOffset: m.levelOffset } : {}) });
+      // Try the name as given, its aliases, then without a scenario-number suffix ("cave-bear-58").
+      const bare = m.name.replace(/-\d+$/, '').replace(/^the-/, '');
+      const names = [m.name, ...(m.aliases ?? []), m.name.replace(/-\d+$/, ''), m.name.replace(/^the-/, '')];
+      // The scenario's own variant first ("the-prime-demon-scenario-25" over the generic "prime-demon").
+      const classId = own.find(id => monsterIds.has(id) && /-scenario-/.test(id) && (id.includes(bare) || names.some(n => id.includes(n))))
+        ?? names.find(n => monsterIds.has(n))
+        ?? own.find(id => monsterIds.has(id) && id.includes(bare));
+      if (!classId) {
+        // Not a monster: a scenario objective or ally (graves, pillars, villagers, escorts), on the board
+        // whatever the party size. Secretariat gives its health and whether it is an escort.
+        const base = simple(bare);
+        const def = sc.objectives.find(o => near(simple(o.name).replace(/\d.*$/, ''), base) || simple(o.name).startsWith(base));
+        const name = def?.name ?? bare.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+        objectives.push({ id: `${room}-m${objectives.length}`, name, health: def?.health ?? 1, escort: def?.escort ?? false, initiative: def?.initiative ?? null, room, hexes: [m.hex], count: 1, notes: def?.notes ?? [] });
+        if (!def) problems.push(`scenario ${sc.index}: objective ${name} has no health in the data (set to 1)`);
+        continue;
+      }
+      monsters.push({ classId, hex: m.hex, room, byPartySize: m.byPartySize, ...(m.levelOffset ? { levelOffset: m.levelOffset } : {}) });
     }
     for (const p of r.props) {
       props.push({ kind: p.kind, prefab: p.name, hex: p.hexes[0], hexes: p.hexes, room, rotation: 0, byPartySize: p.byPartySize ?? ['normal', 'normal', 'normal', 'normal'] });

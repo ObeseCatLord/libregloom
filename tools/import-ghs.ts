@@ -156,7 +156,9 @@ for (const edition of editions) {
       const plain = sc.title.startsWith('Solo: ') ? sc.title.slice(6) : sc.title.slice(sc.index.length + 1);
       void name;
       const options = byName.get(norm(plain)) ?? [];
-      const layout = options.find(l => l.index === sc.index || l.index === sc.index.replace(/[AB]$/, '')) ?? (options.length === 1 ? options[0] : undefined);
+      const layout = options.find(l => l.index === sc.index || l.index === sc.index.replace(/[AB]$/, '')) ?? (options.length === 1 ? options[0] : undefined)
+        // Site exports key scenarios by their book number, so trust the number when names differ (variants such as "23A (Demons)").
+        ?? (layouts[sc.index]?.source === 'site' && !sc.title.startsWith('Solo: ') ? layouts[sc.index] : undefined);
       if (!layout) return;
       scenarios[n] = { ...applyLayout(sc, layout, known, problems), bookIndex: layout.index };
       applied++;
@@ -222,7 +224,13 @@ for (const edition of editions) {
   write('campaign/sections.json', sectionDocs);
   // Story text extracted from the books you own (npm run import-books).
   const booksFile = join(outRoot, 'tts', edition, 'books.json');
-  if (existsSync(booksFile)) write('story.json', JSON.parse(readFileSync(booksFile, 'utf8')));
+  const siteStoryFile = join(outRoot, 'tts', edition, 'site-story.json');
+  if (existsSync(booksFile) || existsSync(siteStoryFile)) {
+    const books = existsSync(booksFile) ? JSON.parse(readFileSync(booksFile, 'utf8')) : { scenarios: {}, sections: {} };
+    // Scenario goals and the book pages each scenario and section shows (as images in the private cache).
+    const site = existsSync(siteStoryFile) ? JSON.parse(readFileSync(siteStoryFile, 'utf8')) : {};
+    write('story.json', { ...books, site });
+  }
   // Event and building text for the outpost (label/events/en.json and the buildings labels).
   const eventLabels = existsSync(join(dir, 'label/events/en.json')) ? ((read(join(dir, 'label/events/en.json')).events as Json)?.[edition] ?? {}) : {};
   write('campaign/labels.json', { events: eventLabels, buildings: (labelTree.buildings as Json) ?? {} });
