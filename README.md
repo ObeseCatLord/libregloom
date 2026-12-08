@@ -196,8 +196,10 @@ Book page images go in `~/.cache/libregloom/tts/<edition>-books/{scenario,
 section,solo}/` and the dev server serves them at `/private-books/`. The
 play view's story panel shows the scenario pages, each section read (a
 Frosthaven section cropped to its own box), and the conclusion once the
-scenario is won. With those sources, all GH2E campaign scenarios and 158 of
-159 Frosthaven scenarios use real maps. Crossover classes follow the
+scenario is won. With those sources, all GH2E campaign scenarios and every
+Frosthaven scenario with a fixed map use real maps; the Frosthaven Random
+Dungeon, built from room and monster cards at the table, still plays on a
+placeholder. Crossover classes follow the
 rulebook: Frosthaven classes are offered in Gloomhaven Second Edition and
 the other way round.
 
