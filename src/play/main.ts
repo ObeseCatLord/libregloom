@@ -341,7 +341,7 @@ function showSeats(v: PlayView) {
       const online = hostCode.split('.').length > 4;
       const invite = seatInvite(hostCode, i, online ? hostIdentity : undefined);
       const ready = !online || hostIdentity;
-      const href = `${location.pathname}#seat=${invite}`;
+      const href = `${location.pathname}?edition=${currentEdition()}#seat=${invite}`;
       return ready ? h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }) : h('span', { textContent: `Seat ${i + 1}: waiting…` });
     });
     parts.push(h('div', { className: 'invites' }, 'Seats: ', ...links));

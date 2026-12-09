@@ -222,7 +222,7 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       const item = rules.items.get(action.item);
       if (!item) throw Error('Unknown item.');
       // Frosthaven items are crafted from resources, not bought; crafting is not modelled yet.
-      if (action.type === 'buy' && item.cost === 0 && action.price === undefined) throw Error(`${item.name} has no shop price (it is crafted or found). Use Add instead.`);
+      if (action.type === 'buy' && rules.outpost && item.cost === 0 && action.price === undefined) throw Error(`${item.name} has no shop price (it is crafted or found). Use Add instead.`);
       if (action.type === 'buy' && rules.progress && !inSupply(state, rules, item.id)) throw Error(`${item.name} is not in the shop yet (prosperity or a design unlocks it). Use Add for items found another way.`);
       const adding = action.type === 'buy' || action.type === 'add-item';
       const price = action.type === 'buy' ? int(action.price ?? item.cost, 'Price')

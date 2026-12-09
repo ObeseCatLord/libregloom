@@ -245,7 +245,7 @@ function paintShare() {
   const online = hosting.split('.').length === 4;
   if (online && !hostIdentity) { box.replaceChildren(h('p', { class: 'muted' }, 'Preparing private seat invitations…')); return; }
   box.replaceChildren(...([1, 2] as const).map(seat => {
-    const href = `${location.pathname}#join=${invitation(hosting, seat, hostIdentity)}`;
+    const href = `${location.pathname}?edition=${currentEdition()}#join=${invitation(hosting, seat, hostIdentity)}`;
     return h('div', { class: 'row' },
       h('a', { href, target: '_blank', rel: 'noopener' }, `Open seat ${seat + 1}`),
       h('button', { type: 'button', onclick: () => void navigator.clipboard.writeText(new URL(href, location.href).href).then(() => say(`Seat ${seat + 1} invite copied.`)) }, 'Copy invite'));

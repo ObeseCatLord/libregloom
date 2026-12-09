@@ -212,6 +212,8 @@ export function createRules(content: Content) {
   const monsterName = (id: string) => content.monsters.get(id)?.name ?? id.replace(/ID$/, '');
   // Rules that differ between boxes. Digital and Secretariat's "gh" are first-edition Gloomhaven.
   const ruleset = content.ruleset ?? 'gh';
+  /** Digital and fixture tables keep their original heal, modifier and zone rules so saved journals replay unchanged. */
+  const modern = content.modernRules === true;
   /** Frosthaven monsters leave no money token when they die (loot comes from the loot deck). */
   const dropsCoins = ruleset !== 'fh';
   const statsCache = new Map<string, Stats>();
@@ -457,7 +459,24 @@ export function createRules(content: Content) {
 
   /** A heal: on a poisoned figure it only removes poison; otherwise it restores HP and removes wound. */
   /** A heal removes wound, poison, brittle, bane, infect and rupture; poison and infect also stop it restoring HP. */
+  /** A monster id no figure has had: setup numbers monsters by scenario slot and skips absent ones, so the figure count can collide. */
+  function nextMonsterId(s: PlayState) {
+    const used = s.figures.map(f => /^m(\d+)$/.exec(f.id)).filter(Boolean).map(m => Number(m![1]));
+    return `m${Math.max(content.scenario.monsters.length - 1, ...used) + 1}`;
+  }
+
   function heal(s: PlayState, f: Figure, amount: number) {
+    if (!modern) {
+      if (f.conditions.includes('poison')) {
+        f.conditions = f.conditions.filter(c => c !== 'poison');
+        return ` ${label(s, f.id)} is healed; the heal only removes poison.`;
+      }
+      const healed = Math.min(f.maxHp - f.hp, amount);
+      f.hp += healed;
+      const wound = f.conditions.includes('wound');
+      f.conditions = f.conditions.filter(c => c !== 'wound');
+      return ` ${label(s, f.id)} heals ${healed}${wound ? ' and is no longer wounded' : ''}, ${f.hp}/${f.maxHp} HP.`;
+    }
     const removed = f.conditions.filter(c => cleared.includes(c));
     for (const c of removed) dropCondition(f, c);
     const blocked = removed.filter(c => preventsHeal.includes(c));
@@ -678,7 +697,7 @@ export function createRules(content: Content) {
       const off = Number(offset) || 0;
       const n = s.figures.filter(f => f.kind === 'monster' && f.classId === classId).length + 1;
       const hp = stats(s, classId, elite, off).health;
-      s.figures.push({ id: `m${s.figures.length}`, kind: 'monster', classId, name: `${monsterName(classId)} ${n}`, hex, room: room.id,
+      s.figures.push({ id: nextMonsterId(s), kind: 'monster', classId, name: `${monsterName(classId)} ${n}`, hex, room: room.id,
         hp, maxHp: hp, elite, standee: n, alive: true, conditions: [], expiring: [], shield: 0, retaliate: 0, ...(off ? { levelOffset: off } : {}) });
       text += ` ${elite ? 'Elite ' : ''}${monsterName(classId)} ${n} spawns.`;
     }
@@ -1113,7 +1132,8 @@ export function createRules(content: Content) {
         let text = `${label(s, a!.id)} attacks ${label(s, t!.id)}: ${action.value}${t!.conditions.includes('poison') ? ' +1 poison' : ''}, draws ${cards.join(' and ')}${mode ? ` (${mode}, uses ${chosen})` : ''} = ${value}${shield ? `, shield ${shield}` : ''}.`;
         text += damage(s, t!, dealt, 'attack') || ` No damage.`;
         for (const e of effects.flatMap(x => x.infuse)) { s.elements[e] = 2; text += ` Infused ${e}.`; }
-        const notes = effects.map(x => x.manual).filter(Boolean);
+        // Digital tables resolve Bless/Curse modifier icons by hand, as before.
+        const notes = effects.map(x => (modern ? x.manual : [x.manual, x.bless ? 'Bless' : '', x.curse ? 'Curse' : ''].filter(Boolean).join(' '))).filter(Boolean);
         if (notes.length) text += ` Modifier effect to resolve: ${notes.join(', ')}.`;
         if (t!.alive && !nulled) {
           const immune = (st?.immunities ?? []).map(i => i.toLowerCase());
@@ -1121,10 +1141,10 @@ export function createRules(content: Content) {
             if (!conditionNames.includes(c)) continue;
             text += inflict(s, t!, c, immune);
           }
-          if (action.curse || effects.some(x => x.curse)) text += addModifierCard(s, t!, 'curse');
+          if (action.curse || (modern && effects.some(x => x.curse))) text += addModifierCard(s, t!, 'curse');
         }
         // A "Bless" modifier blesses the attacker (rolling cards keep their effects).
-        if (a!.alive && effects.some(x => x.bless)) text += addModifierCard(s, a!, 'bless');
+        if (modern && a!.alive && effects.some(x => x.bless)) text += addModifierCard(s, a!, 'bless');
         const retaliate = (st?.retaliate ?? 0) + t!.retaliate + bonus.retaliate;
         if (retaliate && a!.alive && t!.alive && distance(a!.hex, t!.hex) <= (st?.retaliateRange ?? 1)) text += damage(s, a!, retaliate, 'retaliate');
         s.lastDraw = { attacker: a!.id, target: t!.id, cards, chosen, value: action.value, result: value, damage: dealt, text };
@@ -1238,7 +1258,9 @@ export function createRules(content: Content) {
               const asked = action.zones?.[String(card)];
               need(asked === undefined || cardZones.includes(asked), 'Unknown card zone.');
               // An active bonus stays in play first; a lost one goes to the lost pile when it ends.
-              const zone: Zone = asked ?? (half?.active ? 'active' : half?.lost ? 'lost' : 'discard');
+              const zone: Zone = asked ?? (modern
+                ? (half?.active ? 'active' : half?.lost ? 'lost' : 'discard')
+                : (half?.lost ? 'lost' : half?.active ? 'active' : 'discard'));
               h.hand = h.hand.filter(c => c !== card);
               h[zone].push(card);
               if (zone === 'active' && u) h.activeHalves = { ...(h.activeHalves ?? {}), [card]: u.half };
@@ -1279,6 +1301,7 @@ export function createRules(content: Content) {
         need(h && !h.exhausted && (h.seat === seat || seat === 0), 'Summon with your own character.');
         const def = content.summons.get(action.summon);
         need(def && def.classId === h!.member.classId, 'That summon belongs to another class.');
+        need(Number.isInteger(action.hex?.q) && Number.isInteger(action.hex?.r), 'Summon into a hex.');
         const rooms = roomsAt(action.hex);
         need(rooms.some(r => shown(s, r)) && !occupant(s, action.hex) && !blocking(s, action.hex), 'Summon into an empty, revealed hex.');
         const L = h!.level;
@@ -1295,6 +1318,8 @@ export function createRules(content: Content) {
       case 'item': {
         const h = heroOf(s, action.hero);
         need(h && (h.seat === seat || seat === 0), 'Only that character\'s player or the host can use its items.');
+        need(Number.isInteger(action.index) && action.index >= 0, 'Unknown item.');
+        need(['use', 'ready', 'spent', 'consumed', 'active'].includes(action.to as string), 'Unknown item state.');
         const it = h!.items?.[action.index];
         need(it, 'Unknown item.');
         if (action.to === 'use') {

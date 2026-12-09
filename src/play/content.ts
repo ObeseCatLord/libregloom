@@ -30,6 +30,12 @@ export interface Content {
   monsterCards: Map<number, MonsterCard>;
   party: ImportedParty | null;
   ruleset: Ruleset;
+  /**
+   * True for imports that name their ruleset (Secretariat editions). The Digital
+   * import and authored fixtures keep the rules they shipped with, so tables
+   * saved before the GH2E/Frosthaven rules still replay to the same state.
+   */
+  modernRules?: boolean;
   summons: Map<string, ImportedSummon>;
   items?: Map<string, ImportedItem>;
   /** Scenario-book pages and section texts (npm run import-books). */
@@ -75,6 +81,7 @@ export async function loadContent(get: Fetch, scenarioId: string): Promise<Conte
   return {
     scenario,
     ruleset: manifest?.ruleset ?? 'gh',
+    modernRules: Boolean(manifest?.ruleset),
     summons: new Map(summons.map(x => [x.id, x])),
     edition: manifest?.edition,
     items: new Map(items.map(x => [x.id, x])),
