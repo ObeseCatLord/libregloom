@@ -49,6 +49,8 @@ the same profile resumes the journal. Networks that need a TURN relay may fail.
 The browser suite uses a controlled relay; try public relays with
 `LIBREGLOOM_PUBLIC_RELAYS=1 npm run verify -- tests/salt-vault.spec.ts`.
 
+Monsters play their own turns (elites first, ties left to the table; see
+[Monster turns](docs/rules-zoo.md#monster-turns)); a table option steps through them one figure at a time.
 Every command is a log entry. The host can restore any earlier revision (later
 entries stay in the log as an undone branch); other seats propose one.
 

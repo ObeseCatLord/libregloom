@@ -59,10 +59,39 @@ push and pull end hexes, area patterns with rotation, line of sight and
 initiative ties. A fixture's `focus` picks the helper its table previews
 (`previewFocus`); push and pull end hexes confirm as one forced `move`.
 
-Monster AI is a pure module (`src/engine/monster-ai.ts`, see below). It is not
-yet run by the table: monster turns are still played by hand. Left to rulings:
-ties between monster sets, hazardous terrain damage, and card effects on other
-figures.
+Monster AI is a pure module (`src/engine/monster-ai.ts`, see below). New tables
+run monster turns with it (see "Monster turns" below); tables saved before that
+keep playing monsters by hand. Left to rulings: hazardous terrain damage, and
+card effects on other figures.
+
+## Monster turns
+
+When a monster group's turn comes, the host's table plays it: elites first, then
+by number, each figure reading the group's ability card, planning with
+`planMonster` (the rule set follows the table: Digital and first-edition
+imports use the Gloomhaven flags, Jaws of the Lion its own, GH2E and Frosthaven
+theirs) and then moving and attacking. Every step is an ordinary journal command
+(`{ "type": "monster", "step": { "kind": "plan" | "heal" | "move" | "attack" | "pick" | "manual" | "resume" } }`),
+logged readably, so any step can be restored from the log and ruled over by hand.
+Moves spring every trap on the route; attacks go through the ordinary attack
+(modifier draw, shield, retaliate, the card's conditions).
+
+- **Choices.** When the rules leave a tie (the focus, where to move, whom to
+  attack), the turn stops and the table view carries `monsters.turn.pending`
+  with the options. Any seat picks (`{ "kind": "pick", "choice", "value" }`) by
+  button or by clicking the highlighted hex or figure; the engine then carries on.
+- **By hand.** A card with an effect the engine does not run (elements, area
+  attacks, pushes and pulls, summons, loot, heals on allies, special rules) makes
+  the group's turn manual: the log says "resolve by hand" with the lines, and the
+  ordinary controls and End turn finish it.
+- **Modes.** `monster-mode`: `run` (all figures, pausing only on choices),
+  `step` (one figure per click on Next figure) or `off`. A rollback during a monster turn
+  holds the engine until the host resumes it. A journal without a mode (a table
+  saved before monster turns) never runs them.
+- **Headless.** `nextMonsterAction` / `runMonsters` in `src/engine/monster-turn.ts`
+  take a table's state and return the next command; replaying a journal never calls
+  them. The play table has no thin walls, wall hexes or ice, so the oracle
+  scenarios that need them are not played end to end.
 
 ## Fixture format
 
