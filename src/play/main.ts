@@ -408,7 +408,7 @@ function show(v: PlayView) {
 
   const actor = figureById(v, ui.actor);
   const budget = actor && onTurn(v, actor) ? moveBudget(v, actor) : 0;
-  const engineActs = (v.monsters.mode ?? 'off') !== 'off' && Boolean(v.monsters.turn?.figure);
+  const engineActs = (v.monsters.mode ?? 'off') !== 'off' && (Boolean(v.monsters.turn?.figure) || actor?.kind === 'monster');
   $('#hint').textContent = actor && !engineActs && v.phase === 'turns' && onTurn(v, actor) ? `${actor.label}${budget ? ` · move ${budget}` : ''} · click a hex to move, click an enemy to attack` : '';
 
   stage.dataset.ready = 'loading';
