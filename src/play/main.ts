@@ -95,7 +95,8 @@ let hostEdition = edition;
 let hostIdentity = '';
 // Local, per-seat interface state; never shared.
 const ui = {
-  picked: [] as number[], lead: null as number | null,
+  /** Card choices per character (a seat may play several), and the character whose hand and panel show. */
+  picks: {} as Record<string, { picked: number[]; lead: number | null }>, focus: undefined as string | undefined,
   actor: undefined as string | undefined, inspect: undefined as string | undefined, prop: undefined as string | undefined,
   zones: {} as Record<string, Zone>, attack: { value: '', pierce: '0', mode: '', conditions: new Set<Condition>(), curse: false }, attackFor: '',
   /** Spend elements a played half can consume (off: keep them for later). */
@@ -274,10 +275,18 @@ function nextStep() {
 
 // ---- derived helpers ---------------------------------------------------------
 
-const me = (v: PlayView) => v.heroes.find(x => x.seat === v.seat);
+/** The characters this seat plays (one for a guest, often every one at a solo table). */
+const controlled = (v: PlayView) => v.heroes.filter(x => v.controls.includes(x.id));
+/** The character whose hand and panel show: the active one on its own turn, else the one picked, else the next that still has to choose. */
+function me(v: PlayView) {
+  const mine = controlled(v);
+  const active = v.current?.kind === 'hero' ? mine.find(x => x.id === (v.current as { id: string }).id) : undefined;
+  if (active && v.phase === 'turns') return active;
+  return mine.find(x => x.id === ui.focus) ?? mine.find(x => !x.exhausted && !x.ready) ?? mine[0];
+}
 const figureById = (v: PlayView, id?: string) => v.figures.find(f => f.id === id);
 const sideOf = (f: FigureView) => (f.kind === 'monster' || (f.kind === 'objective' && !f.ally) ? 'monster' : 'party');
-const myTurn = (v: PlayView) => v.current?.kind === 'hero' && v.heroes.find(x => x.id === (v.current as { id: string }).id)?.seat === v.seat;
+const myTurn = (v: PlayView) => v.current?.kind === 'hero' && v.controls.includes((v.current as { id: string }).id);
 function canControl(v: PlayView, f: FigureView) {
   return v.seat === 0 || f.kind === 'monster' || f.controller === v.seat;
 }
@@ -373,6 +382,7 @@ function reach(v: PlayView, actor: FigureView, budget: number): Hex[] {
 
 type HeroView = NonNullable<PlayView['hero']>;
 type HeroChoiceView = NonNullable<HeroView['choice']>;
+type SeatHero = PlayView['heroes'][number];
 const heroActs = (v: PlayView) => Boolean(v.hero && v.hero.choice && (isHost || (v.current?.kind === 'hero' && myTurn(v))) );
 const countOf = (n: number | 'all', len: number) => (n === 'all' ? len : n);
 
@@ -615,13 +625,23 @@ function showSeats(v: PlayView) {
     });
     parts.push(h('div', { className: 'invites' }, 'Seats: ', ...links));
   }
-  const mine = me(v);
-  if (!mine) {
-    parts.push(h('p', { textContent: `Seat ${v.seat + 1} · claim:` }),
+  const mine = controlled(v);
+  const unclaimed = v.heroes.filter(x => x.seat === null);
+  const explicit = v.heroes.some(x => x.seat === v.seat);
+  if (isHost && v.heroes.length > 1) {
+    // Solo is the default until someone takes a character; one click brings it back after a table broke up.
+    const all = mine.length === v.heroes.length;
+    parts.push(h('p', { className: 'solo-line', textContent: all ? 'You play every character. Invite friends to hand some over.' : `You play ${mine.map(x => x.name).join(', ') || 'no one'}.` }));
+    if (!all) parts.push(button('Play all heroes myself', () => submit({ type: 'claim-all' }), { className: 'solo-btn' }));
+  }
+  if (!explicit && (!isHost || v.heroes.length > 1)) {
+    parts.push(h('p', { textContent: isHost ? 'Or take just one:' : `Seat ${v.seat + 1} · claim:` }),
       h('div', { className: 'claims' }, ...v.heroes.filter(x => x.seat === null || isHost).map(x => button(`Play ${x.name}`, () => submit({ type: 'claim', hero: x.id }), {
         title: `${x.className} level ${x.level}${x.seat !== null ? ` (seat ${x.seat + 1})` : ''}` }))));
-  } else if (isHost && v.heroes.some(x => x.seat === null)) {
-    parts.push(h('p', { textContent: `Unclaimed: ${v.heroes.filter(x => x.seat === null).map(x => x.name).join(', ')}` }));
+  } else if (!isHost && unclaimed.length) {
+    parts.push(h('div', { className: 'claims' }, ...unclaimed.map(x => button(`Also play ${x.name}`, () => submit({ type: 'claim', hero: x.id, keep: true }), { title: `${x.className} level ${x.level}` }))));
+  } else if (isHost && unclaimed.length && !mine.length) {
+    parts.push(h('p', { textContent: `Unclaimed: ${unclaimed.map(x => x.name).join(', ')}` }));
   }
   if (isHost && v.players > 1) {
     parts.push(h('details', { className: 'assign' }, h('summary', { textContent: 'Assign' }),
@@ -629,7 +649,7 @@ function showSeats(v: PlayView) {
         const pick = h('select', { aria: { label: `Seat for ${x.name}` } },
           h('option', { value: '', textContent: 'nobody', selected: x.seat === null }),
           ...Array.from({ length: v.players }, (_, i) => h('option', { value: String(i), textContent: `seat ${i + 1}`, selected: x.seat === i })));
-        pick.onchange = () => { if (pick.value) submit({ type: 'claim', hero: x.id, seat: Number(pick.value) }); };
+        pick.onchange = () => { if (pick.value) submit({ type: 'claim', hero: x.id, seat: Number(pick.value), keep: true }); };
         return h('label', { className: 'row' }, `${x.name} → `, pick);
       })));
   }
@@ -1031,6 +1051,18 @@ function faceEl(card: CardFace, opts: { pick?: () => void; picked?: boolean; lea
   return face;
 }
 
+/** Tabs for a seat that plays several characters: one hand at a time, in one place; a tick marks who has chosen. */
+function heroTabs(v: PlayView, current: SeatHero) {
+  const mine = controlled(v);
+  if (mine.length < 2) return null;
+  const turnId = v.phase === 'turns' && v.current?.kind === 'hero' ? (v.current as { id: string }).id : undefined;
+  return h('div', { className: 'hero-tabs', role: 'tablist', aria: { label: 'Your characters' } }, ...mine.map(x => h('button', {
+    type: 'button', role: 'tab', className: `hero-tab${x.id === current.id ? ' on' : ''}${x.id === turnId ? ' turn' : ''}`,
+    aria: { selected: String(x.id === current.id) }, textContent: `${x.name}${x.exhausted ? ' · exhausted' : v.phase === 'select' ? (x.ready ? ' · ready' : '') : x.id === turnId ? ' · turn' : ''}`,
+    onclick: () => { ui.focus = x.id; show(v); },
+  } as Partial<HTMLButtonElement>)));
+}
+
 function showTray(v: PlayView) {
   const tray = $('#tray');
   const x = me(v);
@@ -1039,37 +1071,41 @@ function showTray(v: PlayView) {
     const hand = x.hand ?? [];
     if (x.ready && x.plan) {
       const plan = x.plan;
-      tray.replaceChildren(h('div', { className: 'tray-bar' },
+      tray.replaceChildren(...nodes(heroTabs(v, x), h('div', { className: 'tray-bar' },
         h('span', { textContent: 'rest' in plan ? 'Long resting (initiative 99).' : `Ready · leading with ${plan.cards.find(c => c.id === plan.lead)?.name}.` }),
-        button('Change cards', () => submit({ type: 'plan', plan: null }))),
-      ...('cards' in plan ? plan.cards.map(c => faceEl(c, { picked: true, lead: c.id === plan.lead })) : []));
+        button('Change cards', () => { ui.focus = x.id; submit({ type: 'plan', plan: null, hero: x.id, own: true }); })),
+      ), ...('cards' in plan ? plan.cards.map(c => faceEl(c, { picked: true, lead: c.id === plan.lead })) : []));
       return;
     }
-    ui.picked = ui.picked.filter(id => hand.some(c => c.id === id));
-    if (ui.lead !== null && !ui.picked.includes(ui.lead)) ui.lead = ui.picked[0] ?? null;
-    const lead = hand.find(c => c.id === ui.lead);
+    const pick = (ui.picks[x.id] ??= { picked: [], lead: null });
+    pick.picked = pick.picked.filter(id => hand.some(c => c.id === id));
+    if (pick.lead !== null && !pick.picked.includes(pick.lead)) pick.lead = pick.picked[0] ?? null;
+    const lead = hand.find(c => c.id === pick.lead);
+    /** After a character is ready, the next one that still has to choose comes up. */
+    const advance = () => { ui.focus = controlled(v).find(o => o.id !== x.id && !o.exhausted && !o.ready)?.id ?? x.id; };
     const bar = h('div', { className: 'tray-bar' },
-      h('span', { textContent: ui.picked.length < 2 ? `Pick 2 cards (${ui.picked.length}/2).` : `Lead: ${lead?.name} (${lead?.initiative}).` }),
-      button(`Ready${lead && ui.picked.length === 2 ? ` · initiative ${lead.initiative}` : ''}`, () => {
-        submit({ type: 'plan', plan: { cards: [ui.picked[0], ui.picked[1]], lead: ui.lead ?? ui.picked[0] } });
-      }, { className: 'primary', disabled: ui.picked.length !== 2 }),
-      x.counts.discard >= 2 ? button('Long rest', () => submit({ type: 'plan', plan: { rest: true } })) : null,
-      x.counts.discard >= 2 && !x.shortRest ? button('Short rest', () => submit({ type: 'short-rest' })) : null,
-      x.shortRest && !x.shortRest.redrawn ? button(`Keep ${x.shortRest.lost.name}: take 1 damage, lose another`, () => submit({ type: 'short-rest', redraw: true })) : null);
-    tray.replaceChildren(bar, ...hand.map(c => faceEl(c, {
-      picked: ui.picked.includes(c.id), lead: ui.lead === c.id,
+      h('span', { textContent: `${controlled(v).length > 1 ? `${x.name}: ` : ''}${pick.picked.length < 2 ? `Pick 2 cards (${pick.picked.length}/2).` : `Lead: ${lead?.name} (${lead?.initiative}).`}` }),
+      button(`Ready${lead && pick.picked.length === 2 ? ` · initiative ${lead.initiative}` : ''}`, () => {
+        advance();
+        submit({ type: 'plan', plan: { cards: [pick.picked[0], pick.picked[1]], lead: pick.lead ?? pick.picked[0] }, hero: x.id, own: true });
+      }, { className: 'primary', disabled: pick.picked.length !== 2 }),
+      x.counts.discard >= 2 ? button('Long rest', () => { advance(); submit({ type: 'plan', plan: { rest: true }, hero: x.id, own: true }); }) : null,
+      x.counts.discard >= 2 && !x.shortRest ? button('Short rest', () => submit({ type: 'short-rest', hero: x.id })) : null,
+      x.shortRest && !x.shortRest.redrawn ? button(`Keep ${x.shortRest.lost.name}: take 1 damage, lose another`, () => submit({ type: 'short-rest', redraw: true, hero: x.id })) : null);
+    tray.replaceChildren(...nodes(heroTabs(v, x), bar), ...hand.map(c => faceEl(c, {
+      picked: pick.picked.includes(c.id), lead: pick.lead === c.id,
       pick: () => {
-        if (!ui.picked.includes(c.id)) { ui.picked = [...ui.picked, c.id].slice(-2); if (ui.lead === null || !ui.picked.includes(ui.lead)) ui.lead = c.id; }
-        else if (ui.lead !== c.id) ui.lead = c.id;
-        else { ui.picked = ui.picked.filter(id => id !== c.id); ui.lead = ui.picked[0] ?? null; }
+        if (!pick.picked.includes(c.id)) { pick.picked = [...pick.picked, c.id].slice(-2); if (pick.lead === null || !pick.picked.includes(pick.lead)) pick.lead = c.id; }
+        else if (pick.lead !== c.id) pick.lead = c.id;
+        else { pick.picked = pick.picked.filter(id => id !== c.id); pick.lead = pick.picked[0] ?? null; }
         showTray(v);
       },
     })));
     return;
   }
   const plan = x.plan;
-  if (!plan || 'rest' in plan) { tray.replaceChildren(h('div', { className: 'tray-bar' }, h('span', { textContent: plan ? 'Long resting this round.' : '' }))); return; }
-  const mine = myTurn(v);
+  if (!plan || 'rest' in plan) { tray.replaceChildren(...nodes(heroTabs(v, x), h('div', { className: 'tray-bar' }, h('span', { textContent: plan ? 'Long resting this round.' : '' })))); return; }
+  const mine = myTurn(v) && turnHero(v)?.id === x.id;
   const used = x.used;
   const halfButton = (card: CardFace) => (half: 'top' | 'bottom') => {
     if (!mine) return null;
@@ -1082,7 +1118,7 @@ function showTray(v: PlayView) {
     button('Basic Attack 2 (top)', () => submit({ type: 'use', card: 'basic', half: 'top' }), { disabled: used.some(u => u.half === 'top') }),
     button('Basic Move 2 (bottom)', () => submit({ type: 'use', card: 'basic', half: 'bottom' }), { disabled: used.some(u => u.half === 'bottom') })) : null;
   const consume = h('input', { type: 'checkbox', checked: ui.consume, onchange: () => { ui.consume = consume.checked; } } as Partial<HTMLInputElement>);
-  tray.replaceChildren(h('div', { className: 'tray-bar' }, h('span', { textContent: mine ? 'Your turn.' : `Your cards (init ${plan.cards.find(c => c.id === plan.lead)?.initiative}).` }), basics,
+  tray.replaceChildren(...nodes(heroTabs(v, x)), h('div', { className: 'tray-bar' }, h('span', { textContent: mine ? 'Your turn.' : `Your cards (init ${plan.cards.find(c => c.id === plan.lead)?.initiative}).` }), basics,
     mine ? h('label', { className: 'check', title: 'Spend elements the half can consume' }, consume, ' consume elements') : null),
     ...plan.cards.map(c => faceEl(c, { lead: c.id === plan.lead, halves: halfButton(c) })));
 }

@@ -146,8 +146,12 @@ export type HeroStep =
   | { kind: 'bonus'; card: number };
 
 export type Action =
-  | { type: 'claim'; hero: string; seat?: number }
-  | { type: 'plan'; plan: Plan | null; hero?: string }
+  /** `keep`: the seat keeps the characters it already controls (a seat may control several). Without it the seat's other character is released, as saved tables expect. */
+  | { type: 'claim'; hero: string; seat?: number; keep?: boolean }
+  /** The host hands every character to one seat (the host's own by default): solo play. */
+  | { type: 'claim-all'; seat?: number; reason?: string }
+  /** `own`: the sender plays this character (the host with no seat taken runs the unclaimed ones), so choosing for it is no ruling. */
+  | { type: 'plan'; plan: Plan | null; hero?: string; own?: boolean }
   | { type: 'short-rest'; redraw?: boolean; hero?: string }
   | { type: 'swap-order'; index: number; reason?: string }
   | { type: 'use'; card: number | 'basic'; half: Half; consume?: boolean }
@@ -1777,7 +1781,12 @@ export function createRules(content: Content) {
     const entry = current(s);
     const turnHero = entry?.kind === 'hero' ? heroOf(s, entry.id) : undefined;
     const need = (ok: unknown, message: string) => { if (!ok) throw Error(message); };
-    const forHero = (id?: string) => (id && seat === 0 ? heroOf(s, id) : hero);
+    // The host may act for any character; another seat for any it controls (it may control several).
+    const forHero = (id?: string) => {
+      const named = id ? heroOf(s, id) : undefined;
+      need(!named || seat === 0 || named.seat === seat, 'That is not your character.');
+      return named ?? hero;
+    };
     const actor = seat === 0 ? 'Host' : `Seat ${seat + 1}`;
     if (s.result && !['result', 'note', 'propose', 'dismiss', 'hp', 'condition', 'zone', 'xp', 'item', 'gm'].includes(action.type)) throw Error('The scenario is over.');
     switch (action.type) {
@@ -1786,9 +1795,20 @@ export function createRules(content: Content) {
         const who = action.seat ?? seat;
         need(target && who >= 0 && who < s.players, 'Choose a character.');
         need(seat === 0 || (who === seat && (target!.seat === null || target!.seat === seat)), 'Only the host can reassign a taken character.');
-        for (const h of s.heroes) if (h.seat === who) h.seat = null;
+        const taken = target!.seat !== null && target!.seat !== who;
+        if (!action.keep) for (const h of s.heroes) if (h.seat === who) h.seat = null;
         target!.seat = who;
         s.event = `Seat ${who + 1} plays ${target!.member.name} the ${target!.className}.`;
+        if (action.keep && seat === 0 && taken) s.event += ruling(seat, 'reassigned by the host');
+        return s;
+      }
+      case 'claim-all': {
+        need(seat === 0, 'Only the host can hand every character to one seat.');
+        const who = action.seat ?? 0;
+        need(Number.isInteger(who) && who >= 0 && who < s.players, 'Choose a seat.');
+        const taken = s.heroes.some(h => h.seat !== null && h.seat !== who);
+        for (const h of s.heroes) h.seat = who;
+        s.event = `Seat ${who + 1} plays every character${taken ? ruling(seat, action.reason ?? 'reassigned by the host') : ''}.`;
         return s;
       }
       case 'plan': {
@@ -1803,7 +1823,7 @@ export function createRules(content: Content) {
         } else if (plan) need(hero!.discard.length >= 2, 'A long rest needs two cards in your discard pile.');
         hero!.plan = plan;
         s.event = plan ? `${hero!.member.name} is ready.` : `${hero!.member.name} changed their mind.`;
-        if (hero!.seat !== seat) s.event += ruling(seat, 'chosen for an absent player');
+        if (hero!.seat !== seat && !(action.own && seat === 0 && hero!.seat === null)) s.event += ruling(seat, 'chosen for an absent player');
         s.event += settleSelect(s) + checkResult(s);
         return s;
       }
@@ -2223,7 +2243,7 @@ export function createRules(content: Content) {
     }
     // Card choices are private and simultaneous, so they may answer an older
     // revision of the same selection phase. Everything else must be current.
-    const concurrent = action.type === 'plan' || action.type === 'claim' || action.type === 'short-rest';
+    const concurrent = action.type === 'plan' || action.type === 'claim' || action.type === 'claim-all' || action.type === 'short-rest';
     if (concurrent) {
       const known = history[command.revision];
       if (!known || command.revision < (state.branchStart ?? 0) || known.round !== state.round || known.phase !== state.phase) throw Error('The table has advanced. Try again.');
@@ -2279,9 +2299,12 @@ export function createRules(content: Content) {
     });
     const revealedPlans = s.phase === 'turns';
     const entry = current(s);
+    // A host who has taken no character runs every unclaimed one: solo needs no setup.
+    const runsUnclaimed = seat === 0 && !s.heroes.some(h => h.seat === 0);
+    const controlled = (h: Hero) => h.seat === seat || (runsUnclaimed && h.seat === null);
     const heroes = s.heroes.map(h => {
       const f = fig(s, h.id)!;
-      const own = h.seat === seat;
+      const own = controlled(h);
       const plan: PlanView | null = h.plan && (own || revealedPlans) ? ('rest' in h.plan ? { rest: true } : { cards: faces(h.plan.cards, h), lead: h.plan.lead }) : null;
       return {
         id: h.id, seat: h.seat, name: h.member.name, classId: h.member.classId, className: h.className, level: h.level,
@@ -2322,6 +2345,8 @@ export function createRules(content: Content) {
     const hiddenMonsters = s.figures.filter(f => f.alive && f.kind === 'monster' && !shown(s, f.room)).length;
     const name = (e: OrderEntry) => (e.kind === 'hero' ? heroOf(s, e.id)!.member.name : monsterName(e.classId));
     return {
+      /** The characters this seat plays, in table order (every one when it is the only seat). */
+      controls: s.heroes.filter(controlled).map(h => h.id),
       revision, seat, scenarioId: s.scenarioId, title: s.title, players: s.players, level: s.level, round: s.round, phase: s.phase, result: s.result,
       objectives: { win: scenario.winObjectives, lose: scenario.loseObjectives },
       ruleset, notes: (scenario as { notes?: string[] }).notes ?? [], generatedLayout: (scenario as { layout?: string }).layout === 'generated',

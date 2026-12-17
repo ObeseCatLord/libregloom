@@ -1406,3 +1406,30 @@ body.play .gm-tools input[type=number] { width: 56px; }
 .hero-step .row { display: flex; gap: 5px; flex-wrap: wrap; }
 .hero-skip input { flex: 1 1 90px; min-width: 0; font-size: 11px; padding: 3px 6px; }
 .hero-bonuses { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+
+/* A seat that plays several characters: one tab each, left of the bar and hand */
+.hero-tabs {
+  pointer-events: auto;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-self: flex-end;
+}
+.hero-tab {
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--border-panel);
+  background: var(--panel-face);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+}
+.hero-tab.on { border-color: var(--gold, #c9a24d); color: var(--ink-primary, #eef1f6); }
+.hero-tab.turn { box-shadow: 0 0 0 1px var(--gold, #c9a24d) inset; }
+#seats .solo-line { color: var(--ink-secondary); }
+#seats .solo-btn { margin-top: 4px; }
