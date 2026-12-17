@@ -54,6 +54,13 @@ Monsters play their own turns (elites first, ties left to the table; see
 Their ability cards run too: area attacks, push and pull, ally heals and conditions, summons, element
 consumes and infuses. `npm run ai-coverage` prints, per imported edition, how much of the cards the
 engine runs and what is left by hand.
+Character cards run an action at a time on new tables (`?heroes=off` keeps the manual flow): play a
+half and the table offers the legal hexes for a move, jump or fly (with the path), the targets in range
+and sight for an attack, an area to place and turn, push and pull ends, heal, shield and condition
+targets, and a hex for a summon; consumes name the element they spend and infusion waits for the end of
+the turn. Anything the reader cannot structure is a "resolve by hand" action, and any action can be
+skipped with a reason, logged as a ruling. `npm run hero-coverage` prints how much of the level-1 cards
+the engine runs, per edition and class; the zoo's "Character turns" tables show each mechanic.
 Every command is a log entry. The host can restore any earlier revision (later
 entries stay in the log as an undone branch); other seats propose one.
 
