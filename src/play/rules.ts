@@ -7,6 +7,7 @@ import { hexKey, type Hex } from '../hex';
 import type { PartyMember } from '../import/digital';
 import type { BookPage, Content } from './content';
 import type { Enhancement } from '../campaign/outpost';
+import type { Fixture, Objective } from '../engine/fixture';
 import { cardFace, monsterCardDeltas, monsterCardLines, monsterStats, statLine, type CardFace, type Stats } from './text';
 import { evalExpr, evalFormula, FH_LOOT_CARDS, type HalfEffect, type ImportedObjective, type RuleIdentifier, type ScenarioRule } from '../import/ghs';
 
@@ -44,6 +45,8 @@ export interface Figure {
   /** Taken off the board by a scenario rule rather than killed. */
   removed?: boolean;
   notes?: string[];
+  /** Fixture tables: the model to stand on the hex, and flying figures. */
+  look?: string; flying?: boolean;
 }
 /** An item a character brought: ready, spent, consumed or active, with use circles counted. */
 export interface TableItem { id: string; name: string; slot: string; usage: string; state: 'ready' | 'spent' | 'consumed' | 'active'; used: number; uses: number; rows: string[] }
@@ -72,6 +75,8 @@ export interface Hero {
   loot?: number;
   /** Treasure chests this character opened (their numbers, "G" for goal treasure, "?" when unnumbered). */
   treasures?: string[];
+  /** Uses left on active persistent cards (fixture tables and GM edits). */
+  uses?: Record<string, number>;
 }
 /** A Frosthaven loot card: type and amount for 4 / 3 / 2 characters. */
 export interface LootCard { type: string; values: [number, number, number] }
@@ -96,12 +101,17 @@ export interface PlayState {
   /** Special rules already fired (once rules, and always rules per round), and rules turned off. */
   rulesFired?: string[]; rulesDisabled?: string[];
   pendingAttack?: PendingAttack | null;
+  /** Fixture tables: progress counters ("Clear the halls 3/28"). */
+  counters?: Objective[];
+  /** A monster group's initiative set by a GM edit, in place of its ability card's. */
+  initiatives?: Record<string, number>;
 }
 
 export type PlanView = { rest: true } | { cards: CardFace[]; lead: number };
 /** A character as the host seated it: the imported member plus the campaign's loadout when there is one. */
 export type SeatMember = PartyMember & { maxHp?: number; modifiers?: string[]; enhancements?: Enhancement[]; /** The campaign character this seat plays, for handing results back. */ campaignId?: string };
-export interface Setup { scenario: string; members: SeatMember[]; edition?: string }
+/** A table's setup: an imported scenario and its party, or a fixture (which brings its own figures). */
+export interface Setup { scenario: string; members: SeatMember[]; edition?: string; fixture?: Fixture }
 export interface Journal { seed: number; setup: Setup; commands: Command[] }
 export interface Command { id: string; revision: number; seat: number; action: Action }
 
@@ -112,7 +122,7 @@ export type Action =
   | { type: 'swap-order'; index: number; reason?: string }
   | { type: 'use'; card: number | 'basic'; half: Half; consume?: boolean }
   | { type: 'unuse' }
-  | { type: 'move'; figure: string; hex: Hex; reason?: string }
+  | { type: 'move'; figure: string; hex: Hex; reason?: string; forced?: 'push' | 'pull'; path?: Hex[] }
   | { type: 'attack'; attacker: string; target: string; value: number; pierce?: number; conditions?: Condition[]; mode?: 'advantage' | 'disadvantage'; curse?: boolean }
   | { type: 'hp'; figure: string; delta: number; reason?: string }
   | { type: 'condition'; figure: string; condition: Condition; on: boolean; reason?: string }
@@ -133,11 +143,33 @@ export type Action =
   | { type: 'modifier-card'; figure: string; card: 'bless' | 'curse'; reason?: string }
   | { type: 'summon'; owner: string; summon: string; hex: Hex; reason?: string }
   | { type: 'item'; hero: string; index: number; to: 'use' | 'ready' | 'spent' | 'consumed'; reason?: string }
-  | { type: 'section'; section: string; reason?: string };
+  | { type: 'section'; section: string; reason?: string }
+  | { type: 'gm'; edit: GmEdit; reason?: string };
+
+/**
+ * Game-master edits: anything the table may need to set by hand. Each is a
+ * journal command, logged as a ruling and undone by restoring an earlier
+ * revision, like any other.
+ */
+export type GmEdit =
+  | { kind: 'hp'; figure: string; hp: number; maxHp?: number }
+  | { kind: 'place'; figure: { id?: string; kind: 'hero' | 'monster' | 'summon' | 'objective'; name?: string; classId?: string; hex: Hex; hp?: number; maxHp?: number; elite?: boolean; owner?: string; conditions?: Condition[]; look?: string; flying?: boolean } }
+  | { kind: 'remove'; figure: string }
+  | { kind: 'teleport'; figure: string; hex: Hex }
+  | { kind: 'elite'; figure: string; elite: boolean }
+  | { kind: 'initiative'; classId: string; initiative: number | null }
+  | { kind: 'terrain'; hex: Hex; terrain: 'obstacle' | 'trap' | 'hazardous' | 'difficult' | null }
+  | { kind: 'door'; hex: Hex; open: boolean }
+  | { kind: 'coins'; hex: Hex; coins: number }
+  | { kind: 'uses'; hero: string; card: number; uses: number }
+  | { kind: 'counter'; id: string; progress: number }
+  | { kind: 'round'; round: number }
+  | { kind: 'end-round' }
+  | { kind: 'revive'; figure: string; hp: number };
 
 // ---- helpers --------------------------------------------------------------
 
-const BASE_DECK = ['+0', '+0', '+0', '+0', '+0', '+0', '+1', '+1', '+1', '+1', '+1', '-1', '-1', '-1', '-1', '-1', '+2', '-2', 'x2', 'null'];
+export const BASE_DECK = ['+0', '+0', '+0', '+0', '+0', '+0', '+1', '+1', '+1', '+1', '+1', '-1', '-1', '-1', '-1', '-1', '+2', '-2', 'x2', 'null'];
 const GOLD_PER_COIN = [2, 2, 3, 3, 4, 4, 5, 6];
 const near: Hex[] = [{ q: 1, r: 0 }, { q: 1, r: -1 }, { q: 0, r: -1 }, { q: -1, r: 0 }, { q: -1, r: 1 }, { q: 0, r: 1 }];
 export const distance = (a: Hex, b: Hex) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs(a.q + a.r - b.q - b.r));
@@ -151,7 +183,7 @@ function next(rng: number) {
   t = ((r ^ (r >>> 14)) >>> 0);
   return { rng: (rng + 0x6d2b79f5) >>> 0, value: t / 4294967296 };
 }
-function shuffle<V>(s: { rng: number }, list: V[]) {
+export function shuffle<V>(s: { rng: number }, list: V[]) {
   const out = [...list];
   for (let i = out.length - 1; i > 0; i--) {
     const step = next(s.rng); s.rng = step.rng;
@@ -233,7 +265,12 @@ export function createRules(content: Content) {
   const objectives: ImportedObjective[] = (scenario as { objectives?: ImportedObjective[] }).objectives ?? [];
   const sectionRooms: Record<string, string[]> = (scenario as { sectionRooms?: Record<string, string[]> }).sectionRooms ?? {};
 
+  /** Trap damage: 2 + scenario level, or what a fixture names. */
+  const trapDamage = (s: PlayState) => (scenario as { trapDamage?: number }).trapDamage ?? 2 + s.level;
+
   function initial(journal: Journal): PlayState {
+    // A fixture brings its whole starting state (src/engine/table.ts).
+    if (content.fixture) return content.fixture.initial(journal.seed);
     const members = journal.setup.members;
     const players = Math.max(1, Math.min(4, members.length));
     const level = Math.ceil(members.reduce((a, m) => a + m.level, 0) / players / 2);
@@ -431,7 +468,7 @@ export function createRules(content: Content) {
         if (s.order.some(e => e.kind === 'monster' && e.classId === classId)) continue;
         const card = drawMonsterCard(s, classId);
         if (card === null) continue;
-        const initiative = content.monsterCards.get(card)?.initiative ?? 99;
+        const initiative = s.initiatives?.[classId] ?? content.monsterCards.get(card)?.initiative ?? 99;
         // Characters win initiative ties, so a monster tied with the current character still acts.
         if (initiative < now || (initiative === now && !heroNow)) { text += ` ${monsterName(classId)} drew ${initiative} and waits for next round.`; continue; }
         const at = s.order.findIndex((e, i) => i > s.turn && (e.initiative > initiative || (e.initiative === initiative && e.kind === 'monster')));
@@ -936,7 +973,7 @@ export function createRules(content: Content) {
     const classes = new Set(s.figures.filter(f => visible(s, f) && f.kind === 'monster').map(f => f.classId));
     for (const classId of classes) {
       const card = drawMonsterCard(s, classId);
-      if (card !== null) entries.push({ kind: 'monster', classId, initiative: content.monsterCards.get(card)?.initiative ?? 99 });
+      if (card !== null) entries.push({ kind: 'monster', classId, initiative: s.initiatives?.[classId] ?? content.monsterCards.get(card)?.initiative ?? 99 });
     }
     // Lower initiative first; characters before monsters on a tie; between
     // characters, the second card breaks the tie. Remaining ties are the
@@ -972,6 +1009,137 @@ export function createRules(content: Content) {
     return '';
   }
 
+  /** Applies a GM edit and returns the log text (without the GM: prefix). */
+  function gm(s: PlayState, edit: GmEdit, need: (ok: unknown, message: string) => void): string {
+    need(edit && typeof edit === 'object', 'Unknown edit.');
+    const at = (h: Hex) => `(${h.q}, ${h.r})`;
+    const hexOk = (h: Hex) => Number.isInteger(h?.q) && Number.isInteger(h?.r);
+    const figure = (id: string) => { const f = fig(s, id); need(f, 'That figure is not on the table.'); return f!; };
+    switch (edit.kind) {
+      case 'hp': {
+        const f = figure(edit.figure);
+        need(Number.isInteger(edit.hp) && edit.hp >= 0 && edit.hp < 1000 && (edit.maxHp === undefined || (Number.isInteger(edit.maxHp) && edit.maxHp > 0 && edit.maxHp < 1000)), 'Choose a whole number of HP.');
+        if (edit.maxHp !== undefined) f.maxHp = edit.maxHp;
+        const was = f.hp;
+        f.hp = Math.min(f.maxHp, edit.hp);
+        let text = `${label(s, f.id)} HP ${was} → ${f.hp}/${f.maxHp}.`;
+        if (f.alive && f.hp === 0) text += kill(s, f);
+        return text;
+      }
+      case 'revive': {
+        const f = figure(edit.figure);
+        need(!f.alive && Number.isInteger(edit.hp) && edit.hp > 0, 'Choose a defeated figure and its HP.');
+        need(!occupant(s, f.hex), 'Another figure stands on that hex.');
+        f.alive = true; f.removed = false; f.hp = Math.min(f.maxHp, edit.hp);
+        const h = heroOf(s, f.id);
+        if (h) h.exhausted = false;
+        return `${label(s, f.id)} returns to the table with ${f.hp} HP.`;
+      }
+      case 'place': {
+        const spec = edit.figure;
+        need(spec && ['hero', 'monster', 'summon', 'objective'].includes(spec.kind) && hexOk(spec.hex), 'Describe the figure and its hex.');
+        need(roomsAt(spec.hex).length && !occupant(s, spec.hex) && !blocking(s, spec.hex), 'Choose an empty floor hex.');
+        need(spec.kind !== 'hero', 'Characters join through the setup, not a GM edit.');
+        const id = spec.id ?? `${spec.kind[0]}${s.figures.length}`;
+        need(/^[\w-]{1,40}$/.test(id) && !fig(s, id), 'Choose a new figure ID.');
+        const classId = spec.classId ?? (spec.kind === 'monster' ? [...content.monsters.keys()][0] ?? 'monster' : id);
+        const standee = spec.kind === 'monster' ? s.figures.filter(f => f.kind === 'monster' && f.classId === classId).length + 1 : 0;
+        const elite = Boolean(spec.elite);
+        const statHp = spec.kind === 'monster' ? stats(s, classId, elite).health : 1;
+        const maxHp = spec.maxHp ?? spec.hp ?? statHp;
+        const owner = spec.kind === 'summon' ? spec.owner : undefined;
+        need(spec.kind !== 'summon' || heroOf(s, owner ?? ''), 'A summon needs an owning character.');
+        const name = spec.name ?? (spec.kind === 'monster' ? `${monsterName(classId)} ${standee}` : id);
+        const conditions = (spec.conditions ?? []).filter(c => conditionNames.includes(c));
+        s.figures.push({ id, kind: spec.kind, classId, name, hex: { q: spec.hex.q, r: spec.hex.r }, room: roomsAt(spec.hex).find(r => shown(s, r)) ?? roomsAt(spec.hex)[0],
+          hp: Math.min(maxHp, spec.hp ?? maxHp), maxHp, elite, standee, alive: true, conditions, expiring: [], shield: 0, retaliate: 0,
+          ...(owner ? { owner, summon: { attack: 0, move: 0, range: 0, flying: Boolean(spec.flying), notes: [] } } : {}),
+          ...(spec.look ? { look: spec.look } : {}), ...(spec.flying ? { flying: true } : {}) });
+        if (spec.kind === 'monster' && !s.monsterDecks[classId]) s.monsterDecks[classId] = { draw: shuffle(s, content.monsters.get(classId)?.deck ?? []), discard: [], current: null };
+        return `placed ${elite ? 'Elite ' : ''}${name} at ${at(spec.hex)} (${Math.min(maxHp, spec.hp ?? maxHp)} HP).`;
+      }
+      case 'remove': {
+        const f = figure(edit.figure);
+        need(f.alive, 'That figure is already off the board.');
+        f.alive = false; f.removed = true;
+        return `removed ${label(s, f.id)} from ${at(f.hex)}.`;
+      }
+      case 'teleport': {
+        const f = figure(edit.figure);
+        need(hexOk(edit.hex) && roomsAt(edit.hex).length, 'That hex is not floor.');
+        need(!blocking(s, edit.hex), 'An obstacle fills that hex.');
+        const other = occupant(s, edit.hex);
+        need(!other || other.id === f.id, 'Another figure is there.');
+        const from = f.hex;
+        f.hex = { q: edit.hex.q, r: edit.hex.r };
+        f.room = roomsAt(edit.hex).find(r => shown(s, r)) ?? roomsAt(edit.hex)[0];
+        return `placed ${label(s, f.id)} at ${at(edit.hex)} (was ${at(from)}).`;
+      }
+      case 'elite': {
+        const f = figure(edit.figure);
+        need(f.kind === 'monster', 'Only monsters are elite.');
+        f.elite = Boolean(edit.elite);
+        return `${f.name} is ${f.elite ? 'elite' : 'normal'}.`;
+      }
+      case 'initiative': {
+        need(content.monsters.has(edit.classId) || s.figures.some(f => f.kind === 'monster' && f.classId === edit.classId), 'Unknown monster group.');
+        need(edit.initiative === null || (Number.isInteger(edit.initiative) && edit.initiative >= 0 && edit.initiative <= 99), 'Initiative is 0 to 99.');
+        const rest = { ...(s.initiatives ?? {}) };
+        if (edit.initiative === null) delete rest[edit.classId]; else rest[edit.classId] = edit.initiative;
+        s.initiatives = rest;
+        for (const e of s.order) if (e.kind === 'monster' && e.classId === edit.classId && edit.initiative !== null) e.initiative = edit.initiative;
+        return `${monsterName(edit.classId)} initiative ${edit.initiative === null ? 'follows its ability card' : `is ${edit.initiative}`}.`;
+      }
+      case 'terrain': {
+        need(hexOk(edit.hex) && roomsAt(edit.hex).length, 'That hex is not floor.');
+        need(edit.terrain === null || ['obstacle', 'trap', 'hazardous', 'difficult'].includes(edit.terrain), 'Unknown terrain.');
+        const kinds = ['obstacle', 'trap', 'hazard', 'difficult'];
+        for (const p of s.props) if (!p.gone && kinds.includes(p.kind) && hexKey(p.hex) === hexKey(edit.hex)) p.gone = true;
+        const kind = edit.terrain === 'hazardous' ? 'hazard' : edit.terrain;
+        if (kind) {
+          need(kind !== 'obstacle' || !occupant(s, edit.hex), 'A figure stands there.');
+          s.props.push({ id: `t${s.props.length}`, kind, prefab: kind, hex: { ...edit.hex }, hexes: [{ ...edit.hex }], room: roomsAt(edit.hex)[0], rotation: 0, gone: false, open: false });
+        }
+        return `${at(edit.hex)} is ${edit.terrain ?? 'plain floor'}.`;
+      }
+      case 'door': {
+        need(hexOk(edit.hex), 'Choose a door.');
+        const door = s.props.find(p => p.kind === 'door' && hexKey(p.hex) === hexKey(edit.hex));
+        need(door, 'No door there.');
+        if (edit.open && !door!.open) return `opens the door at ${at(edit.hex)}.${openDoor(s, door!)}`;
+        door!.open = Boolean(edit.open);
+        return `the door at ${at(edit.hex)} is ${door!.open ? 'open' : 'closed'}.`;
+      }
+      case 'coins': {
+        need(hexOk(edit.hex) && roomsAt(edit.hex).length && Number.isInteger(edit.coins) && edit.coins >= 0 && edit.coins < 100, 'Choose a floor hex and a number of coins.');
+        for (const p of s.props) if (!p.gone && p.kind === 'loot' && hexKey(p.hex) === hexKey(edit.hex)) p.gone = true;
+        if (edit.coins) s.props.push({ id: `c${s.props.length}`, kind: 'loot', prefab: 'Coin', hex: { ...edit.hex }, hexes: [{ ...edit.hex }], room: roomsAt(edit.hex)[0], rotation: 0, gone: false, open: false, value: edit.coins });
+        return `${edit.coins} coin${edit.coins === 1 ? '' : 's'} at ${at(edit.hex)}.`;
+      }
+      case 'uses': {
+        const h = heroOf(s, edit.hero);
+        need(h && h.active.includes(edit.card) && Number.isInteger(edit.uses) && edit.uses >= 0, 'Choose an active card and its uses.');
+        h!.uses = { ...(h!.uses ?? {}), [edit.card]: edit.uses };
+        return `${content.cards.get(edit.card)?.name ?? edit.card} has ${edit.uses} use${edit.uses === 1 ? '' : 's'} left.`;
+      }
+      case 'counter': {
+        const c = (s.counters ?? []).find(x => x.id === edit.id);
+        need(c && Number.isInteger(edit.progress) && edit.progress >= 0, 'Choose an objective.');
+        s.counters = (s.counters ?? []).map(x => (x.id === edit.id ? { ...x, progress: edit.progress } : x));
+        return `${c!.label} ${edit.progress}/${c!.target}.`;
+      }
+      case 'round': {
+        need(Number.isInteger(edit.round) && edit.round >= 1 && edit.round < 100, 'Choose a round.');
+        s.round = edit.round;
+        return `round ${edit.round}.`;
+      }
+      case 'end-round':
+        return `ends round ${s.round}.${endRound(s)}`;
+      default:
+        throw Error('Unknown edit.');
+    }
+  }
+
   function act(state: PlayState, seat: number, action: Action): PlayState {
     const s = clone(state);
     s.lastDraw = action.type === 'attack' ? null : s.lastDraw;
@@ -981,7 +1149,7 @@ export function createRules(content: Content) {
     const need = (ok: unknown, message: string) => { if (!ok) throw Error(message); };
     const forHero = (id?: string) => (id && seat === 0 ? heroOf(s, id) : hero);
     const actor = seat === 0 ? 'Host' : `Seat ${seat + 1}`;
-    if (s.result && !['result', 'note', 'propose', 'dismiss', 'hp', 'condition', 'zone', 'xp', 'item'].includes(action.type)) throw Error('The scenario is over.');
+    if (s.result && !['result', 'note', 'propose', 'dismiss', 'hp', 'condition', 'zone', 'xp', 'item', 'gm'].includes(action.type)) throw Error('The scenario is over.');
     switch (action.type) {
       case 'claim': {
         const target = heroOf(s, action.hero);
@@ -1097,10 +1265,16 @@ export function createRules(content: Content) {
         f!.hex = { q: action.hex.q, r: action.hex.r };
         if (rooms.some(r => shown(s, r))) f!.room = rooms.find(r => shown(s, r))!;
         const outOfTurn = entry && !(entry.kind === 'hero' ? f!.id === entry.id || f!.owner === entry.id : f!.kind === 'monster' && f!.classId === entry.classId);
-        s.event = `${label(s, f!.id)} moves ${d === null ? `from ${from.q},${from.r}` : `${d} hex${d === 1 ? '' : 'es'}`}.${outOfTurn || action.reason ? ruling(seat, action.reason) : ''}`;
+        if (action.forced) {
+          s.event = `${label(s, f!.id)} is ${action.forced === 'push' ? 'pushed' : 'pulled'} ${Array.isArray(action.path) ? action.path.length - 1 : distance(from, action.hex)} hex${Array.isArray(action.path) && action.path.length === 2 ? '' : 'es'} (${from.q}, ${from.r}) → (${action.hex.q}, ${action.hex.r}).${ruling(seat, action.reason)}`;
+        } else s.event = `${label(s, f!.id)} moves ${d === null ? `from ${from.q},${from.r}` : `${d} hex${d === 1 ? '' : 'es'}`}.${outOfTurn || action.reason ? ruling(seat, action.reason) : ''}`;
         if (door && !door.open && f!.kind === 'hero') s.event += openDoor(s, door);
-        const trap = s.props.find(p => !p.gone && p.kind === 'trap' && hexKey(p.hex) === key);
-        if (trap && f!.kind !== 'summon') { trap.gone = true; s.event += ` Trap sprung.${damage(s, f!, 2 + s.level, 'trap')}`; }
+        // Forced movement springs every trap on its path; other moves only the one they end on.
+        const crossed = action.forced && Array.isArray(action.path) ? [...action.path.slice(1).map(hexKey).filter(k => k !== key), key] : [key];
+        for (const k of crossed) {
+          const trap = s.props.find(p => !p.gone && p.kind === 'trap' && hexKey(p.hex) === k);
+          if (trap && f!.kind !== 'summon' && f!.alive && !(action.forced && f!.flying)) { trap.gone = true; s.event += ` Trap sprung.${damage(s, f!, trapDamage(s), 'trap')}`; }
+        }
         s.event += checkResult(s);
         return s;
       }
@@ -1224,7 +1398,7 @@ export function createRules(content: Content) {
         const f = fig(s, action.figure); const p = s.props.find(x => x.id === action.prop);
         need(f && p && !p.gone && p.kind === 'trap', 'No trap there.');
         p!.gone = true;
-        s.event = `Trap sprung on ${label(s, f!.id)}.${damage(s, f!, 2 + s.level, 'trap')}${ruling(seat, action.reason)}${checkResult(s)}`;
+        s.event = `Trap sprung on ${label(s, f!.id)}.${damage(s, f!, trapDamage(s), 'trap')}${ruling(seat, action.reason)}${checkResult(s)}`;
         return s;
       }
       case 'long-rest': {
@@ -1339,6 +1513,11 @@ export function createRules(content: Content) {
         need(/^[\w.-]+$/.test(action.section), 'Name a section.');
         need(!(s.sections ?? []).includes(action.section), 'That section is already read.');
         s.event = `${actor} reads section ${action.section}.${readSection(s, action.section)}${action.reason ? ruling(seat, action.reason) : ''}`;
+        return s;
+      }
+      case 'gm': {
+        s.event = `GM: ${gm(s, action.edit, need)}${ruling(seat, action.reason)}`;
+        s.event += checkResult(s);
         return s;
       }
       case 'note':

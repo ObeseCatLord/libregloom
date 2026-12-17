@@ -1,8 +1,7 @@
 // The rules zoo: small original boards, each isolating one mechanic so the
 // table's presentation of it can be checked at a glance. Names, numbers and
 // layouts are Libregloom's own. Maps use the token format in src/debug/fixture.ts.
-import type { Fixture, FixtureFigure } from '../../debug/fixture';
-import type { Zones } from '../../debug/sandbox';
+import type { Fixture, FixtureFigure, Zones } from '../../engine/fixture';
 
 type Spot = [number, number];
 const rope = (at: Spot, extra: Partial<FixtureFigure> = {}): FixtureFigure =>
