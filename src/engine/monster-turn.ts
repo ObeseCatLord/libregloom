@@ -33,6 +33,7 @@ const inert = new Set(['AnimOverload', 'SkipAnim', 'ShowRange', 'ShowPlusX', 'Ac
 const moveKeys = new Set(['Move', 'MoveIsBase', 'Jump']);
 const attackKeys = new Set(['Attack', 'AttackIsBase', 'Range', 'RangeIsBase', 'Target', 'TargetIsBase', 'Conditions', 'Pierce', 'Filter', 'MultiPassAttack', 'Text']);
 const selfKeys = new Set(['Shield', 'Retaliate', 'RetaliateRange', 'Filter']);
+const healKeys = new Set(['Heal', 'Filter']);
 /** Card text that only says whom an attack hits; any other text is a rule the engine does not run. */
 const targetsAll = /^(Enemies Adjacent|\$Target_AllAdjacentEnemies\$)$/;
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
@@ -76,7 +77,7 @@ export function readCard(content: Content, rules: Rules, s: PlayState, f: Figure
   const manual: string[] = [];
   for (const [, c] of Object.entries(card.data.Consumes ?? {})) manual.push(lines.find(l => l.startsWith(`Consume ${[c.Elements ?? ''].flat().join(', ')}`)) ?? 'Consume an element.');
   let move: number | null = null; let mode: MonsterCall['mode'] = 'walk';
-  let attack: MonsterCall['attack'] = null; let order = '';
+  let attack: MonsterCall['attack'] = null; let order = ''; let heal = 0;
   entries.forEach(([, a], i) => {
     const keys = Object.keys(a).filter(k => !inert.has(k));
     const line = abilityLine(entries[i][0], a, st, null);
@@ -104,13 +105,17 @@ export function readCard(content: Content, rules: Rules, s: PlayState, f: Figure
       if (conditions.some(c => !conditionNames.includes(c as never))) { uncovered(); return; }
       attack = { value, range, targets, pierce: st.pierce + (num(a.Pierce) ?? 0), conditions, curse: known.includes('curse') || names(st.conditions).includes('curse') };
       order += 'A';
+    } else if (num(a.Heal) !== undefined && a.Filter === 'Self' && keys.every(k => healKeys.has(k)) && !heal) {
+      // A heal on the figure itself. (Heals on allies in range are left to the table: the rules pick the ally missing the most HP, and ties are open.)
+      heal = num(a.Heal)!;
     } else if ((a.Shield !== undefined || a.Retaliate !== undefined) && a.Filter === 'Self' && keys.every(k => selfKeys.has(k)) && [a.Shield, a.Retaliate].every(v => v === undefined || typeof v === 'number')) {
       // Applied by the turn's start (monsterCardDeltas).
     } else uncovered();
   });
   if (order === 'AM') manual.push('The card attacks before it moves.');
   if (manual.length) return { call: null, manual };
-  return { call: { move: move ?? 0, mode, flying, attack, text: text(move ?? 0, mode, attack) }, manual: null };
+  const say = [heal ? `Heal ${heal}` : '', text(move ?? 0, mode, attack)].filter(Boolean).join(', ');
+  return { call: { move: move ?? 0, ...(heal ? { heal } : {}), mode, flying, attack, text: say }, manual: null };
 }
 
 /**
@@ -131,6 +136,7 @@ export function nextMonsterAction(content: Content, rules: Rules, s: PlayState, 
     if (mt?.figure) {
       const one = chosenOption(mt);
       if (!one) return null;
+      if (mt.call?.heal && !mt.healed) return { type: 'monster', step: { kind: 'heal' } };
       if (!mt.moved && one.path.length > 1) return { type: 'monster', step: { kind: 'move' } };
       const todo = one.attacks.filter(id => !(mt.attacked ?? []).includes(id) && s.figures.find(f => f.id === id)?.alive);
       const first = mt.focusPick ?? one.focus[0];

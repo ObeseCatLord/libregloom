@@ -1200,13 +1200,13 @@ export function createRules(content: Content) {
     let mt = s.monsterTurn?.classId === classId && s.monsterTurn.round === s.round ? s.monsterTurn : undefined;
     const name = (id: string) => label(s, id);
     const fresh = (): MonsterTurn => ({ classId, round: s.round, done: [] });
-    const clear = (t: MonsterTurn) => { delete t.figure; delete t.call; delete t.plan; delete t.candidates; delete t.focusPick; delete t.moved; delete t.attacked; };
+    const clear = (t: MonsterTurn) => { delete t.figure; delete t.call; delete t.plan; delete t.candidates; delete t.focusPick; delete t.moved; delete t.healed; delete t.attacked; };
     /** The figure is finished when nothing is left to walk or attack, or it has died. */
     const settle = (st: PlayState, t: MonsterTurn): string => {
       const f = fig(st, t.figure!);
       const one = chosenOption(t);
       if (!one) return '';
-      const todo = (!t.moved && one.path.length > 1) || one.attacks.some(id => !(t.attacked ?? []).includes(id) && fig(st, id)?.alive);
+      const todo = (Boolean(t.call?.heal) && !t.healed) || (!t.moved && one.path.length > 1) || one.attacks.some(id => !(t.attacked ?? []).includes(id) && fig(st, id)?.alive);
       if (f?.alive && todo) return '';
       const text = f?.alive ? ` ${label(st, t.figure!)} is done.` : '';
       t.done.push(t.figure!);
@@ -1222,6 +1222,7 @@ export function createRules(content: Content) {
       if (pending) return `${text} The table chooses ${pending.kind === 'focus' ? 'the focus' : pending.kind === 'destination' ? 'where it moves' : 'its targets'}: ${pending.options.map(o => o.label).join('; ')}.`;
       if (!one) return text;
       const f = fig(s, t.figure!)!;
+      if (t.call!.heal) text += ` Heals ${t.call!.heal} first.`;
       if (one.path.length > 1) text += ` Moves ${one.path.length - 1} hex${one.path.length === 2 ? '' : 'es'} to (${one.destination.q}, ${one.destination.r})${one.traps ? `, crossing ${one.traps} trap${one.traps === 1 ? '' : 's'}` : ''}.`;
       else if (t.call!.move && f) text += ' Stays put.';
       if (one.attacks.length) text += ` Attacks ${one.attacks.map(name).join(' and ')}.`;
@@ -1253,6 +1254,15 @@ export function createRules(content: Content) {
         if (next.focusPick) mt!.focusPick = next.focusPick;
         s.event = `Seat ${seat + 1} chooses ${step.choice === 'focus' ? `${name(step.value)} as ${label(s, mt!.figure!)}'s focus` : step.choice === 'destination' ? `where ${label(s, mt!.figure!)} moves: ${option!.label}` : `${label(s, mt!.figure!)}'s targets: ${option!.label}`}.`;
         s.event += sayPlan(mt!).replace(/^ Focus:[^.]*\./, '');
+        s.event += settle(s, mt!);
+        return s;
+      }
+      case 'heal': {
+        need(mt?.figure && mt.call?.heal && !pendingOf(mt, name) && !mt.healed, 'There is no heal to play.');
+        const f = fig(s, mt!.figure!)!;
+        need(f.alive, 'The figure is gone.');
+        s.event = heal(s, f, mt!.call!.heal!).trim();
+        mt!.healed = true;
         s.event += settle(s, mt!);
         return s;
       }

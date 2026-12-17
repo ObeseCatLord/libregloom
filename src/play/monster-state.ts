@@ -11,6 +11,8 @@ export type MonsterMode = 'run' | 'step' | 'off';
 /** The ability card as the figure acts on it: the numbers the plan and the attacks use. */
 export type MonsterCall = {
   move: number;
+  /** Heal on the figure itself, played before it moves (Heal with Filter Self). */
+  heal?: number;
   mode: 'walk' | 'jump' | 'fly' | 'teleport';
   flying: boolean;
   attack: { value: number; range: number; targets: number | 'all'; pierce: number; conditions: string[]; curse: boolean; /** An area attack's pattern (fixture tables). */ aoe?: AreaPattern } | null;
@@ -32,6 +34,7 @@ export interface MonsterTurn {
   candidates?: number[];
   focusPick?: string;
   moved?: boolean;
+  healed?: boolean;
   attacked?: string[];
   /** Set when the card has effects the engine does not run: the lines to resolve by hand. The turn then waits for the players. */
   manual?: string[];
@@ -40,6 +43,7 @@ export interface MonsterTurn {
 export type MonsterStep =
   | { kind: 'plan'; figure: string; plan: MonsterPlan; call: MonsterCall }
   | { kind: 'pick'; choice: 'focus' | 'destination' | 'targets'; value: string }
+  | { kind: 'heal' }
   | { kind: 'move' }
   | { kind: 'attack'; target: string }
   | { kind: 'manual'; lines: string[] }
