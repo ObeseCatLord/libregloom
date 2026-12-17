@@ -10,7 +10,7 @@ import type { Enhancement } from '../campaign/outpost';
 import type { Fixture, Objective } from '../engine/fixture';
 import { cardFace, monsterCardDeltas, monsterCardLines, monsterStats, statLine, type CardFace, type Stats } from './text';
 import { evalExpr, evalFormula, FH_LOOT_CARDS, type HalfEffect, type ImportedObjective, type RuleIdentifier, type ScenarioRule } from '../import/ghs';
-import { chosenOption, narrow, pendingOf, remaining, type MonsterMode, type MonsterStep, type MonsterTurn } from './monster-state';
+import { chosenOption, narrow, pendingOf, remaining, type Direct, type Extra, type MonsterMode, type MonsterStep, type MonsterTurn } from './monster-state';
 
 export const conditionNames = ['poison', 'wound', 'immobilize', 'disarm', 'stun', 'muddle', 'invisible', 'strengthen',
   // Frosthaven and Gloomhaven Second Edition.
@@ -905,6 +905,9 @@ export function createRules(content: Content) {
   function finishTurn(s: PlayState): string {
     const entry = current(s);
     let text = '';
+    // The engine infuses a group's elements only if some figure of it performed an ability (GH2E/FH FAQ 5.8); by hand, always.
+    const ran = s.monsterTurn?.classId === (entry as { classId?: string } | undefined)?.classId && s.monsterTurn?.round === s.round ? s.monsterTurn : undefined;
+    const infuses = !ran || ran.acted === true || Boolean(ran.manual);
     delete s.monsterTurn; delete s.monsterHold;
     if (entry) {
       const actors = s.figures.filter(f => f.alive && (entry.kind === 'hero' ? f.id === entry.id || f.owner === entry.id : f.kind === 'monster' && f.classId === entry.classId));
@@ -916,7 +919,7 @@ export function createRules(content: Content) {
       }
       if (entry.kind === 'monster') {
         const card = content.monsterCards.get(s.monsterDecks[entry.classId]?.current ?? -1);
-        for (const e of [card?.data?.Infuse ?? []].flat()) {
+        for (const e of infuses ? [card?.data?.Infuse ?? []].flat() : []) {
           const el = String(e).toLowerCase() as Element;
           if (el in s.elements) { s.elements[el] = 2; text += ` ${monsterName(entry.classId)} infuses ${el}.`; }
         }
@@ -1200,14 +1203,21 @@ export function createRules(content: Content) {
     let mt = s.monsterTurn?.classId === classId && s.monsterTurn.round === s.round ? s.monsterTurn : undefined;
     const name = (id: string) => label(s, id);
     const fresh = (): MonsterTurn => ({ classId, round: s.round, done: [] });
-    const clear = (t: MonsterTurn) => { delete t.figure; delete t.call; delete t.plan; delete t.candidates; delete t.focusPick; delete t.moved; delete t.healed; delete t.attacked; };
-    /** The figure is finished when nothing is left to walk or attack, or it has died. */
+    const clear = (t: MonsterTurn) => { delete t.figure; delete t.call; delete t.plan; delete t.candidates; delete t.focusPick; delete t.moved; delete t.healed; delete t.attacked; delete t.queue; delete t.afterQueued; delete t.replan; delete t.choice; };
+    /** The figure is finished when nothing is left to walk, attack or run from its card, or it has died. */
     const settle = (st: PlayState, t: MonsterTurn): string => {
       const f = fig(st, t.figure!);
+      if (t.replan && f?.alive) return '';
       const one = chosenOption(t);
       if (!one) return '';
-      const todo = (Boolean(t.call?.heal) && !t.healed) || (!t.moved && one.path.length > 1) || one.attacks.some(id => !(t.attacked ?? []).includes(id) && fig(st, id)?.alive);
+      const todo = (Boolean(t.call?.heal) && !t.healed) || (!t.moved && one.path.length > 1) || one.attacks.some(id => !(t.attacked ?? []).includes(id) && fig(st, id)?.alive) || Boolean(t.queue?.length);
       if (f?.alive && todo) return '';
+      // The card's effects after the move and attack come last.
+      if (f?.alive && !t.afterQueued) {
+        t.afterQueued = true;
+        const after = t.call?.extras?.after ?? [];
+        if (after.length) { t.queue = [...(t.queue ?? []), ...structuredClone(after)]; return ''; }
+      }
       const text = f?.alive ? ` ${label(st, t.figure!)} is done.` : '';
       t.done.push(t.figure!);
       clear(t);
@@ -1230,17 +1240,115 @@ export function createRules(content: Content) {
       return text;
     };
 
+    /** Applies one card effect as the driver worked it out, takes it off the figure's queue and settles the figure. */
+    const runDirect = (st: PlayState, t: MonsterTurn, out: Direct | { do: 'pick' }, prefix: string): PlayState => {
+      need(out.do !== 'pick', 'A choice is not an effect.');
+      const d = out as Direct;
+      const extra = t.queue![0];
+      const actor = fig(st, t.figure!)!;
+      const who = (id: string) => { const f = fig(st, id); need(f && f.alive, 'That figure is gone.'); return f!; };
+      let text = prefix;
+      let next = st;
+      let radial = false;
+      switch (d.do) {
+        case 'skip': text += ` ${label(st, actor.id)}: ${d.why}.`; break;
+        case 'heal':
+          need(extra.kind === 'heal' && d.amount === extra.amount && d.targets.length > 0, 'That is not the heal on the card.');
+          text += ` ${label(st, actor.id)} heals an ally.`;
+          for (const id of d.targets) text += heal(st, who(id), d.amount);
+          break;
+        case 'condition':
+          need(extra.kind === 'condition' && d.condition === extra.condition && d.targets.length > 0, 'That is not the condition on the card.');
+          for (const id of d.targets) {
+            const f = who(id);
+            if (d.condition === 'curse' || d.condition === 'bless') text += addModifierCard(st, f, d.condition);
+            else if ((conditionNames as readonly string[]).includes(d.condition)) text += inflict(st, f, d.condition as Condition, f.kind === 'monster' ? [] : (figureStats(st, f)?.immunities ?? []).map(i => i.toLowerCase()));
+          }
+          break;
+        case 'defence':
+          need(extra.kind === 'defence' && d.targets.length > 0, 'That is not the bonus on the card.');
+          for (const id of d.targets) { const f = who(id); f.shield += d.shield; f.retaliate += d.retaliate; text += ` ${label(st, f.id)} gains ${[d.shield ? `shield ${d.shield}` : '', d.retaliate ? `retaliate ${d.retaliate}` : ''].filter(Boolean).join(' and ')} this round.`; }
+          break;
+        case 'force': {
+          const fe = extra as Extract<Extra, { kind: 'force' }>;
+          need(fe.kind === 'force' && fe.how === d.how && d.amount === fe.amount && (!fe.target || fe.target === d.target), 'That is not the forced movement on the card.');
+          radial = !fe.target;
+          const end = d.path.at(-1)!;
+          next = act(st, 0, { type: 'move', figure: d.target, hex: end, forced: d.how, by: actor.id, amount: d.amount, path: d.path });
+          text = `${prefix}${next.event}`;
+          break;
+        }
+        case 'summon': {
+          need(extra.kind === 'summon' && extra.classId === d.classId && extra.elite === d.elite, 'That is not the summon on the card.');
+          text += summonMonster(st, t, actor, d.classId, d.elite, d.hex);
+          break;
+        }
+      }
+      const t2 = next.monsterTurn!;
+      if (d.do === 'force' && radial) { const q = t2.queue![0] as Extra & { kind: 'force' }; q.done = [...(q.done ?? []), d.target]; }
+      else t2.queue!.shift();
+      if (d.do !== 'skip') t2.acted = true;
+      next.event = text.trim();
+      next.event += settle(next, t2);
+      return next;
+    };
+    /** A monster summoned by another: a new standee next to the summoner. It does not act in the group's turn that summoned it. */
+    const summonMonster = (st: PlayState, t: MonsterTurn, summoner: Figure, classId: string, elite: boolean, hex: Hex): string => {
+      need(content.monsters.has(classId) && roomsAt(hex).some(r => shown(st, r)) && !occupant(st, hex) && !blocking(st, hex) && distance(summoner.hex, hex) === 1, 'Summon next to the summoner, into an empty hex.');
+      const limit = content.monsters.get(classId)?.standeeLimit ?? 10;
+      const used = new Set(st.figures.filter(f => f.alive && f.kind === 'monster' && f.classId === classId).map(f => f.standee));
+      let n = 1; while (used.has(n) && n <= limit) n++;
+      if (n > limit) return ` ${monsterName(classId)} has no standee left to summon.`;
+      const hp = stats(st, classId, elite, 0).health;
+      const id = nextMonsterId(st);
+      st.figures.push({ id, kind: 'monster', classId, name: `${monsterName(classId)} ${n}`, hex: { q: hex.q, r: hex.r }, room: roomsAt(hex).find(r => shown(st, r))!,
+        hp, maxHp: hp, elite, standee: n, alive: true, conditions: [], expiring: [], shield: 0, retaliate: 0 });
+      let text = ` ${label(st, summoner.id)} summons ${elite ? 'an elite ' : ''}${monsterName(classId)} ${n} at (${hex.q}, ${hex.r}) (${hp} HP).`;
+      if (!st.monsterDecks[classId]) st.monsterDecks[classId] = { draw: shuffle(st, content.monsters.get(classId)?.deck ?? []), discard: [], current: null };
+      // A summoned monster does not act the turn it appears. A group with no turn yet this round joins it by its card, as one revealed behind a door does.
+      if (classId === t.classId) t.done.push(id);
+      else if (st.phase === 'turns' && !st.order.some(e => e.kind === 'monster' && e.classId === classId)) {
+        const card = drawMonsterCard(st, classId);
+        const initiative = card === null ? 99 : st.initiatives?.[classId] ?? content.monsterCards.get(card)?.initiative ?? 99;
+        const now = st.order[st.turn]?.initiative ?? 0;
+        if (card !== null && initiative > now) {
+          const at = st.order.findIndex((e, i) => i > st.turn && (e.initiative > initiative || (e.initiative === initiative && e.kind === 'monster')));
+          st.order.splice(at < 0 ? st.order.length : at, 0, { kind: 'monster', classId, initiative });
+          text += ` ${monsterName(classId)} acts at ${initiative} this round.`;
+        } else text += ` ${monsterName(classId)} drew ${initiative} and waits for next round.`;
+      }
+      return text;
+    };
+
     switch (step.kind) {
       case 'plan': {
-        need(!mt?.figure && !mt?.manual, 'A figure is already acting.');
+        const again = Boolean(mt?.figure && mt.replan && step.figure === mt.figure);
+        need(again || (!mt?.figure && !mt?.manual), 'A figure is already acting.');
         const f = fig(s, step.figure);
         need(f && f.alive && f.kind === 'monster' && f.classId === classId && !(mt?.done ?? []).includes(f.id), 'That monster cannot act now.');
         need(step.plan?.figure === f!.id && Array.isArray(step.plan.options) && step.plan.options.length > 0, 'The plan does not match the figure.');
         mt = mt ?? fresh();
         mt.figure = f!.id; mt.call = step.call; mt.plan = step.plan; mt.candidates = step.plan.options.map((_, i) => i);
-        mt.moved = false; mt.attacked = [];
+        mt.moved = false; mt.attacked = []; delete mt.focusPick;
         s.monsterTurn = mt; delete s.monsterHold;
-        s.event = `${label(s, f!.id)} acts${step.call.text ? ` (${step.call.text})` : ''}.${sayPlan(mt)}`;
+        if (again) {
+          delete mt.replan;
+          s.event = `${label(s, f!.id)} plans again.${sayPlan(mt)}`;
+          s.event += settle(s, mt);
+          return s;
+        }
+        // The group's elements are consumed when its first figure with something to do begins; every figure benefits.
+        let consumedText = '';
+        for (const el of step.call.consume ?? []) {
+          if (!(el in s.elements) || s.elements[el as Element] <= 0 || (mt.consumed ?? []).includes(el)) continue;
+          s.elements[el as Element] = 0; (mt.consumed ??= []).push(el);
+          consumedText += ` ${monsterName(classId)} consumes ${el}.`;
+        }
+        const before = structuredClone(step.call.extras?.before ?? []);
+        mt.queue = before; mt.afterQueued = false;
+        // A push or a summon changes the board before the figure moves: plan again afterwards, and ask nothing until then.
+        if (before.some(x => x.kind === 'force' || x.kind === 'summon')) mt.replan = true;
+        s.event = `${label(s, f!.id)} acts${step.call.text ? ` (${step.call.text})` : ''}.${consumedText}${sayPlan(mt)}`;
         s.event += settle(s, mt);
         return s;
       }
@@ -1249,6 +1357,13 @@ export function createRules(content: Content) {
         need(mt && pending, 'There is nothing to choose.');
         const option = pending!.options.find(o => o.value === step.value);
         need(pending!.kind === step.choice && option, 'That is not one of the choices.');
+        if (step.choice === 'effect') {
+          const chosen = mt!.choice!.options.find(o => o.value === step.value)!;
+          const what = mt!.choice!.what;
+          delete mt!.choice;
+          const next = runDirect(s, mt!, chosen.then, `Seat ${seat + 1} chooses ${what}: ${option!.label}.`);
+          return next;
+        }
         const next = narrow(mt!, step.choice, step.value)!;
         mt!.candidates = next.candidates;
         if (next.focusPick) mt!.focusPick = next.focusPick;
@@ -1257,12 +1372,24 @@ export function createRules(content: Content) {
         s.event += settle(s, mt!);
         return s;
       }
+      case 'extra': {
+        need(mt?.figure && mt.queue?.length && !mt.choice, 'There is no card effect to run.');
+        const out = step.outcome;
+        need(out && typeof out === 'object' && typeof out.do === 'string', 'Say what the effect comes to.');
+        if (out.do === 'pick') {
+          need(Array.isArray(out.options) && out.options.length > 1, 'A choice needs options.');
+          mt!.choice = { what: out.what, extra: mt!.queue![0].kind, options: out.options };
+          s.event = `${label(s, mt!.figure!)}: the table chooses ${out.what}: ${out.options.map(o => o.label).join('; ')}.`;
+          return s;
+        }
+        return runDirect(s, mt!, out, '');
+      }
       case 'heal': {
         need(mt?.figure && mt.call?.heal && !pendingOf(mt, name) && !mt.healed, 'There is no heal to play.');
         const f = fig(s, mt!.figure!)!;
         need(f.alive, 'The figure is gone.');
         s.event = heal(s, f, mt!.call!.heal!).trim();
-        mt!.healed = true;
+        mt!.healed = true; mt!.acted = true;
         s.event += settle(s, mt!);
         return s;
       }
@@ -1274,7 +1401,7 @@ export function createRules(content: Content) {
         const springs = mt!.call!.flying ? [] : mt!.call!.mode === 'walk' ? one.path.slice(1) : [one.destination];
         const next = act(s, 0, { type: 'move', figure: f.id, hex: one.destination, route: one.path, springs });
         const t = next.monsterTurn!;
-        t.moved = true;
+        t.moved = true; t.acted = true;
         next.event += settle(next, t);
         return next;
       }
@@ -1293,6 +1420,13 @@ export function createRules(content: Content) {
         const next = act(s, 0, { type: 'attack', attacker: a.id, target: target!.id, value: atk.value, pierce: atk.pierce, conditions, curse: atk.curse, ...(mode ? { mode } : {}) });
         const t = next.monsterTurn!;
         (t.attacked ??= []).push(target!.id);
+        t.acted = true;
+        // Forced movement on the card's attack happens to each target it hit, before the next attack.
+        const hit = fig(next, target!.id);
+        if (hit?.alive && fig(next, a.id)?.alive) {
+          const forces: Extra[] = [...(atk.push ? [{ kind: 'force' as const, how: 'push' as const, amount: atk.push, target: hit.id }] : []), ...(atk.pull ? [{ kind: 'force' as const, how: 'pull' as const, amount: atk.pull, target: hit.id }] : [])];
+          if (forces.length) t.queue = [...forces, ...(t.queue ?? [])];
+        }
         next.event += settle(next, t);
         return next;
       }

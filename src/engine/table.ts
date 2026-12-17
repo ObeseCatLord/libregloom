@@ -87,7 +87,8 @@ export function fixtureContent(fixture: Fixture, deck: Card[]): Content {
     const normal = members.find(f => !f.elite);
     const elite = members.find(f => f.elite);
     const id = 9000 + i;
-    monsterCards.set(id, { id, file: g, initiative: members.find(f => f.initiative !== undefined)?.initiative ?? 50, shuffle: false, data: null });
+    const card = fixture.ai?.card && members.some(f => f.id === fixture.ai!.figure) ? fixture.ai.card as MonsterCard['data'] : null;
+    monsterCards.set(id, { id, file: g, initiative: members.find(f => f.initiative !== undefined)?.initiative ?? 50, shuffle: false, data: card });
     const name = members[0].group ?? members[0].name.replace(/\s*\d+$/, '');
     monsterClasses.set(g, { id: g, name, standeeLimit: 10, deck: [id], levels: Array(8).fill(level(normal ?? elite)), eliteId: `${g}-elite` });
     monsterClasses.set(`${g}-elite`, { id: `${g}-elite`, name: `${name} (elite)`, standeeLimit: 10, deck: [id], levels: Array(8).fill(level(elite ?? normal)), eliteId: null });

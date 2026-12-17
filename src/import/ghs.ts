@@ -14,7 +14,7 @@ import type {
   ImportedMonsterClass, ImportedPerk, ImportedProp, ImportedRoom, ImportedScenario, Placement,
 } from './digital';
 
-export const GHS_IMPORTER_VERSION = 1;
+export const GHS_IMPORTER_VERSION = 2;
 
 export interface GAction {
   type: string; value?: unknown; valueType?: string; valueObject?: unknown; subActions?: GAction[]; small?: boolean;
@@ -556,6 +556,30 @@ export function readMonster(doc: Json, labels: Labels, deckIds: number[]): Impor
   return [normal, { id: `${id}:elite`, name: `Elite ${name}`, standeeLimit: count, deck: deckIds, levels: levels('elite'), eliteId: null }];
 }
 
+/**
+ * Whom a monster ability reaches, from its sub-actions: `Filter` (Self, Ally, Enemy), `Range` and `Target` (-1 for
+ * all), in the Digital importer's keys. What it cannot place stays as `text`, which keeps the ability by hand.
+ */
+function readScope(subs: GAction[], labels: Labels, filter: string | string[]): { rec: Json; text: string[] } {
+  const rec: Json = {}; const text: string[] = [];
+  let chosen: string | string[] | null = null;
+  for (const s of subs) {
+    const v = String(s.value);
+    let m: RegExpMatchArray | null;
+    if (s.type === 'specialTarget' && v === 'self') chosen = 'Self';
+    else if (s.type === 'specialTarget' && (m = v.match(/^(enemiesRange|alliesRangeAffect|selfAlliesRange):(\d+)$/))) {
+      chosen = m[1] === 'enemiesRange' ? 'Enemy' : m[1] === 'alliesRangeAffect' ? 'Ally' : ['Self', 'Ally']; rec.Range = Number(m[2]); rec.Target = -1;
+    } else if (s.type === 'specialTarget' && (v === 'enemiesAdjacent' || v === 'enemyAdjacent')) { chosen = 'Enemy'; rec.Range = 1; rec.Target = v === 'enemiesAdjacent' ? -1 : 1; }
+    else if (s.type === 'specialTarget' && v === 'alliesAdjacentAffect') { chosen = 'Ally'; rec.Range = 1; rec.Target = -1; }
+    else if (s.type === 'range' && typeof s.value === 'number' && !s.valueType) rec.Range = s.value;
+    else if (s.type === 'target' && typeof s.value === 'number') rec.Target = s.value;
+    else if (s.type === 'target' && v === '%game.target.all%') rec.Target = -1;
+    else { const t = actionText(s, labels); if (t) text.push(t); }
+  }
+  rec.Filter = chosen ?? filter;
+  return { rec, text };
+}
+
 export interface GhsMonsterCard {
   id: number; file: string; initiative: number; shuffle: boolean; name: string;
   data: { Abilities: Record<string, Json>; Consumes?: Record<string, { Elements: string[]; Abilities: Record<string, Json> }>; Infuse?: string[] };
@@ -581,12 +605,27 @@ export function readMonsterCard(doc: Json, id: number, deck: string, labels: Lab
         else if (s.type === 'target' && typeof s.value === 'number') rec.Target = s.value;
         else if (s.type === 'condition') rec.Conditions = [...((rec.Conditions as string[]) ?? []), String(s.value)];
         else if (s.type === 'pierce' && typeof s.value === 'number') rec.Pierce = s.value;
+        else if ((s.type === 'push' || s.type === 'pull') && typeof s.value === 'number' && !s.valueType && !s.subActions?.length) rec[s.type === 'push' ? 'Push' : 'Pull'] = ((rec[s.type === 'push' ? 'Push' : 'Pull'] as number) ?? 0) + s.value;
         else if (s.type === 'jump') rec.Jump = true;
         else if (s.type === 'area') rec.AreaEffect = s.value;
         else { const t = actionText(s, labels); if (t) extra.push(t); }
       }
       if (extra.length) rec.Text = extra.join(', ');
       return rec;
+    }
+    // Bonuses inside a consume: they add to the card's attack ("Attack +2", "Range +1", "Target +1", "Push +2").
+    if (bonus(a) && typeof a.value === 'number' && !subs.length) {
+      const key = ({ attack: 'Attack', range: 'Range', target: 'Target', push: 'Push', pull: 'Pull', pierce: 'Pierce' } as Record<string, string>)[a.type];
+      if (key) return { [key]: a.valueType === 'subtract' ? -a.value : a.value, Add: true };
+    }
+    // A pure push or pull: on the enemies adjacent (all or some), or within a range.
+    if ((a.type === 'push' || a.type === 'pull') && typeof a.value === 'number' && !bonus(a)) {
+      const scope = readScope(plain, labels, 'Enemy');
+      return { [a.type === 'push' ? 'Push' : 'Pull']: a.value, ...scope.rec, ...(scope.text.length ? { Text: scope.text.join(', ') } : {}) };
+    }
+    if ((a.type === 'shield' || a.type === 'retaliate') && typeof a.value === 'number' && subs.some(s => s.type === 'specialTarget' && /^(self)?alliesRange/i.test(String(s.value)))) {
+      const scope = readScope(plain, labels, 'Self');
+      return { [a.type === 'shield' ? 'Shield' : 'Retaliate']: a.value, ...scope.rec, ...(scope.text.length ? { Text: scope.text.join(', ') } : {}) };
     }
     if ((a.type === 'shield' || a.type === 'retaliate') && typeof a.value === 'number') {
       const target = subs.find(s => s.type === 'specialTarget');
@@ -596,9 +635,24 @@ export function readMonsterCard(doc: Json, id: number, deck: string, labels: Lab
       if (rest.length) rec.Text = rest.join(', ');
       return rec;
     }
-    if (a.type === 'heal' && typeof a.value === 'number') {
-      const rest = plain.map(s => actionText(s, labels)).filter(Boolean);
-      return { Heal: a.value, ...(rest.length ? { Text: rest.join(', ') } : {}) };
+    if (a.type === 'heal' && typeof a.value === 'number' && !bonus(a)) {
+      const scope = readScope(plain, labels, plain.some(s => s.type === 'range') ? ['Self', 'Ally'] : 'Self');
+      return { Heal: a.value, ...scope.rec, ...(scope.text.length ? { Text: scope.text.join(', ') } : {}) };
+    }
+    // A condition on its own: a positive one on the monster or its allies, or a negative one on enemies in reach.
+    if (a.type === 'condition' && typeof a.value === 'string' && /^[a-z]+$/.test(a.value) && !bonus(a)) {
+      const scope = readScope(plain, labels, 'Self');
+      // With a range but no named target the card means those it helps or hurts: allies for a positive condition, enemies for a negative one.
+      if (!plain.some(s => s.type === 'specialTarget') && scope.rec.Range !== undefined) scope.rec.Filter = ['strengthen', 'invisible', 'bless', 'ward', 'regenerate', 'safeguard', 'dodge'].includes(a.value) ? 'Ally' : 'Enemy';
+      return { [a.value[0].toUpperCase() + a.value.slice(1)]: true, ...scope.rec, ...(scope.text.length ? { Text: scope.text.join(', ') } : {}) };
+    }
+    // A monster summons monsters: the class, and normal or elite by the number of players.
+    if (a.type === 'summon' && a.value === 'monsterStandee' && Array.isArray(a.valueObject) && a.valueObject.length === 1 && !subs.length) {
+      const m = (a.valueObject[0] as { monster?: Json }).monster;
+      if (m?.name) {
+        const kind = (v: unknown) => (v === 'elite' ? 'elite' : v === 'normal' || v === 'boss' ? 'normal' : null);
+        return { Summon: String(m.name), SummonTypes: m.type ? [kind(m.type), kind(m.type), kind(m.type)] : [kind(m.player2), kind(m.player3), kind(m.player4)] };
+      }
     }
     const text = actionText({ ...a, subActions: plain }, labels);
     return text ? { Text: text } : null;

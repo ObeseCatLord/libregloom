@@ -188,7 +188,8 @@ test('the engine declines cards it cannot run and says so', () => {
   assert.equal(ok.manual, null);
   assert.equal(ok.call!.move, 3, 'the card changes the stat line: move 2 + 1');
   assert.equal(ok.call!.attack!.value, 2, 'attack 1 + 1');
-  assert.deepEqual(base({ a: { Move: 1 }, b: { Heal: 2, Range: 3, Filter: ['Self', 'Ally'] } }).manual?.length, 1);
+  assert.equal(base({ a: { Move: 1 }, b: { Heal: 2, Range: 3, Filter: ['Self', 'Ally'] } }).manual, null, 'a heal on allies in range is run by the engine now');
+  assert.equal(base({ a: { Move: 1 }, b: { Heal: 2, Range: 3, Filter: ['Self', 'Ally'], Text: 'Strengthen' } }).manual?.length, 1, 'a heal with a rider the engine does not run stays by hand');
   assert.ok(base({ a: { Move: 1 } }, { Consumes: { c: { Elements: ['fire'], Abilities: { x: { Attack: 1 } } } } }).manual);
   assert.ok(base({ a: { Attack: 1 }, b: { Move: 2 } }).manual?.some(l => /attacks before it moves/.test(l)));
   assert.ok(base({ a: { Attack: 1, AreaEffect: '(0,1,target)' } }).manual);
@@ -343,7 +344,7 @@ for (const edition of ['digital', 'gh', 'jotl', 'gh2e', 'fh']) {
   });
 }
 
-test('a heal on the figure itself runs before it moves; a heal on allies is left to the table', () => {
+test('a heal on the figure itself runs before it moves; a heal on allies is an effect of the card', () => {
   const t = onMonsterTurn(table(fx('heal', board(['. . . . . . .', '. . . . . . .', '. . . . . . .']), [figure('rope', 'hero', [3, 1]), figure('pack-1', 'monster', [0, 1], { move: 2, attack: 1, hp: 3, maxHp: 8 })])), 'pack');
   (t.content as { fixture?: unknown }).fixture = undefined;
   const card = (abilities: Record<string, Record<string, unknown>>) => {
@@ -357,5 +358,5 @@ test('a heal on the figure itself runs before it moves; a heal on allies is left
   assert.ok(text.some(l => /^pack 1 heals 2, 5\/8 HP/.test(l)), text.join('\n'));
   assert.ok(text.findIndex(l => /heals 2/.test(l)) < text.findIndex(l => /moves \d/.test(l)), text.join('\n'));
   card({ a: { Heal: 2, Range: 3, RangeIsBase: true, Filter: ['Self', 'Ally'] } });
-  assert.ok(readCard(t.content, t.rules, t.state(), t.fig('pack-1')).manual, 'ally heals go to the table');
+  assert.deepEqual(readCard(t.content, t.rules, t.state(), t.fig('pack-1')).call?.extras?.before, [{ kind: 'heal', amount: 2, range: 3, all: false, self: true }], 'a heal on allies in range is an effect of the card');
 });

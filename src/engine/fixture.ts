@@ -63,6 +63,8 @@ export type AiCase = {
   outside?: 'open' | 'wall';
   /** Every plan the rules allow per rule set: a destination hex (column, row) and the figures attacked. */
   expect?: Partial<Record<AiRuleSetId, { move: [number, number]; attacks: string[] }[]>>;
+  /** The acting group's ability card, in the import's keys (`Abilities`, `Consumes`, `Infuse`), so the engine reads it as it reads a real one. Without it the figure acts on `action` or its printed stats. */
+  card?: { Abilities: Record<string, Record<string, unknown>>; Consumes?: Record<string, Record<string, unknown>>; Infuse?: string | string[] };
   /** Where the case comes from, for attribution. */
   source?: string;
   /** Why a case cannot run yet. */
