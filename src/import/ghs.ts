@@ -14,10 +14,13 @@ import type {
   ImportedMonsterClass, ImportedPerk, ImportedProp, ImportedRoom, ImportedScenario, Placement,
 } from './digital';
 
-export const GHS_IMPORTER_VERSION = 2;
+// 3 added the action tree of character card halves (CardHalf.actions).
+export const GHS_IMPORTER_VERSION = 3;
 
 export interface GAction {
   type: string; value?: unknown; valueType?: string; valueObject?: unknown; subActions?: GAction[]; small?: boolean;
+  /** Set by `slimActions`: the English text of a node the hero reader does not run. */
+  text?: string;
 }
 type Json = Record<string, unknown>;
 
@@ -296,6 +299,21 @@ const infusions = (actions: GAction[]): string[] => actions.flatMap((a): string[
   return [];
 });
 
+/** Action types the hero reader runs from their numbers alone; every other node keeps its text for the by-hand prompt. */
+const structural = new Set(['attack', 'move', 'jump', 'fly', 'teleport', 'range', 'target', 'pierce', 'push', 'pull', 'heal', 'shield', 'retaliate', 'loot', 'condition', 'element', 'area', 'specialTarget', 'card', 'concatenation', 'concatenationSpacer', 'grid', 'fontSize', 'forceBox']);
+/** The tree of a card half without the display fields; prose and unknown nodes carry their English text. */
+export function slimActions(actions: GAction[], labels: Labels): GAction[] {
+  return actions.map(a => {
+    const out: GAction = { type: a.type };
+    if (a.value !== undefined) out.value = a.value;
+    if (a.valueType !== undefined) out.valueType = a.valueType;
+    if (a.type === 'summon' && a.valueObject !== undefined) out.valueObject = a.valueObject;
+    if (!structural.has(a.type)) (out as GAction & { text?: string }).text = actionText(a, labels);
+    if (a.subActions?.length) out.subActions = slimActions(a.subActions, labels);
+    return out;
+  });
+}
+
 export function readCard(doc: Json, classId: string, labels: Labels, edition: string): ImportedCard {
   const side = (bottom: boolean): CardHalf => {
     const actions = ((bottom ? doc.bottomActions : doc.actions) ?? []) as GAction[];
@@ -306,7 +324,7 @@ export function readCard(doc: Json, classId: string, labels: Labels, edition: st
     const infuse = infusions(actions);
     return {
       rows, abilities: halfAbilities(actions), xp: Number((bottom ? doc.bottomXp : doc.xp) ?? 0), lost,
-      effects: effectsOf(actions), slots: slotsOf(actions),
+      effects: effectsOf(actions), slots: slotsOf(actions), actions: slimActions(actions, labels),
       ...(infuse.length ? { infuse } : {}),
       ...(persistent ? { active: 'Persistent' as const } : round ? { active: 'Round' as const } : {}),
     };

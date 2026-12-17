@@ -13,6 +13,7 @@
     "sim": "tsx tools/sim.ts",
     "ai-oracle": "tsx tools/ai-oracle.ts",
     "ai-coverage": "tsx tools/ai-coverage.ts",
+    "hero-coverage": "tsx tools/hero-coverage.ts",
     "import-digital": "tsx tools/import-digital.ts",
     "import-ghs": "tsx tools/import-ghs.ts",
     "import-tts": "tsx tools/import-tts.ts",

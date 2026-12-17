@@ -52,7 +52,7 @@ function conditionOf(a: MonsterAbility): string | null {
  * Secretariat writes `(x,y,active)|(x,y,target)` on odd-row offsets. Patterns turn and flip freely in the
  * solver, so only the shape matters; ranged patterns have no attacker hex.
  */
-export function parseArea(value: unknown): { hexes: Hex[]; melee: boolean } | null {
+export function parseArea(value: unknown, enhance = false): { hexes: Hex[]; melee: boolean } | null {
   const cells = String(value).split('|').map(x => x.trim()).filter(Boolean).map(x => {
     const m = x.match(/^\(?\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*([A-Za-z]+)\s*\)?$/);
     if (!m) return null;
@@ -64,7 +64,9 @@ export function parseArea(value: unknown): { hexes: Hex[]; melee: boolean } | nu
   const pts = cells as { q: number; r: number; t: string }[];
   const active = pts.filter(p => p.t === 'g' || p.t === 'active');
   const hit = pts.filter(p => p.t === 'r' || p.t === 'target');
-  if (active.length > 1 || !hit.length || active.length + hit.length !== pts.length) return null;
+  // Enhancement spots (E, enhance) are marked on a character's pattern; they are no part of the area.
+  const spots = enhance ? pts.filter(p => p.t === 'e' || p.t === 'enhance') : [];
+  if (active.length > 1 || !hit.length || active.length + hit.length + spots.length !== pts.length) return null;
   const origin = active[0] ?? hit[0];
   return { hexes: hit.map(p => ({ q: p.q - origin.q, r: p.r - origin.r })), melee: active.length === 1 };
 }
