@@ -156,9 +156,12 @@ archives, run `npm run pack-models -- DIR`.
 `npm run import-ghs` imports Gloomhaven Secretariat's open game data
 (github.com/Lurkars/gloomhavensecretariat) into the same private-cache format:
 
-    git clone --depth 1 --filter=blob:none --sparse https://github.com/Lurkars/gloomhavensecretariat ~/.cache/libregloom/src/ghs
-    git -C ~/.cache/libregloom/src/ghs sparse-checkout set data
     npm run import-ghs -- --edition gh2e --edition fh --edition gh --edition jotl
+
+The first run fetches Secretariat's data folder into
+`~/.cache/libregloom/src/ghs` (a shallow, sparse clone; run `git pull` there
+to update it). Pass `--data DIR` to use another checkout, or `--no-fetch` to
+fail instead of fetching.
 
 Each edition lands in `~/.cache/libregloom/<edition>` and the dev server
 serves it at `/private/<edition>/`. Pick the game with `?edition=gh2e` (or

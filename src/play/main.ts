@@ -8,7 +8,7 @@ import { conditionNames, createRules, elementNames, type Action, type CardFace, 
 import { PlayScene, type Pick } from './scene';
 import { loadParty } from '../campaign/api';
 import { savePlayResult, successXp } from '../campaign/handoff';
-import { EDITIONS, currentEdition, editionName, importBase } from '../edition';
+import { EDITIONS, currentEdition, editionName, importBase, importCommand } from '../edition';
 import type { ImportedCard, ImportedClass } from '../import/digital';
 import { ELEMENT_SVG, heroCrestSvg } from '../ui/crests';
 import { formatAbilityRow } from '../ui-tokens';
@@ -146,7 +146,7 @@ async function lobby() {
     const picker = h('select', { onchange: () => { const u = new URL(location.href); u.searchParams.set('edition', picker.value); location.href = u.href; } }, ...EDITIONS.map(e => new Option(e.name, e.id)));
     picker.value = edition;
     panel.replaceChildren(h('label', {}, 'Game', picker),
-      h('p', { textContent: `No private import of ${editionName(edition)} found. Run "npm run import-ghs" (Gloomhaven Secretariat data) or "npm run import-digital" (an owned Gloomhaven Digital install), then reload.` }));
+      h('p', { textContent: `No private import of ${editionName(edition)} found. Run "${importCommand(edition)}", then reload.` }));
     stage.dataset.ready = 'missing';
   }
 }
