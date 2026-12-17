@@ -816,7 +816,7 @@ body.play:has(#inspect:not([hidden])) #hud-drawers {
   bottom: 14px;
   left: 14px;
   width: 312px;
-  max-height: calc(100vh - 150px);
+  max-height: calc(100vh - 150px - var(--zoo-h, 0px) - 12px);
   overflow-y: auto;
   z-index: 20;
   padding: 12px 14px;

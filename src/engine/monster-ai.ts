@@ -575,14 +575,14 @@ export function sceneFromFixture(fixture: Fixture, outside: 'open' | 'wall' = fi
 }
 
 /** Surrounds the board with a ring of wall hexes, so that sight cannot leave it. */
-function withBorder(scene: AiScene): AiScene {
+export function withBorder(scene: AiScene): AiScene {
   const have = new Set(scene.tiles.map(t => hexKey(t.hex)));
   const ring = new Map<string, Hex>();
   for (const t of scene.tiles) for (const d of DIRS) {
     const h = { q: t.hex.q + d.q, r: t.hex.r + d.r };
     if (!have.has(hexKey(h))) ring.set(hexKey(h), h);
   }
-  return { ...scene, tiles: [...scene.tiles, ...[...ring.values()].map(hex => ({ hex, content: 'wall' as const }))] };
+  return { ...scene, tiles: [...scene.tiles, ...[...ring.values()].map(hex => ({ hex, content: 'wall' as const, border: true }))] };
 }
 
 /** A monster-AI scene from a play-engine table's board (see `boardOf`): unrevealed rooms and closed doors are walls. */

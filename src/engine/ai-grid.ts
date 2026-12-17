@@ -19,7 +19,8 @@ export type AiFigure = {
   flying?: boolean;
 };
 export type AiScene = {
-  tiles: { hex: Hex; content: AiContent }[];
+  /** `border`: a wall hex that only stands for the empty space beyond the board's edge. */
+  tiles: { hex: Hex; content: AiContent; border?: boolean }[];
   /** A wall on `edge` of `hex` (an edge index into DIRS). */
   thinWalls: { hex: Hex; edge: number }[];
   figures: AiFigure[];
@@ -43,6 +44,7 @@ const add = (a: Hex, b: Hex): Hex => ({ q: a.q + b.q, r: a.r + b.r });
 export class Grid {
   readonly hexes: Hex[];
   readonly content: AiContent[];
+  readonly border: boolean[];
   readonly index = new Map<string, number>();
   /** Neighbouring hex indexes per direction, or -1 where the board has no hex. */
   readonly nb: number[][];
@@ -52,6 +54,7 @@ export class Grid {
   constructor(readonly scene: AiScene) {
     this.hexes = scene.tiles.map(t => t.hex);
     this.content = scene.tiles.map(t => t.content);
+    this.border = scene.tiles.map(t => !!t.border);
     this.size = this.hexes.length;
     this.hexes.forEach((h, i) => this.index.set(hexKey(h), i));
     this.nb = this.hexes.map(h => DIRS.map(d => this.at(add(h, d))));
@@ -61,6 +64,10 @@ export class Grid {
   neighborHex(i: number, edge: number): Hex { return add(this.hexes[i], DIRS[edge]); }
   /** A thin wall on this edge. */
   thinWall(i: number, edge: number): boolean { return this.thin.has(pairKey(this.hexes[i], this.neighborHex(i, edge))); }
+  /** A thin wall between two neighbouring hexes (wall hexes not counted). */
+  thinBetween(a: Hex, b: Hex): boolean { return this.thin.has(pairKey(a, b)); }
+  /** A wall hex that is part of the map, not the space beyond its edge. */
+  isHardWall(h: Hex): boolean { const i = this.at(h); return i >= 0 && this.content[i] === 'wall' && !this.border[i]; }
   isWall(h: Hex): boolean { const i = this.at(h); return i >= 0 && this.content[i] === 'wall'; }
   /** Anything that stops sight along this edge: a thin wall, or a wall hex on either side. */
   effectiveWall(a: Hex, b: Hex): boolean { return this.thin.has(pairKey(a, b)) || this.isWall(a) || this.isWall(b); }

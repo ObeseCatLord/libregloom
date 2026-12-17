@@ -79,6 +79,15 @@ test('a tie waits for the table: click a gold hex, mid-turn the route and target
   await shot(page, 'monster-mid-turn');
   await expect(page.locator('.monster-feed')).toContainText(/Gravel Hound 1 moves 1 hex/, { timeout: 10_000 });
   await expect(page.locator('.monster-feed')).toContainText(/Gravel Hound 1 attacks Ropewright/, { timeout: 10_000 });
+  // What is drawn follows the state: every figure stands on the hex the rules put it on, and the hound is on the hex the table chose.
+  const drawn = await page.evaluate(() => {
+    const w = window as unknown as { playView(): PlayView; playScene: { drawnHex(id: string): string | undefined } };
+    return w.playView().figures.map(f => ({ label: f.label, shown: w.playScene.drawnHex(f.id), state: f.hex.q + ',' + f.hex.r }));
+  });
+  for (const f of drawn) expect(f.shown, f.label).toBe(f.state);
+  const chosen = pending.options[0].hex as Hex;
+  expect(drawn.find(f => /Gravel Hound 1/.test(f.label))!.shown).toBe(chosen.q + ',' + chosen.r);
+  await shot(page, 'monster-after-move');
   // Roll back to before the move: the engine holds until the host resumes it.
   const after = (await viewOf(page))!;
   const moveRevision = after.log.find(l => /Gravel Hound 1 moves 1 hex/.test(l.text))!.revision;

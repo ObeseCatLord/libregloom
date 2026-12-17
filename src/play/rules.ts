@@ -1222,10 +1222,10 @@ export function createRules(content: Content) {
       if (pending) return `${text} The table chooses ${pending.kind === 'focus' ? 'the focus' : pending.kind === 'destination' ? 'where it moves' : 'its targets'}: ${pending.options.map(o => o.label).join('; ')}.`;
       if (!one) return text;
       const f = fig(s, t.figure!)!;
-      if (t.call!.heal) text += ` Heals ${t.call!.heal} first.`;
-      if (one.path.length > 1) text += ` Moves ${one.path.length - 1} hex${one.path.length === 2 ? '' : 'es'} to (${one.destination.q}, ${one.destination.r})${one.traps ? `, crossing ${one.traps} trap${one.traps === 1 ? '' : 's'}` : ''}.`;
+      if (t.call!.heal) text += ` Will heal ${t.call!.heal} first.`;
+      if (one.path.length > 1) text += ` Will move ${one.path.length - 1} hex${one.path.length === 2 ? '' : 'es'} to (${one.destination.q}, ${one.destination.r})${one.traps ? `, crossing ${one.traps} trap${one.traps === 1 ? '' : 's'}` : ''}.`;
       else if (t.call!.move && f) text += ' Stays put.';
-      if (one.attacks.length) text += ` Attacks ${one.attacks.map(name).join(' and ')}.`;
+      if (one.attacks.length) text += ` Will attack ${one.attacks.map(name).join(' and ')}.`;
       else if (t.call!.attack) text += one.path.length > 1 ? ' Cannot attack this turn.' : ' Has nothing to attack.';
       return text;
     };

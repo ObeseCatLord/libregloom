@@ -382,6 +382,8 @@ export class PlayScene {
   }
 
   /** Screen position of a hex, for tests and overlays. */
+  /** The hex a figure is drawn on right now (for tests). */
+  drawnHex(id: string): string | undefined { return this.figures.get(id)?.hex; }
   screenOf(hex: Hex) {
     const { x, z } = hexToWorld(hex);
     const v = new T.Vector3(x, .1, z).project(this.camera);

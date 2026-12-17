@@ -3,6 +3,7 @@
 // Frosthaven accept any line from some point of one hex to some point of the
 // other. Walls are wall hexes (blocked along their three diagonals) and thin
 // walls on hex edges; everything else, figures included, is clear.
+import { type Hex } from "../hex";
 import { center, corner, DIRS, edgeCorners, Grid, opposite, type Point } from './ai-grid';
 
 type Seg = [Point, Point];
@@ -34,16 +35,49 @@ function hit(a1: Point, a2: Point, b1: Point, b2: Point): boolean {
   return t >= 0 && t <= 1 && w >= 0 && w <= 1;
 }
 
+/** Does the line a1-a2 meet the wall segment b1-b2 anywhere but at the line's own ends? Running along it counts. */
+function meets(a1: Point, a2: Point, b1: Point, b2: Point): boolean {
+  const r = sub(a2, a1), s = sub(b2, b1);
+  const L = len(r);
+  const den = cross(r, s);
+  const qp = sub(b1, a1);
+  const pad = 1e-7;
+  if (Math.abs(den) < 1e-12) {
+    if (Math.abs(cross(qp, r)) > 1e-9) return false;
+    const u = unit(r);
+    const x = dot(qp, u), y = dot(sub(b2, a1), u);
+    const lo = Math.max(Math.min(x, y), 0), hi = Math.min(Math.max(x, y), L);
+    return hi - lo > pad;
+  }
+  const t = cross(qp, s) / den, w = cross(qp, r) / den;
+  if (w < -pad || w > 1 + pad) return false;
+  return t * L > pad && (1 - t) * L > pad;
+}
+
 type Mapping = [number, number, number]; // y at x = 0, y at x = 1, slope
 
 export class Sight {
   private readonly occluders: Seg[] = [];
+  /** Thin walls and wall hexes of the map: a line that so much as touches one is blocked. */
+  private readonly hard: Seg[] = [];
+  /** The wall hexes beyond the board's edge: three diagonals and the edges facing open hexes; only a line's interior may not meet them. */
+  private readonly solid: Seg[] = [];
   private readonly cache = new Map<number, boolean>();
 
   constructor(private readonly grid: Grid, private readonly vertexRule: boolean) {
     const seen = new Set<string>();
     grid.hexes.forEach((h, i) => {
-      if (grid.content[i] === 'wall') for (let c = 0; c < 3; c++) this.occluders.push([corner(h, c), corner(h, c + 3)]);
+      if (grid.content[i] !== 'wall') return;
+      for (let c = 0; c < 3; c++) {
+        this.occluders.push([corner(h, c), corner(h, c + 3)]);
+        (grid.border[i] ? this.solid : this.hard).push([corner(h, c), corner(h, c + 3)]);
+      }
+      if (!grid.border[i]) return;
+      for (let e = 0; e < 6; e++) {
+        if (grid.isWall(grid.neighborHex(i, e))) continue;
+        const [c1, c2] = edgeCorners(e);
+        this.solid.push([corner(h, c1), corner(h, c2)]);
+      }
     });
     for (const w of grid.scene.thinWalls) {
       const other = { q: w.hex.q + DIRS[w.edge].q, r: w.hex.r + DIRS[w.edge].r };
@@ -52,6 +86,7 @@ export class Sight {
       seen.add(key);
       const [c1, c2] = edgeCorners(w.edge);
       this.occluders.push([corner(w.hex, c1), corner(w.hex, c2)]);
+      this.hard.push([corner(w.hex, c1), corner(w.hex, c2)]);
     }
   }
 
@@ -73,29 +108,45 @@ export class Sight {
 
   // ---- Gloomhaven: corner to corner ----
 
-  /** A corner is unusable when a wall runs along any of the three edges that meet there. */
-  private cornerAtWall(i: number, c: number): boolean {
+  /** A corner is unusable when a thin wall or a wall hex of the map runs along any of the three edges that meet there. */
+  private cornerAtHardWall(i: number, c: number): boolean {
     const g = this.grid, h = g.hexes[i];
     const e1 = (5 - c + 6) % 6, e2 = (6 - c) % 6;
     const n1 = g.neighborHex(i, e1), n2 = g.neighborHex(i, e2);
-    return g.effectiveWall(h, n1) || g.effectiveWall(h, n2) || g.effectiveWall(n1, n2);
+    const hard = (x: Hex, y: Hex) => g.thinBetween(x, y) || g.isHardWall(x) || g.isHardWall(y);
+    return hard(h, n1) || hard(h, n2) || hard(n1, n2);
   }
 
+  /**
+   * Gloomhaven 1E: there is sight if a line from some corner of one hex to some corner of the
+   * other touches no wall. The line's two ends may rest on a wall (in a one-hex corridor every
+   * corner does), but its interior may neither cross a wall hex nor run along its edge.
+   * That leniency is for the space beyond the board's edge (the engine's own border of wall
+   * hexes); a wall hex or thin wall that is part of the map stays strict: a line touching it
+   * anywhere, ends included, is blocked (as the Monster Mover scenarios have it).
+   */
   private byCorners(a: number, b: number): boolean {
     const g = this.grid;
     const pa = center(g.hexes[a]), pb = center(g.hexes[b]);
-    const near = this.near(pa, pb, 1.2);
+    const solid = this.within(this.solid, pa, pb, 1.2), hard = this.within(this.hard, pa, pb, 1.2);
     for (let ca = 0; ca < 6; ca++) {
-      if (this.cornerAtWall(a, ca)) continue;
+      if (this.cornerAtHardWall(a, ca)) continue;
       const va = corner(g.hexes[a], ca);
       for (let cb = 0; cb < 6; cb++) {
-        if (this.cornerAtWall(b, cb)) continue;
+        if (this.cornerAtHardWall(b, cb)) continue;
         const vb = corner(g.hexes[b], cb);
-        if (va.x === vb.x && va.y === vb.y) return true;
-        if (!near.some(([s, t]) => hit(va, vb, s, t))) return true;
+        if (Math.hypot(va.x - vb.x, va.y - vb.y) < 1e-9) continue;
+        if (solid.some(([s, t]) => meets(va, vb, s, t))) continue;
+        if (hard.some(([s, t]) => hit(va, vb, s, t))) continue;
+        return true;
       }
     }
     return false;
+  }
+
+  private within(segs: Seg[], p: Point, q: Point, pad: number) {
+    const x0 = Math.min(p.x, q.x) - pad, x1 = Math.max(p.x, q.x) + pad, y0 = Math.min(p.y, q.y) - pad, y1 = Math.max(p.y, q.y) + pad;
+    return segs.filter(([s, t]) => Math.max(s.x, t.x) >= x0 && Math.min(s.x, t.x) <= x1 && Math.max(s.y, t.y) >= y0 && Math.min(s.y, t.y) <= y1);
   }
 
   // ---- Jaws of the Lion, Gloomhaven 2E, Frosthaven: any point to any point ----

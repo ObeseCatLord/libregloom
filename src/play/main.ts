@@ -409,7 +409,7 @@ function show(v: PlayView) {
   const actor = figureById(v, ui.actor);
   const budget = actor && onTurn(v, actor) ? moveBudget(v, actor) : 0;
   const engineActs = (v.monsters.mode ?? 'off') !== 'off' && Boolean(v.monsters.turn?.figure);
-  $('#hint').textContent = actor && !engineActs ? `${actor.label}${budget ? ` · move ${budget}` : ''} · click a hex to move, click an enemy to attack` : '';
+  $('#hint').textContent = actor && !engineActs && v.phase === 'turns' && onTurn(v, actor) ? `${actor.label}${budget ? ` · move ${budget}` : ''} · click a hex to move, click an enemy to attack` : '';
 
   stage.dataset.ready = 'loading';
   const engine = v.monsters.turn;
@@ -978,9 +978,15 @@ function gmFigure(v: PlayView, f: FigureView) {
 const at = (hex: Hex) => `(${hex.q}, ${hex.r})`;
 /** Whether the fixture panel is expanded (kept across redraws). */
 let fixtureOpen = true;
+let panelWatch: ResizeObserver | undefined;
 /** The fixture panel: what to look at, the focus preview (forced-movement ends confirm as one command), counters and saving. */
 function showFixture(v: PlayView) {
   const panel = $('#zoo-panel');
+  if (!panelWatch) {
+    // The hero panel sits below the fixture panel, whatever height that has.
+    panelWatch = new ResizeObserver(() => document.documentElement.style.setProperty('--zoo-h', panel.hidden ? '0px' : `${Math.ceil(panel.getBoundingClientRect().height)}px`));
+    panelWatch.observe(panel);
+  }
   const fx = v.fixture;
   panel.hidden = !fx;
   if (!fx) return;
