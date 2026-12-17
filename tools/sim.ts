@@ -2,6 +2,7 @@
 // script, then prints the resulting state and game log.
 //
 //   npm run sim -- <fixture> [commands.json] [--json] [--seed N] [--preview]
+//   npm run sim -- <fixture> --plan <figure> [--rules gh|jotl|gh2e|fh] [--action '{"move":2,"attack":3,"range":2}'] [--json]
 //   npm run sim -- --import DIR --scenario ID [commands.json] [--json]
 //
 // <fixture> is a bundled name (push-into-trap, zoo/push-into-trap, salt-vault)
@@ -11,8 +12,9 @@
 // its message and exit code 1. See docs/rules-zoo.md.
 import { readFileSync } from 'node:fs';
 import { bundledFixture, zooDeck } from '../src/content/zoo';
-import { hexToOffset, type Fixture } from '../src/engine/fixture';
-import { previewFocus } from '../src/engine/geometry';
+import { hexToOffset, type AiRuleSetId, type Fixture } from '../src/engine/fixture';
+import { boardOf, previewFocus } from '../src/engine/geometry';
+import { actionOf, planMonster, sceneFromBoard, sceneFromFixture, type MonsterAction, type MonsterPlan } from '../src/engine/monster-ai';
 import { fixtureJournal, fixtureTable } from '../src/engine/table';
 import { loadContent } from '../src/play/content';
 import { createRules, type Action, type Journal, type PlayState, type SeatMember } from '../src/play/rules';
@@ -24,10 +26,25 @@ const json = args.includes('--json'); const preview = args.includes('--preview')
 for (const f of ['--json', '--preview']) { const i = args.indexOf(f); if (i >= 0) args.splice(i, 1); }
 const seed = Number(flag('--seed') ?? 1);
 const importDir = flag('--import'); const scenarioId = flag('--scenario');
+const planFigure = flag('--plan'); const planRules = (flag('--rules') ?? 'gh') as AiRuleSetId; const planAction = flag('--action');
 
 function usage(): never {
-  console.error('usage: npm run sim -- <fixture|file.json> [commands.json] [--json] [--seed N] [--preview]\n       npm run sim -- --import DIR --scenario ID [commands.json] [--json] [--seed N]');
+  console.error('usage: npm run sim -- <fixture|file.json> [commands.json] [--json] [--seed N] [--preview]\n       npm run sim -- <fixture|file.json> --plan <figure> [--rules gh|jotl|gh2e|fh] [--action JSON] [--json]\n       npm run sim -- --import DIR --scenario ID [commands.json] [--json] [--seed N] [--plan <figure> --action JSON]');
   process.exit(2);
+}
+
+/** Prints a monster's plan: its focus, every plan the rules allow, and where the players choose. */
+function printPlan(plan: MonsterPlan, label: string) {
+  const at = (h: { q: number; r: number }) => `[${hexToOffset(h).join(',')}]`;
+  if (json) { console.log(JSON.stringify({ ...plan, options: plan.options.map(o => ({ ...o, at: hexToOffset(o.destination) })) }, null, 2)); return; }
+  console.log(`${label} · ${plan.figure} · ${plan.rules} rules`);
+  const f = plan.focus;
+  console.log(f ? `Focus: ${f.ids.join(' or ')}${f.tie ? ' (tied: players choose)' : ''}  [traps ${f.traps}, path ${f.distance}, proximity ${f.proximity}, initiative ${f.initiative}]` : 'Focus: none (no enemy it can attack)');
+  console.log(plan.choices.length ? `Players choose: ${plan.choices.join(', ')}. ${plan.options.length} options:` : 'No choice: the turn can run on its own.');
+  plan.options.forEach((o, i) => {
+    const moved = o.path.length > 1;
+    console.log(`  ${i + 1}. ${moved ? `move to ${at(o.destination)} via ${o.path.map(at).join(' ')} (cost ${o.cost}${o.traps ? `, ${o.traps} trap` : ''})` : 'stay'}${o.attacks.length ? `, attack ${o.attacks.join(' + ')}` : ''}${o.heading.length ? `, heading for ${o.heading.map(at).join(' or ')}` : ''}${o.area.length ? `, area ${o.area.map(at).join(' ')}` : ''}`);
+  });
 }
 
 async function main() {
@@ -48,6 +65,13 @@ async function main() {
     const fixture: Fixture | null = name.endsWith('.json') ? JSON.parse(readFileSync(name, 'utf8')) as Fixture
       : bundledFixture(name) ?? bundledFixture(`zoo/${name}`);
     if (!fixture) throw Error(`No fixture named ${name}. Bundled: zoo/<id> or salt-vault.`);
+    if (planFigure) {
+      // The plan for a figure on the fixture as loaded: its own card action from the fixture, or --action.
+      const action = planAction ? JSON.parse(planAction) as MonsterAction : actionOf(fixture, planFigure);
+      const actor = fixture.figures.find(f => f.id === planFigure);
+      printPlan(planMonster(sceneFromFixture(fixture, fixture.ai?.outside), planFigure, action, planRules, actor?.conditions ?? []), fixture.id);
+      return;
+    }
     ({ content, rules } = fixtureTable(fixture, zooDeck));
     journal = fixtureJournal(fixture, seed);
     commandsPath = args[1];
@@ -65,6 +89,11 @@ async function main() {
     } catch (e) { error = `command ${i} (${action.type}): ${(e as Error).message}`; break; }
   }
   const s = history.at(-1)!;
+  if (planFigure) {
+    if (!planAction) throw Error('--plan on an imported table needs --action (the monster card is not drawn yet).');
+    printPlan(planMonster(sceneFromBoard(boardOf(content, s), planFigure), planFigure, JSON.parse(planAction) as MonsterAction, planRules), s.title);
+    return;
+  }
   const view = rules.view(history, 0);
   const summary = {
     title: s.title, round: s.round, phase: s.phase, result: s.result, players: s.players,

@@ -11,6 +11,7 @@
     "verify": "playwright test",
     "test": "node --import tsx --test tests/engine/*.test.ts",
     "sim": "tsx tools/sim.ts",
+    "ai-oracle": "tsx tools/ai-oracle.ts",
     "import-digital": "tsx tools/import-digital.ts",
     "import-ghs": "tsx tools/import-ghs.ts",
     "import-tts": "tsx tools/import-tts.ts",

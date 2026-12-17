@@ -25,6 +25,7 @@ The home page links the Salt Vault, the play table and the rules zoo.
     npm run sim -- zoo/elements --json --preview
     npm run sim -- my-fixture.json commands.json --seed 7
     npm run sim -- --import ~/.cache/libregloom/gh2e --scenario 1 commands.json
+    npm run sim -- zoo/difficult-and-hazardous --plan hound-1 --rules fh --action '{"move":3,"attack":2}'
 
 The first argument is a bundled fixture (`<id>`, `zoo/<id>`, `salt-vault`) or
 a fixture file; the second is a JSON list of engine actions, each bare (played

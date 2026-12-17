@@ -49,10 +49,12 @@ function importedCard(card: Card, id: number): ImportedCard {
  * numbered in deck order, then the fixture's own cards.
  */
 export function fixtureContent(fixture: Fixture, deck: Card[]): Content {
-  const { tiles } = validateFixture(fixture, deck);
+  const { tiles: allTiles } = validateFixture(fixture, deck);
+  const tiles = allTiles.filter(t => t.terrain !== 'wall');
   const allCards = [...deck, ...(fixture.cards ?? []).filter(c => !deck.some(d => d.id === c.id))];
   const cardId = new Map(allCards.map((c, i) => [c.id, i + 1]));
   const cards = new Map(allCards.map((c, i) => [i + 1, importedCard(c, i + 1)]));
+  // Wall hexes and icy terrain exist for the monster AI; the play table has no such terrain, so a wall hex is no floor and ice is plain floor.
   const byKey = new Map(tiles.map(t => [hexKey(t), t]));
   const hidden = fixture.hidden ?? [];
 

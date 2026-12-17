@@ -59,8 +59,10 @@ push and pull end hexes, area patterns with rotation, line of sight and
 initiative ties. A fixture's `focus` picks the helper its table previews
 (`previewFocus`); push and pull end hexes confirm as one forced `move`.
 
-Not automated, and left to rulings: monster AI and focus, ties between monster
-sets, hazardous terrain damage, and card effects on other figures.
+Monster AI is a pure module (`src/engine/monster-ai.ts`, see below). It is not
+yet run by the table: monster turns are still played by hand. Left to rulings:
+ties between monster sets, hazardous terrain damage, and card effects on other
+figures.
 
 ## Fixture format
 
@@ -81,6 +83,8 @@ character with an optional room letter prefix (default `A`):
 | `\|` | closed door (it joins its room and every room beside it) |
 | `$` | one coin; `$3` is a stack of three |
 | `-` | no hex |
+| `*` | icy terrain (monster AI only; the table treats it as floor) |
+| `=` | wall hex: blocks movement and sight (monster AI only; not a floor on the table) |
 
 Rooms listed in `hidden` stay unrevealed until a door into them opens.
 
@@ -107,3 +111,45 @@ that were opened save as floor.
 
 All zoo content is original. Do not add text, art or data from any
 published game.
+
+### Thin walls and monster-AI cases
+
+`walls` lists thin walls: `{ "at": [column, row], "edge": 0 }` puts a wall on one
+edge of that hex, numbered as `neighbors` in `src/engine/geometry.ts` (0 east,
+1 north-east, 2 north-west, 3 west, 4 south-west, 5 south-east). A wall blocks
+movement and sight across the edge; the play table does not read it yet.
+
+`ai` marks a monster-AI case: `figure` (the monster that acts), `action` (what
+its card says: `move`, `mode` of `walk`, `jump`, `fly` or `teleport`, `flying`,
+`attack`, `range`, `targets` as a number or `all`, `aoe` as relative hexes,
+relative to the attacker for a melee pattern and a free-standing shape for a
+ranged one), `outside` (`wall`, the default, makes hexes beyond the map block
+sight like a table's edge; `open` does not) and `expect`, the plans the rules
+allow per rule set (`gh`, `jotl`, `gh2e`, `fh`) as a destination `[column, row]`
+and the figures attacked. A figure's `muddle`, `stun`, `immobilize` and
+`disarm` conditions apply. Cases are checked by `tests/engine/monster-ai.test.ts`.
+
+## Monster AI
+
+```ts
+planMonster(scene, figureId, action, rules = 'gh', conditions = []): MonsterPlan
+```
+
+`scene` comes from `sceneFromFixture(fixture)` or, for a play-engine table,
+`sceneFromBoard(boardOf(content, state), figureId)`. The plan holds the focus
+(`focus.ids`, and `focus.tie` when the rules leave the pick to the players), every
+equally valid `options` entry (destination, path, cost, traps, attacked
+figures, area hexes) and `choices`: the kinds of choice the players make
+(`focus`, `destination`, `targets`). An empty `choices` means the turn can run
+on its own. Rule flags per edition are data in `monsterRules`: `gh` (also used
+for Digital imports), `jotl`, `fh`, and `gh2e`, which follows the Frosthaven
+rulings (FAQ 5.1, 5.7, 5.8) because there is no separate oracle for it.
+
+`npm run sim -- <fixture> --plan <figure> [--rules fh] [--action '{"move":3}']`
+prints a plan. `npm run ai-oracle` runs the 182 converted scenarios
+(`tests/engine/monster-ai/`, from AluminumAngel/gloom, MIT) and prints pass
+counts per rule set.
+
+Not yet covered: push and pull by monsters, summons, heals, spawns, objectives,
+elevation, and the choice among equal-cost paths to one destination (the plan
+lists one shortest path).

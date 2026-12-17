@@ -5,7 +5,9 @@
 // optionally prefixed with a room letter (default room A):
 //   .  floor     #  obstacle   ^  trap        ~  hazardous
 //   :  difficult |  closed door $  one coin    -  no hex (wall)
+//   *  icy       =  wall hex (blocks movement and sight)
 // A coin token may carry a count: $3 is three coins on the hex.
+// Thin walls between two hexes go in `walls`; monster-AI cases go in `ai`.
 // This module has no DOM, three.js or network dependencies.
 import type { Hex } from '../hex';
 
@@ -15,7 +17,7 @@ export type FixtureCondition = typeof fixtureConditions[number];
 export const fixtureElements = ['fire', 'ice', 'air', 'earth', 'light', 'dark'] as const;
 export type ElementName = typeof fixtureElements[number];
 export type ElementState = 'inert' | 'waning' | 'strong';
-export type Terrain = 'obstacle' | 'trap' | 'hazardous' | 'difficult';
+export type Terrain = 'obstacle' | 'trap' | 'hazardous' | 'difficult' | 'icy' | 'wall';
 export type Tile = Hex & { room: string; terrain?: Terrain; door?: 'closed' | 'open'; loot?: number };
 export type Kind = 'hero' | 'monster' | 'summon';
 
@@ -36,6 +38,37 @@ export type Objective = { id: string; label: string; progress: number; target: n
 export type Tool = 'move' | 'jump' | 'fly' | 'push' | 'pull' | 'aoe' | 'attack' | 'measure';
 /** What the table previews on load: a figure, a card half and the rule helper to show. */
 export type Focus = { figure?: string; card?: string; half?: 'top' | 'bottom'; tool?: Tool; anchor?: [number, number]; target?: string };
+/** A monster's ability-card action as the AI reads it. */
+export type MonsterAction = {
+  move?: number;
+  /** How the move works: a walk (default), a jump over figures and obstacles, flying, or a teleport. */
+  mode?: 'walk' | 'jump' | 'fly' | 'teleport';
+  /** A flying monster that jumps or teleports still lands on obstacles and traps without harm. */
+  flying?: boolean;
+  /** An attack's strength; absent means the action has no attack. */
+  attack?: number;
+  /** Range 0 or absent is a melee attack. */
+  range?: number;
+  /** How many targets: a number, or `all`. Default 1. */
+  targets?: number | 'all';
+  /** Area pattern: relative hexes. Melee patterns are relative to the attacker; ranged ones are a shape that can be placed and turned freely. */
+  aoe?: AreaPattern;
+};
+export type AiRuleSetId = 'gh' | 'jotl' | 'gh2e' | 'fh';
+/** A monster-AI case: which figure acts, what its card says, and the plans the rules allow. */
+export type AiCase = {
+  figure: string;
+  action: MonsterAction;
+  /** `open` (default for converted cases): board hexes that are missing do not block sight. `wall`: they do, as at a real table. */
+  outside?: 'open' | 'wall';
+  /** Every plan the rules allow per rule set: a destination hex (column, row) and the figures attacked. */
+  expect?: Partial<Record<AiRuleSetId, { move: [number, number]; attacks: string[] }[]>>;
+  /** Where the case comes from, for attribution. */
+  source?: string;
+  /** Why a case cannot run yet. */
+  skipped?: string[];
+};
+export type ThinWall = { at: [number, number]; edge: number };
 export type FixtureInfo = { id: string; title: string; category: string; look: string };
 
 export type FixtureFigure = {
@@ -60,6 +93,10 @@ export type Fixture = {
   elements?: Partial<Record<ElementName, ElementState>>;
   objectives?: Objective[];
   focus?: Focus;
+  /** Thin walls: the hex's edge `edge` (0..5, in the order of `neighbors` in geometry.ts: east, north-east, north-west, west, south-west, south-east) has a wall that blocks movement and sight. */
+  walls?: ThinWall[];
+  /** A monster-AI case, run by tests/engine/monster-ai.test.ts and `npm run sim -- <fixture> --plan <figure>`. */
+  ai?: AiCase;
   cards?: Card[];
   /** Win condition for the table: "kill all enemies" (the default) or none. */
   win?: string[];
@@ -79,7 +116,7 @@ export function parseMap(rows: string[]): Tile[] {
   rows.forEach((row, r) => {
     if (typeof row !== 'string') throw Error('Map rows are strings.');
     row.trim().split(/\s+/).forEach((token, col) => {
-      const match = /^([A-Z])?([.#^~:|$-])([1-9]\d?)?$/.exec(token);
+      const match = /^([A-Z])?([.#^~:|$*=-])([1-9]\d?)?$/.exec(token);
       if (!match || (match[3] && match[2] !== '$')) throw Error(`Unknown map token "${token}" in row ${r}.`);
       const [, room = 'A', mark, count] = match;
       if (mark === '-') return;
@@ -88,6 +125,8 @@ export function parseMap(rows: string[]): Tile[] {
       if (mark === '^') tile.terrain = 'trap';
       if (mark === '~') tile.terrain = 'hazardous';
       if (mark === ':') tile.terrain = 'difficult';
+      if (mark === '*') tile.terrain = 'icy';
+      if (mark === '=') tile.terrain = 'wall';
       if (mark === '|') tile.door = 'closed';
       if (mark === '$') tile.loot = Number(count ?? 1);
       tiles.push(tile);
@@ -105,7 +144,7 @@ export function writeMap(tiles: Tile[]): string[] {
     const [col, row] = hexToOffset(tile);
     if (col < 0 || row < 0) throw Error('Saving needs a map with non-negative offset coordinates.');
     const mark = tile.door === 'closed' ? '|' : tile.terrain === 'obstacle' ? '#' : tile.terrain === 'trap' ? '^'
-      : tile.terrain === 'hazardous' ? '~' : tile.terrain === 'difficult' ? ':' : tile.loot ? (tile.loot > 1 ? `$${tile.loot}` : '$') : '.';
+      : tile.terrain === 'hazardous' ? '~' : tile.terrain === 'difficult' ? ':' : tile.terrain === 'icy' ? '*' : tile.terrain === 'wall' ? '=' : tile.loot ? (tile.loot > 1 ? `$${tile.loot}` : '$') : '.';
     if (!rows.has(row)) rows.set(row, new Map());
     rows.get(row)!.set(col, tile.room === 'A' ? mark : tile.room + mark);
     width = Math.max(width, col + 1);
