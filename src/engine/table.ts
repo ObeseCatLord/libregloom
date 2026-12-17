@@ -9,6 +9,7 @@ import type { ImportedCard, ImportedClass, ImportedMonsterClass, ImportedProp, I
 import type { HalfEffect, ImportedSummon } from '../import/ghs';
 import type { Content, MonsterCard } from '../play/content';
 import { BASE_DECK, createRules, shuffle, type Condition, type Element, type Figure, type Hero, type Journal, type PlayState } from '../play/rules';
+import { previewFocus } from './geometry';
 import { hexToOffset, offsetToHex, validateFixture, writeMap, type Card, type CardHalfSpec, type Fixture, type FixtureFigure, type Tile } from './fixture';
 
 const near: Hex[] = [{ q: 1, r: 0 }, { q: 1, r: -1 }, { q: 0, r: -1 }, { q: -1, r: 0 }, { q: -1, r: 1 }, { q: 0, r: 1 }];
@@ -78,7 +79,7 @@ export function fixtureContent(fixture: Fixture, deck: Card[]): Content {
   const groups = [...new Set(monsters.map(groupOf))];
   const monsterCards = new Map<number, MonsterCard>();
   const monsterClasses = new Map<string, ImportedMonsterClass>();
-  const level = (f: FixtureFigure | undefined) => ({ Health: f?.maxHp ?? f?.hp ?? 1, Shield: f?.shield ?? 0, Retaliate: f?.retaliate ?? 0, Flying: Boolean(f?.flying) });
+  const level = (f: FixtureFigure | undefined) => ({ Health: f?.maxHp ?? f?.hp ?? 1, Move: f?.move ?? 0, Attack: f?.attack ?? 0, Range: f?.range ?? 0, Shield: f?.shield ?? 0, Retaliate: f?.retaliate ?? 0, Flying: Boolean(f?.flying) });
   groups.forEach((g, i) => {
     const members = monsters.filter(f => groupOf(f) === g);
     const normal = members.find(f => !f.elite);
@@ -175,10 +176,12 @@ export function fixtureContent(fixture: Fixture, deck: Card[]): Content {
     return state;
   }
 
-  return {
+  const content: Content = {
     scenario, classes, cards, monsters: monsterClasses, monsterCards, party: null, ruleset: 'gh', modernRules: false, summons, items: new Map(), story: null,
-    fixture: { info: { id: fixture.id, title: fixture.title, category: fixture.category, look: fixture.look }, focus: fixture.focus, tiles, counters, initial },
+    fixture: { info: { id: fixture.id, title: fixture.title, category: fixture.category, look: fixture.look }, focus: fixture.focus, tiles, counters, initial,
+      preview: state => (fixture.focus?.tool ? previewFocus(content, state, fixture.focus) : null) },
   };
+  return content;
 }
 
 function zoneCards(fixture: Fixture, hero: string) {

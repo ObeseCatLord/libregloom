@@ -1,40 +1,66 @@
-# Rules zoo and the sandbox table
+# Rules zoo, fixtures and the headless engine
 
-`?fixture=<name>` opens the sandbox table instead of the Salt Vault. It is a
-normal hosted session (journal, game log, host rollback, seat links), but its
-state is a free-form board that GM edits can change directly.
+A fixture is a whole starting board in a small hand-written JSON format. It
+loads into the play engine (`src/play/rules.ts`) as a table's initial state
+(`src/engine/table.ts`), so fixtures, imported scenarios and the Salt Vault run
+on the same reducer, journal, game log and rollback. Nothing in `src/engine`,
+`src/play/rules.ts` or `src/content` touches the DOM, three.js or the network.
+
+## Where fixtures open
+
+- Browser: `play.html?fixture=<name>` shows a lobby (**Host this table**,
+  optionally online); add `&host=1` to host locally at once. Old links
+  (`/?fixture=...`, `/?encounter=1`) redirect there.
+- Node: `npm run sim -- <name|file.json> [commands.json] [--json] [--preview]`,
+  and the tests in `tests/engine` (`npm test`).
 
 Names:
 
-- `zoo/<id>`: a bundled fixture from `src/content/zoo/fixtures.ts`. The
-  [zoo index](../zoo.html) lists them with what to look at.
-- `local/<name>`: a fixture saved from the table with *Save as fixture*. It
-  lives in this browser's localStorage under `libregloom-fixture:<name>`.
-- `salt-vault`: the Salt Vault room and starting figures, for trying GM edits
-  on the room the encounter uses.
+- `zoo/<id>` (or just `<id>` in the CLI): a bundled fixture from
+  `src/content/zoo/fixtures.ts`. The [zoo index](../zoo.html) lists them with
+  what to look at.
+- `salt-vault`: the original encounter (`src/content/zoo/index.ts`).
+- `local/<name>` (browser only): a fixture saved from a table with *Save as
+  fixture*, in this browser's localStorage under `libregloom-fixture:<name>`.
 
-`?labels=chips|pips|compact` picks one of three figure label styles while the
-choice is open.
+The journal carries the whole fixture in its setup, so a table replays even if
+the bundled fixture changes later.
 
-## GM mode
+## Commands, rulings and GM edits
 
-The checkbox in the sidebar sends a `sandbox-gm` command, so turning it on
-or off is a log entry. With it on, every edit is allowed and logged with a
-`GM:` prefix: place, remove or move any figure, HP, conditions, elite,
-initiative, shield and retaliate, card zones and uses, elements, objectives,
-doors and loot. Without it, a seat acts for its own character and summons,
-the host also runs unclaimed characters, and anyone may change elements and
-doors.
+A command script for the CLI is a JSON list of engine actions (`Action` in
+`src/play/rules.ts`), each bare (played by seat 0, the host, who may act for
+anyone) or `{ "seat": 1, "action": { ... } }`. The common ones:
 
-Rule helpers preview an action before it is confirmed: move, jump and fly
-reach (difficult terrain costs 2, traps and hazards are noted), push and pull
-end hexes, single and multi-target attacks with range and line of sight, AoE
-patterns with rotation, and a measure tool that draws the sight line. A
-confirmed preview becomes one `sandbox-edit` command.
+| Action | Example |
+|---|---|
+| choose cards | `{ "type": "plan", "hero": "rope", "plan": { "cards": [1, 2], "lead": 1 } }` (card ids are deck order, from 1) |
+| play a half | `{ "type": "use", "card": 2, "half": "top" }` |
+| move | `{ "type": "move", "figure": "rope", "hex": { "q": 3, "r": 2 } }` |
+| push or pull | `{ "type": "move", "figure": "hound-1", "hex": {...}, "forced": "push", "path": [start, ..., end], "reason": "Shoulder Check" }`; traps on the path spring |
+| attack | `{ "type": "attack", "attacker": "rope", "target": "hound-1", "value": 3 }` (draws a modifier) |
+| condition | `{ "type": "condition", "figure": "hound-1", "condition": "stun", "on": true }` |
+| element | `{ "type": "element", "element": "fire", "level": 2 }` |
+| end a turn | `{ "type": "end-turn" }` |
+| undo | `{ "type": "rollback", "to": 3 }` (host only) |
+| GM edit | `{ "type": "gm", "edit": { "kind": "hp", "figure": "monk", "hp": 4 }, "reason": "why" }` |
 
-Not automated, and left to a ruling through GM edits: monster AI and focus,
-attack modifier decks, ties between monster sets, scenario rules and
-special conditions beyond the eight basic ones.
+GM edit kinds: `hp` (and `maxHp`), `place` (a monster, summon or objective at a
+hex), `remove`, `revive`, `teleport` (no traps), `elite`, `initiative` (a monster
+group's, or `null` for its ability card), `terrain` (`obstacle`, `trap`,
+`hazardous`, `difficult` or `null`), `door` (open or closed), `coins`, `uses`
+(on an active card), `counter` (a fixture objective), `round` and `end-round`.
+Each is logged as `GM: ...` with `(ruling by seat N: reason)`, and undone by
+restoring an earlier revision like any other command.
+
+Rule helpers in `src/engine/geometry.ts` read any table: movement reach for
+walk, jump and fly (difficult terrain costs 2; traps and hazards are noted),
+push and pull end hexes, area patterns with rotation, line of sight and
+initiative ties. A fixture's `focus` picks the helper its table previews
+(`previewFocus`); push and pull end hexes confirm as one forced `move`.
+
+Not automated, and left to rulings: monster AI and focus, ties between monster
+sets, hazardous terrain damage, and card effects on other figures.
 
 ## Fixture format
 
@@ -52,20 +78,29 @@ character with an optional room letter prefix (default `A`):
 | `^` | trap (damage from `trapDamage`, default 3) |
 | `~` | hazardous terrain |
 | `:` | difficult terrain |
-| `\|` | closed door |
+| `\|` | closed door (it joins its room and every room beside it) |
 | `$` | one coin |
 | `-` | no hex |
 
 Rooms listed in `hidden` stay unrevealed until a door into them opens.
 
 Figures give `at: [column, row]` in the same offset coordinates, plus `id`,
-`name`, `kind` (`hero`, `monster`, `summon`), `hp` and optional `seat`,
-`owner`, `group`, `standee`, `elite`, `flying`, `initiative`, `conditions`,
-`shield`, `retaliate` and `look` (a model name). `hands` maps a hero id to
-`hand`, `active`, `discard` and `lost` card ids from the zoo deck
-(`src/content/zoo/deck.json`) or from the fixture's own `cards`. `elements`,
-`objectives`, `round` and `focus` (the figure, card half and tool to preview
-on load) are optional.
+`name`, `kind` (`hero`, `monster`, `summon`), `hp` and optional `maxHp`,
+`seat`, `owner` (a summon's hero), `group` and `standee` (monsters; the group
+defaults to the name without its number), `elite`, `flying`, `initiative` (a
+monster group's; characters take theirs from the cards they choose),
+`conditions`, `shield`, `retaliate`, `move`, `attack`, `range` and `look` (a
+model name). A monster group's first normal and first elite figure set the
+group's stats (shield and retaliate included); a character's shield and
+retaliate last for the round, and what an active persistent card already gives
+is not counted twice. At most four characters; characters without a `seat` take
+the next free one.
+
+`hands` maps a hero id to `hand`, `active` (`{ card, half, uses }`), `discard`
+and `lost` card ids from the zoo deck (`src/content/zoo/deck.json`) or from the
+fixture's own `cards`. `elements` (`strong` or `waning`), `objectives`
+(progress counters), `round`, `win` (`["Kill all enemies"]`) and `focus` (the
+figure, card half, tool and target to preview on load) are optional.
 
 Saving a table writes the same format. Two things do not round-trip: a stack
 of more than one coin on a hex, and doors that were opened (they save as

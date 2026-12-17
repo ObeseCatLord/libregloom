@@ -41,6 +41,8 @@ export type FixtureFigure = {
   id: string; name: string; kind: Kind; at: [number, number]; hp: number; maxHp?: number; conditions?: FixtureCondition[];
   seat?: number; owner?: string; group?: string; standee?: number; elite?: boolean; boss?: boolean;
   initiative?: number; shield?: number; retaliate?: number; flying?: boolean; look?: string;
+  /** Monster stats for the group's ability text (a monster's move, attack and range). */
+  move?: number; attack?: number; range?: number;
 };
 export type Fixture = {
   schema: 1;

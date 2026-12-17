@@ -49,7 +49,7 @@ export interface Content {
   /** Where book page images are served (dev server). */
   edition?: string;
   /** A fixture table: its starting state replaces the scenario setup (src/engine/table.ts). */
-  fixture?: { info: FixtureInfo; focus?: Focus; tiles: Tile[]; counters: Objective[]; initial(seed: number): PlayState };
+  fixture?: { info: FixtureInfo; focus?: Focus; tiles: Tile[]; counters: Objective[]; initial(seed: number): PlayState; preview?(state: PlayState): unknown };
 }
 
 /** A book page image; `crop` is the box (of a pw × ph page) holding just the part meant. */

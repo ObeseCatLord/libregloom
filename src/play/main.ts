@@ -12,6 +12,10 @@ import { EDITIONS, currentEdition, editionName, importBase, importCommand } from
 import type { ImportedCard, ImportedClass } from '../import/digital';
 import { ELEMENT_SVG, heroCrestSvg } from '../ui/crests';
 import { formatAbilityRow } from '../ui-tokens';
+import { findFixture, fixtureName, saveFixture, savedFixtures, zooDeck } from '../debug/zoo';
+import { fixtureContent, fixtureJournal, toFixture } from '../engine/table';
+import type { Content } from './content';
+import type { PlayState } from './rules';
 import '../style.css';
 import './play.css';
 
@@ -85,10 +89,41 @@ const ui = {
 
 // ---- boot ---------------------------------------------------------------------
 
+/** The host's own table, for saving it as a fixture. */
+let hosted: { content: Content; history: PlayState[] } | null = null;
+
 const params = new URLSearchParams(location.hash.slice(1));
+const fixtureParam = new URLSearchParams(location.search).get('fixture');
 if (params.get('host')) void bootHost(params.get('host')!);
 else if (params.get('seat')) bootGuest(params.get('seat')!);
+else if (fixtureParam) fixtureLobby(fixtureParam);
 else void lobby();
+
+/** A fixture (the rules zoo, the Salt Vault or one saved in this browser) hosted on this table. */
+function fixtureLobby(name: string) {
+  const panel = $('#lobby');
+  panel.hidden = false;
+  stage.dataset.ready = 'lobby';
+  const fixture = findFixture(name);
+  if (!fixture) { $('#title').textContent = 'Unknown fixture'; panel.replaceChildren(h('p', { textContent: `No fixture named ${name}. See the rules zoo for the list.` })); return; }
+  $('#title').textContent = fixture.title;
+  const online = h('input', { type: 'checkbox', id: 'online' });
+  const host = () => {
+    const code = tableCode(online.checked);
+    const journal = fixtureJournal(fixture, crypto.getRandomValues(new Uint32Array(1))[0]);
+    localStorage.setItem(playKey(roomOf(code)), JSON.stringify(journal));
+    location.hash = `host=${code}`;
+    location.reload();
+  };
+  panel.replaceChildren(
+    h('div', { className: 'insp-eyebrow', textContent: fixture.category }),
+    h('h2', { textContent: fixture.title }),
+    h('p', { className: 'help', textContent: fixture.look }),
+    h('label', { className: 'check' }, online, ' Online (friends on other networks)'),
+    button('Host this table', host, { className: 'primary' }),
+  );
+  if (new URLSearchParams(location.search).has('host')) host();
+}
 
 async function lobby() {
   const panel = $('#lobby');
@@ -160,10 +195,11 @@ async function bootHost(code: string) {
   // The table keeps the edition it was set up with, whatever the lobby shows now.
   if (journal.setup.edition) get = browserFetch(importBase(journal.setup.edition));
   hostEdition = journal.setup.edition ?? edition;
-  const content = await loadContent(get, journal.setup.scenario);
+  const content = journal.setup.fixture ? fixtureContent(journal.setup.fixture, zooDeck) : await loadContent(get, journal.setup.scenario);
   const rules = createRules(content);
   const history = rules.replay(journal);
-  const table = hostTable(code, { seats: journal.setup.members.length, apply: rules.apply, view: rules.view }, history, journal, render,
+  hosted = { content, history };
+  const table = hostTable(code, { seats: journal.setup.fixture ? history[0].players : journal.setup.members.length, apply: rules.apply, view: rules.view }, history, journal, render,
     identity => { hostIdentity = identity; if (view) show(view); });
   submit = action => table.submit(action);
   Object.assign(window, { playHost: { journal: () => JSON.parse(localStorage.getItem(playKey(roomOf(code)))!) } });
@@ -289,6 +325,7 @@ function show(v: PlayView) {
   showParty(v);
   showTray(v);
   showLog(v);
+  showFixture(v);
 
   const actor = figureById(v, ui.actor);
   const budget = actor && onTurn(v, actor) ? moveBudget(v, actor) : 0;
@@ -530,6 +567,10 @@ function showInspect(v: PlayView) {
       prop.kind === 'door' && !prop.open ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' }), { className: 'primary' }) : null,
       prop.kind === 'trap' && figureById(v, ui.actor) ? button(`Spring trap on ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'trap', figure: ui.actor!, prop: prop.id }), { className: 'primary' }) : null,
       (prop.kind === 'loot' || prop.kind === 'chest') && figureById(v, ui.actor)?.kind === 'hero' ? button(`Loot with ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'loot', figure: ui.actor!, prop: prop.id, reason: 'looted by hand' }), { className: 'primary' }) : null,
+      h('div', { className: 'gm-tools' }, h('div', { className: 'section-micro-label', textContent: 'GM' }),
+        ['obstacle', 'trap', 'hazard', 'difficult'].includes(prop.kind) ? button(`Remove ${prop.kind}`, () => submit({ type: 'gm', edit: { kind: 'terrain', hex: prop.hex, terrain: null } })) : null,
+        prop.kind === 'door' && prop.open ? button('Close door', () => submit({ type: 'gm', edit: { kind: 'door', hex: prop.hex, open: false } })) : null,
+        prop.kind === 'loot' ? button('Remove coins', () => submit({ type: 'gm', edit: { kind: 'coins', hex: prop.hex, coins: 0 } })) : null),
     ));
     return;
   }
@@ -608,6 +649,7 @@ function showInspect(v: PlayView) {
         button('Curse', () => submit({ type: 'modifier-card', figure: f.id, card: 'curse' }), { className: 'cond-toggle curse', aria: { label: `Curse ${f.label}` } })),
     ),
     summonButtons(v, f),
+    gmFigure(v, f),
     itemList(v, f),
     f.notes?.length ? h('p', { className: 'help', textContent: f.notes.join(' · ') }) : null,
     attackForm(),
@@ -821,6 +863,70 @@ function showLog(v: PlayView) {
   $('#log-tools').replaceChildren(previous ? (isHost
     ? button('Undo last', () => submit({ type: 'rollback', to: previous.revision }), { title: `Restore revision ${previous.revision}` })
     : button('Ask to undo last', () => submit({ type: 'propose', to: previous.revision, text: 'undo the last action' }))) : '');
+}
+
+// ---- fixtures and GM edits -------------------------------------------------------
+
+/** GM edits for a figure: set HP, toggle elite, take it off the board. Each is a logged ruling. */
+function gmFigure(v: PlayView, f: FigureView) {
+  const hp = h('input', { type: 'number', min: '0', value: String(f.hp), aria: { label: `${f.label} HP` } } as Partial<HTMLInputElement>);
+  return h('details', { className: 'gm-tools', open: Boolean(v.fixture) }, h('summary', { textContent: 'GM' }),
+    h('div', { className: 'row' }, hp,
+      button('Set HP', () => submit({ type: 'gm', edit: { kind: 'hp', figure: f.id, hp: Number(hp.value) || 0 } }), { aria: { label: `Set ${f.label} HP` } }),
+      f.kind === 'monster' ? button(f.elite ? 'Make normal' : 'Make elite', () => submit({ type: 'gm', edit: { kind: 'elite', figure: f.id, elite: !f.elite } })) : null,
+      button('Remove', () => submit({ type: 'gm', edit: { kind: 'remove', figure: f.id } }), { aria: { label: `Remove ${f.label}` } })));
+}
+
+const at = (hex: Hex) => `(${hex.q}, ${hex.r})`;
+/** The fixture panel: what to look at, the focus preview (forced-movement ends confirm as one command), counters and saving. */
+function showFixture(v: PlayView) {
+  const panel = $('#zoo-panel');
+  const fx = v.fixture;
+  panel.hidden = !fx;
+  if (!fx) return;
+  const p = fx.preview;
+  let preview: HTMLElement | null = null;
+  if (p) {
+    const lines: Child[] = [];
+    if (p.tool === 'push' || p.tool === 'pull') {
+      lines.push(h('p', { textContent: `${p.tool === 'push' ? 'Push' : 'Pull'} ${p.amount} on ${p.target ? figureById(v, p.target)?.label ?? p.target : 'a target'}: ${p.options.length} possible end${p.options.length === 1 ? '' : 's'}.` }),
+        ...p.options.map(o => button(`${p.tool === 'push' ? 'Push' : 'Pull'} to ${at(o.hex)}${o.notes.length ? ` · ${o.notes.join('; ')}` : ''}`,
+          () => submit({ type: 'move', figure: p.target!, hex: o.hex, forced: p.tool as 'push' | 'pull', path: o.path, reason: `${p.tool} ${p.amount} by ${figureById(v, p.figure)?.label ?? p.figure}` }),
+          { className: 'preview-option', aria: { label: `Confirm ${p.tool} to ${at(o.hex)}` } })));
+    } else if (p.tool === 'move' || p.tool === 'jump' || p.tool === 'fly') {
+      lines.push(h('p', { textContent: `${p.tool === 'move' ? 'Move' : p.tool === 'jump' ? 'Jump' : 'Fly'} ${p.budget}: ${p.options.length} destination${p.options.length === 1 ? '' : 's'}.` }),
+        ...[...new Set(p.options.flatMap(o => o.notes))].map(n => h('p', { className: 'help', textContent: n })));
+    } else if (p.tool === 'attack') {
+      lines.push(h('p', { textContent: `Range ${p.range}: ${p.targets.map(t => `${figureById(v, t.id)?.label ?? t.id} (${t.distance})`).join(', ') || 'no legal target'}.` }));
+    } else if (p.tool === 'aoe') {
+      lines.push(h('p', { textContent: `Area of ${p.hexes.length} hexes hits ${p.targets.map(t => figureById(v, t)?.label ?? t).join(', ') || 'nobody'}.` }));
+    } else if (p.tool === 'measure') {
+      lines.push(...p.sights.map(x => h('p', { className: x.sight ? 'sight-clear' : 'sight-blocked', textContent: `${figureById(v, x.id)?.label ?? x.id}: range ${x.distance}, ${x.sight ? 'in sight' : 'no line of sight'}` })));
+    }
+    preview = h('section', { id: 'zoo-preview', aria: { label: 'Rule preview' } }, h('div', { className: 'section-micro-label', textContent: `Preview · ${p.tool}` }), ...nodes(...lines));
+  }
+  const name = h('input', { id: 'zoo-save-name', placeholder: 'name', aria: { label: 'Fixture name' } });
+  const saved = h('p', { id: 'zoo-saved', className: 'help', textContent: savedFixtures().map(n => `local/${n}`).join(' · ') });
+  const save = isHost && hosted ? h('details', { className: 'zoo-save' }, h('summary', { textContent: 'Save as fixture' }), name,
+    button('Save in this browser', () => {
+      try {
+        if (!fixtureName(name.value)) throw Error('Use lowercase letters, digits and dashes.');
+        saveFixture(name.value, toFixture(hosted!.content, hosted!.history.at(-1)!, name.value, name.value, zooDeck));
+        saved.textContent = savedFixtures().map(n => `local/${n}`).join(' · ');
+        $('#message').textContent = `Saved as local/${name.value}. Open it with ?fixture=local/${name.value}.`;
+      } catch (error) { $('#message').textContent = (error as Error).message; }
+    }), saved) : null;
+  panel.replaceChildren(...nodes(
+    h('div', { className: 'insp-eyebrow', textContent: `Fixture · ${fx.category}` }),
+    h('h2', { id: 'zoo-title', textContent: fx.title }),
+    h('p', { id: 'zoo-look', textContent: fx.look }),
+    preview,
+    ...v.counters.map(c => h('p', { className: 'counter', textContent: `${c.label}: ${c.progress}/${c.target}` },
+      button('+1', () => submit({ type: 'gm', edit: { kind: 'counter', id: c.id, progress: c.progress + 1 } }), { aria: { label: `${c.label} +1` } }))),
+    h('details', { className: 'gm-tools' }, h('summary', { textContent: 'GM: round' }),
+      button('End round', () => submit({ type: 'gm', edit: { kind: 'end-round' } }))),
+    save,
+  ));
 }
 
 // ---- board input ---------------------------------------------------------------

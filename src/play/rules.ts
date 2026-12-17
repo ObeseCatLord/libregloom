@@ -1668,6 +1668,11 @@ export function createRules(content: Content) {
       elements: s.elements,
       monsterModifiers: { draw: s.monsterModifiers.draw.length, discard: s.monsterModifiers.discard, reshuffle: s.monsterModifiers.reshuffle, bless: s.monsterModifiers.draw.filter(c => c === 'bless').length, curse: s.monsterModifiers.draw.filter(c => c === 'curse').length },
       lastDraw: s.lastDraw, proposal: s.proposal,
+      /** Fixture tables: what the fixture is for, its focus preview, its counters, and the uses left on active cards. */
+      fixture: content.fixture ? { ...content.fixture.info, focus: content.fixture.focus ?? null, preview: content.fixture.preview?.(s) as import('../engine/geometry').Preview | null ?? null } : null,
+      counters: s.counters ?? [],
+      uses: Object.fromEntries(s.heroes.map(h => [h.id, h.uses ?? {}])),
+      initiatives: s.initiatives ?? {},
       log: history.map((h, i) => ({ revision: i, text: h.event ?? '', active: active.has(i) })),
     };
   }

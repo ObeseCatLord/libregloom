@@ -46,8 +46,8 @@ export function saltVaultFixture(): Fixture {
       { id: 'warden', name: 'Salt Warden', kind: 'hero', seat: 0, at: warden, hp: 9, look: 'knight' },
       { id: 'adept', name: 'Lantern Adept', kind: 'hero', seat: 1, at: adept, hp: 8, look: 'mage' },
       { id: 'runner', name: 'Tide Runner', kind: 'hero', seat: 2, at: runner, hp: 8, look: 'human' },
-      { id: 'sentinel', name: 'Vault Sentinel', kind: 'monster', group: 'Vault Sentinel', standee: 1, at: sentinel, hp: 5, initiative: 55, look: 'orc' },
-      { id: 'husk', name: 'Ash Husk', kind: 'monster', group: 'Ash Husk', standee: 1, at: husk, hp: 7, initiative: 55, look: 'skeleton' },
+      { id: 'sentinel', name: 'Vault Sentinel', kind: 'monster', group: 'Vault Sentinel', standee: 1, at: sentinel, hp: 5, initiative: 55, move: 1, attack: 2, look: 'orc' },
+      { id: 'husk', name: 'Ash Husk', kind: 'monster', group: 'Ash Husk', standee: 1, at: husk, hp: 7, initiative: 55, move: 1, attack: 2, look: 'skeleton' },
     ],
     hands: { warden: hand, adept: hand, runner: hand },
   };
