@@ -110,3 +110,28 @@ test('step mode runs one figure per click, and monsters by hand leave the old co
   await expect(page.locator('.standees')).toBeVisible();
   await expect(page.getByRole('button', { name: /^End Gravel Hound turn$/ })).toBeVisible();
 });
+
+// The monster ability fixtures: each plays its group's turn from a card written in the imports' keys.
+for (const [id, said] of [['monster-area', / acts \(/], ['monster-push-pull', /push/i], ['monster-ally-help', /strengthened/], ['monster-summon', /summon/i], ['monster-elements', /consumes fire/]] as const) {
+  test(`ability fixture ${id} plays its turn at the table`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await open(page, `zoo/${id}`, '&monsterDelay=0');
+    await toMonsters(page, `zoo/${id}`);
+    let shown = false;
+    for (let guard = 0; guard < 30; guard++) {
+      const v = (await viewOf(page))!;
+      if (v.log.some(l => /turn ends/.test(l.text)) && !v.monsters.turn?.pending) break;
+      if (v.monsters.turn?.pending) {
+        if (!shown) { await shot(page, `${id}-choice`); shown = true; }
+        await choose(page); continue;
+      }
+      await page.waitForTimeout(150);
+    }
+    const v = (await viewOf(page))!;
+    expect(v.log.some(l => /turn ends/.test(l.text)), v.log.map(l => l.text).slice(-6).join('\n')).toBe(true);
+    expect(v.log.map(l => l.text).some(t => said.test(t))).toBe(true);
+    await shot(page, `${id}-done`);
+    expect(errors).toEqual([]);
+  });
+}

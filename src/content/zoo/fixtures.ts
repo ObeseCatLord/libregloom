@@ -288,7 +288,7 @@ const monsterAbilities: Fixture[] = [
   cardTurn('monster-area', 'A monster area attack', 'The hound steps in and strikes a wedge of three hexes: the Ropewright and the Ember Scribe both stand in it, so each takes its own attack, with its own modifier draw. End a hero turn to watch it.',
     blank(8, 5), [rope([4, 2]), scribe([4, 3]), monk([7, 4]), hound(1, [1, 2], { move: 3, attack: 2, hp: 7, initiative: 5 })],
     { Abilities: { Move1: { Move: 3 }, Attack1: { Attack: 2, Range: 0, AreaEffect: '0,0,G|1,1,R|2,0,R|1,-1,R' } } }),
-  cardTurn('monster-push-pull', 'A monster pushes and pulls', 'The hound shoves the Ropewright two hexes, as far as a legal path allows; a hex behind a trap and a free hex tie, so the table picks where the push ends. A pull on the same card finishes after the push.',
+  cardTurn('monster-push-pull', 'A monster pushes and pulls', 'The hound shoves the Ropewright two hexes, as far as a legal path allows; where two paths are equally long the table picks where the push ends. The pull on the same card finishes after the push.',
     blank(8, 5), [rope([3, 2]), monk([6, 0]), hound(1, [2, 2], { move: 0, attack: 1, hp: 7, initiative: 5 })],
     { Abilities: { Attack1: { Attack: 1, Range: 0, Target: 1, Push: 2 }, Pull1: { Pull: 1, Range: 3, Target: -1, Filter: ['Enemy'] } } }),
   cardTurn('monster-ally-help', 'A monster heals and strengthens an ally', 'The crawler heals the hound, the ally missing the most hit points, then Strengthens an ally two hexes away; the hound and the wisp are equally near, so the one that acts first (the wisp) gets it. A true tie is the table’s choice.',
@@ -297,8 +297,8 @@ const monsterAbilities: Fixture[] = [
   cardTurn('monster-summon', 'A monster summons', 'The wisp calls a hound into an empty hex beside it, as close to the party as it can be. Several hexes equally near mean the table picks one. The summoned hound waits for the next round.',
     blank(8, 5), [wisp(1, [1, 2], { hp: 4, initiative: 5 }), rope([7, 2]), hound(1, [0, 4], { hp: 5, initiative: 80 })],
     { Abilities: { Summon1: { Summon: 'gravel-hound', Target: 1, TargetIsBase: true } } }),
-  cardTurn('monster-elements', 'A monster consumes an element', 'Fire is strong, so the hounds consume it once between them and every hound hits harder this turn; the second hound needs no element of its own. Without the element the same card is a plain attack.',
-    blank(8, 3), [hound(1, [1, 1], { hp: 5, initiative: 5 }), rope([2, 1]), hound(2, [3, 1], { hp: 5, initiative: 5 })],
+  cardTurn('monster-elements', 'A monster consumes an element', 'Fire is strong, so the hounds consume it once between them and every hound hits harder this turn; the second hound needs none of its own. Without the element the same card is a plain attack.',
+    blank(9, 3), [hound(1, [3, 1], { hp: 5, initiative: 5 }), rope([4, 1], { hp: 10 }), hound(2, [5, 1], { hp: 5, initiative: 5 })],
     { Abilities: { Attack1: { Attack: 2, Range: 0, Target: 1 } }, Consumes: { C1: { Elements: ['fire'], Abilities: { A: { Attack: 2, Add: true } } } } }, { elements: { fire: 'strong' } }),
 ];
 

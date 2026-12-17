@@ -88,6 +88,35 @@ Moves spring every trap on the route; attacks go through the ordinary attack
   `step` (one figure per click on Next figure) or `off`. A rollback during a monster turn
   holds the engine until the host resumes it. A journal without a mode (a table
   saved before monster turns) never runs them.
+- **Ability cards beyond move and attack.** `src/engine/card-read.ts` is the one reader of a
+  monster ability card (the engine and `npm run ai-coverage` both use it); what it cannot run
+  stays "resolve by hand". The driver works each effect out and the reducer checks it, as a
+  journaled `{type:'monster', step:{kind:'extra'}}` step. Where the rules leave a choice, the
+  turn pauses on a pending `effect` with the options listed.
+  - *Area attacks.* Digital `AreaEffect` (`x,y,G|x,y,R`, doubled-width) and Secretariat
+    `ActionHex` (`(x,y,active|target)`, odd-r) both become the solver's pattern; a pattern
+    with the attacker's hex is a melee area (range 0), one without is placed within range.
+    Each hit is an ordinary attack with its own modifier draw.
+  - *Push and pull.* The target moves the greatest distance a legal path allows (GH2E/FH FAQ
+    5.8: the path must give the maximum, unlike the first edition); equal ends are a pick, the
+    options listing each hex and any trap on its path. A push goes before a pull on the same
+    card (the rules do not order them; the order is assumed). Only the pushed target needs
+    line of sight, not each hex it crosses (FAQ 5.1).
+  - *Heals and positive conditions on allies.* The heal goes to the ally in range with the
+    most missing hit points; a positive condition to the closest ally that lacks it, then the
+    one that acts first, then a pick (Frosthaven rulebook p. 43). Shield and retaliate on
+    allies are applied to every ally in range.
+  - *Summons.* The new standee goes in an empty hex (no overlay tile, no figure; FAQ 5.1) next
+    to the summoner, as close to an enemy as possible; a tie is a pick. A summon of the same
+    class does not act this turn; a class that has no turn yet joins the round by its ability
+    card, as a room's monsters do when revealed.
+  - *Elements.* A consume applies its bonus (attack, range, target, push, pull, pierce,
+    conditions, self heal) when the element is strong or waning, once for the whole group,
+    when the first figure acts. An infuse happens after the group's turn only if a figure
+    acted (the FAQ: any monster performing any ability). Wild and "any" consumes stay by hand.
+  - *Not automated.* Spawns from scenario rules, objectives and escorts, and card texts the
+    reader does not recognise. `npm run ai-coverage` prints the share of card actions run by
+    the engine per edition, with the by-hand kinds that remain most often.
 - **Headless.** `nextMonsterAction` / `runMonsters` in `src/engine/monster-turn.ts`
   take a table's state and return the next command; replaying a journal never calls
   them. The play table has no thin walls, wall hexes or ice, so the oracle

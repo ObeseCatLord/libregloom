@@ -51,6 +51,9 @@ The browser suite uses a controlled relay; try public relays with
 
 Monsters play their own turns (elites first, ties left to the table; see
 [Monster turns](docs/rules-zoo.md#monster-turns)); a table option steps through them one figure at a time.
+Their ability cards run too: area attacks, push and pull, ally heals and conditions, summons, element
+consumes and infuses. `npm run ai-coverage` prints, per imported edition, how much of the cards the
+engine runs and what is left by hand.
 Every command is a log entry. The host can restore any earlier revision (later
 entries stay in the log as an undone branch); other seats propose one.
 

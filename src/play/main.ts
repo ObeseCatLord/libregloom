@@ -298,7 +298,7 @@ function monsterControls(v: PlayView): HTMLElement {
     if (mt?.pending) {
       const pending = mt.pending;
       parts.push(h('div', { className: 'monster-choice', role: 'group', aria: { label: 'The table chooses' } },
-        h('strong', { textContent: pending.kind === 'focus' ? `Tie: who is ${mt.figureLabel}'s focus?` : pending.kind === 'destination' ? `Tie: where does ${mt.figureLabel} move?` : `Tie: whom does ${mt.figureLabel} attack?` }),
+        h('strong', { textContent: pending.kind === 'focus' ? `Tie: who is ${mt.figureLabel}'s focus?` : pending.kind === 'destination' ? `Tie: where does ${mt.figureLabel} move?` : pending.kind === 'effect' ? `Tie: ${pending.what ?? 'what the card does'}` : `Tie: whom does ${mt.figureLabel} attack?` }),
         ...pending.options.map(o => button(o.label, () => submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: o.value } }), { className: 'primary', aria: { label: `Choose ${o.label}` } }))));
     }
     if (eng.held && isHost) parts.push(h('div', { className: 'monster-hold', role: 'status' },
@@ -424,7 +424,7 @@ function planMarks(v: PlayView): PlanMarks | undefined {
   if (!mt?.figure) return undefined;
   if (mt.pending) {
     const p = mt.pending;
-    return { route: [], destinations: p.kind === 'destination' ? p.options.flatMap(o => (o.hex ? [o.hex] : [])) : mt.options.map(o => o.destination), targets: p.options.flatMap(o => o.ids ?? []) };
+    return { route: [], destinations: p.kind === 'destination' || p.kind === 'effect' ? p.options.flatMap(o => (o.hex ? [o.hex] : [])) : mt.options.map(o => o.destination), targets: p.options.flatMap(o => o.ids ?? []) };
   }
   if (!mt.chosen) return undefined;
   return { route: mt.chosen.moved ? [] : mt.chosen.path.slice(1, -1), destinations: mt.chosen.moved ? [] : [mt.chosen.destination], targets: mt.chosen.attacks.filter(id => !mt.chosen!.attacked.includes(id)) };
