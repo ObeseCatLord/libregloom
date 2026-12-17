@@ -55,10 +55,12 @@ export function saltVaultFixture(): Fixture {
 
 export const allZoo = () => [...zooFixtures, saltVaultFixture()];
 
-/** A bundled fixture by name (zoo/<id> or salt-vault), or null. */
+/** A bundled fixture by name (zoo/<id>, <id> or salt-vault), or null. */
 export function bundledFixture(name: string): Fixture | null {
   if (name === 'salt-vault') return saltVaultFixture();
   const [source, id] = name.split('/');
   if (source === 'zoo') return structuredClone(zooFixtures.find(f => f.id === id) ?? null);
+  // An unqualified name is a zoo fixture's id.
+  if (id === undefined) return structuredClone(zooFixtures.find(f => f.id === name) ?? null);
   return null;
 }

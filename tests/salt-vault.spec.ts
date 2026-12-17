@@ -45,7 +45,7 @@ test('three seats play the Salt Vault, a seat reconnects and the host undoes an 
   // Hands stay private.
   expect((await viewOf(guest))!.heroes.map(h => h.hand === null)).toEqual([true, false, true]);
   for (const p of [page, guest]) await choose(p);
-  await expect.poll(async () => (await viewOf(page))!.heroes.filter(h => h.ready).length).toBe(2);
+  for (const p of [page, guest]) await expect.poll(async () => (await viewOf(p))!.heroes.filter(h => h.ready).length).toBe(2);
   // Seat 2 drops and comes back to the same table, its choice kept.
   const before = JSON.stringify(await viewOf(guest));
   await guest.close();

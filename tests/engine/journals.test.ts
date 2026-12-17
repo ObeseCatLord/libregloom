@@ -66,7 +66,13 @@ function drive(rules: ReturnType<typeof createRules>, journal: Journal) {
 
 for (const edition of editions) {
   const dir = join(cache, edition);
-  test(`saved ${edition} tables replay to the recorded states`, { skip: !existsSync(join(dir, 'manifest.json')) && `no ${edition} import` }, async () => {
+  test(`saved ${edition} tables replay to the recorded states`, async t => {
+    if (!existsSync(join(dir, 'manifest.json'))) {
+      const how = edition === 'digital' ? 'npm run import-digital' : `npm run import-ghs -- --edition ${edition}`;
+      t.diagnostic(`SKIPPED: no private ${edition} import at ${dir} (create it with: ${how})`);
+      t.skip(`no private ${edition} import at ${dir}; run ${how}`);
+      return;
+    }
     const get = nodeFetch(dir);
     const index = await get<ScenarioIndexEntry[]>('scenarios/index.json');
     const members = await party(dir);

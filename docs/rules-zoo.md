@@ -16,7 +16,7 @@ on the same reducer, journal, game log and rollback. Nothing in `src/engine`,
 
 Names:
 
-- `zoo/<id>` (or just `<id>` in the CLI): a bundled fixture from
+- `zoo/<id>` (or just `<id>`): a bundled fixture from
   `src/content/zoo/fixtures.ts`. The [zoo index](../zoo.html) lists them with
   what to look at.
 - `salt-vault`: the original encounter (`src/content/zoo/index.ts`).
@@ -37,7 +37,7 @@ anyone) or `{ "seat": 1, "action": { ... } }`. The common ones:
 | choose cards | `{ "type": "plan", "hero": "rope", "plan": { "cards": [1, 2], "lead": 1 } }` (card ids are deck order, from 1) |
 | play a half | `{ "type": "use", "card": 2, "half": "top" }` |
 | move | `{ "type": "move", "figure": "rope", "hex": { "q": 3, "r": 2 } }` |
-| push or pull | `{ "type": "move", "figure": "hound-1", "hex": {...}, "forced": "push", "path": [start, ..., end], "reason": "Shoulder Check" }`; traps on the path spring |
+| push or pull | `{ "type": "move", "figure": "hound-1", "hex": {...}, "forced": "push", "by": "rope", "amount": 2, "path": [start, ..., end], "reason": "Shoulder Check" }`; traps on the path spring. The path must step to adjacent open hexes, at most `amount` of them, each strictly farther from (push) or closer to (pull) `by`, past no obstacle or figure. Any seat may rule an off-rules path with a `reason`; the log says what was off the rules |
 | attack | `{ "type": "attack", "attacker": "rope", "target": "hound-1", "value": 3 }` (draws a modifier) |
 | condition | `{ "type": "condition", "figure": "hound-1", "condition": "stun", "on": true }` |
 | element | `{ "type": "element", "element": "fire", "level": 2 }` |
@@ -79,7 +79,7 @@ character with an optional room letter prefix (default `A`):
 | `~` | hazardous terrain |
 | `:` | difficult terrain |
 | `\|` | closed door (it joins its room and every room beside it) |
-| `$` | one coin |
+| `$` | one coin; `$3` is a stack of three |
 | `-` | no hex |
 
 Rooms listed in `hidden` stay unrevealed until a door into them opens.
@@ -102,9 +102,8 @@ fixture's own `cards`. `elements` (`strong` or `waning`), `objectives`
 (progress counters), `round`, `win` (`["Kill all enemies"]`) and `focus` (the
 figure, card half, tool and target to preview on load) are optional.
 
-Saving a table writes the same format. Two things do not round-trip: a stack
-of more than one coin on a hex, and doors that were opened (they save as
-floor).
+Saving a table writes the same format. Coin stacks keep their count; doors
+that were opened save as floor.
 
 All zoo content is original. Do not add text, art or data from any
 published game.

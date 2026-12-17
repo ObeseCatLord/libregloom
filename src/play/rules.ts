@@ -122,7 +122,7 @@ export type Action =
   | { type: 'swap-order'; index: number; reason?: string }
   | { type: 'use'; card: number | 'basic'; half: Half; consume?: boolean }
   | { type: 'unuse' }
-  | { type: 'move'; figure: string; hex: Hex; reason?: string; forced?: 'push' | 'pull'; path?: Hex[] }
+  | { type: 'move'; figure: string; hex: Hex; reason?: string; forced?: 'push' | 'pull'; path?: Hex[]; by?: string; amount?: number }
   | { type: 'attack'; attacker: string; target: string; value: number; pierce?: number; conditions?: Condition[]; mode?: 'advantage' | 'disadvantage'; curse?: boolean }
   | { type: 'hp'; figure: string; delta: number; reason?: string }
   | { type: 'condition'; figure: string; condition: Condition; on: boolean; reason?: string }
@@ -1009,6 +1009,35 @@ export function createRules(content: Content) {
     return '';
   }
 
+  /**
+   * Why a push or pull path breaks the rules, or null: it must start on the
+   * target and end on the destination, step to adjacent hexes, take at most
+   * `amount` steps, get strictly farther from (push) or closer to (pull) the
+   * figure `by`, and cross only open, revealed floor with no figure on it.
+   */
+  function forcedProblem(s: PlayState, f: Figure, action: Extract<Action, { type: 'move' }>): string | null {
+    const path = action.path;
+    const by = action.by ? fig(s, action.by) : undefined;
+    if (!by) return 'The push or pull names no source figure.';
+    if (!Array.isArray(path) || path.length < 2) return 'The push or pull has no path.';
+    if (!Number.isInteger(action.amount) || action.amount! < 1) return 'The push or pull has no amount.';
+    if (hexKey(path[0]) !== hexKey(f.hex) || hexKey(path.at(-1)!) !== hexKey(action.hex)) return 'The path does not run from the target to the destination.';
+    if (path.length - 1 > action.amount!) return `The path is ${path.length - 1} hexes, more than ${action.forced} ${action.amount}.`;
+    for (let i = 1; i < path.length; i++) {
+      const [a, b] = [path[i - 1], path[i]];
+      if (distance(a, b) !== 1) return `(${b.q}, ${b.r}) is not next to (${a.q}, ${a.r}).`;
+      const closer = distance(b, by.hex) < distance(a, by.hex);
+      const farther = distance(b, by.hex) > distance(a, by.hex);
+      if (action.forced === 'push' ? !farther : !closer) return `(${b.q}, ${b.r}) is not ${action.forced === 'push' ? 'farther from' : 'closer to'} ${label(s, by.id)}.`;
+      const door = s.props.find(p => p.kind === 'door' && !p.open && hexKey(p.hex) === hexKey(b));
+      if (!roomsAt(b).some(r => shown(s, r)) || door) return `(${b.q}, ${b.r}) is not open floor.`;
+      if (blocking(s, b)) return `An obstacle fills (${b.q}, ${b.r}).`;
+      const other = occupant(s, b);
+      if (other && other.id !== f.id) return `${label(s, other.id)} stands on (${b.q}, ${b.r}).`;
+    }
+    return null;
+  }
+
   /** Applies a GM edit and returns the log text (without the GM: prefix). */
   function gm(s: PlayState, edit: GmEdit, need: (ok: unknown, message: string) => void): string {
     need(edit && typeof edit === 'object', 'Unknown edit.');
@@ -1260,13 +1289,15 @@ export function createRules(content: Content) {
         need(rooms.some(r => shown(s, r)) || door, 'That room is not revealed.');
         need(!blocking(s, action.hex), 'An obstacle fills that hex.');
         need(!occupant(s, action.hex), 'Another figure is there.');
+        const offRules = action.forced ? forcedProblem(s, f!, action) : null;
+        need(!offRules || action.reason, `${offRules} Give a reason to rule it anyway.`);
         const d = steps(s, f!, action.hex);
         const from = f!.hex;
         f!.hex = { q: action.hex.q, r: action.hex.r };
         if (rooms.some(r => shown(s, r))) f!.room = rooms.find(r => shown(s, r))!;
         const outOfTurn = entry && !(entry.kind === 'hero' ? f!.id === entry.id || f!.owner === entry.id : f!.kind === 'monster' && f!.classId === entry.classId);
         if (action.forced) {
-          s.event = `${label(s, f!.id)} is ${action.forced === 'push' ? 'pushed' : 'pulled'} ${Array.isArray(action.path) ? action.path.length - 1 : distance(from, action.hex)} hex${Array.isArray(action.path) && action.path.length === 2 ? '' : 'es'} (${from.q}, ${from.r}) → (${action.hex.q}, ${action.hex.r}).${ruling(seat, action.reason)}`;
+          s.event = `${label(s, f!.id)} is ${action.forced === 'push' ? 'pushed' : 'pulled'} ${Array.isArray(action.path) ? action.path.length - 1 : distance(from, action.hex)} hex${Array.isArray(action.path) && action.path.length === 2 ? '' : 'es'} (${from.q}, ${from.r}) → (${action.hex.q}, ${action.hex.r}).${offRules ? ` Off the rules: ${offRules}` : ''}${ruling(seat, action.reason)}`;
         } else s.event = `${label(s, f!.id)} moves ${d === null ? `from ${from.q},${from.r}` : `${d} hex${d === 1 ? '' : 'es'}`}.${outOfTurn || action.reason ? ruling(seat, action.reason) : ''}`;
         if (door && !door.open && f!.kind === 'hero') s.event += openDoor(s, door);
         // Forced movement springs every trap on its path; other moves only the one they end on.

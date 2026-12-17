@@ -878,6 +878,8 @@ function gmFigure(v: PlayView, f: FigureView) {
 }
 
 const at = (hex: Hex) => `(${hex.q}, ${hex.r})`;
+/** Whether the fixture panel is expanded (kept across redraws). */
+let fixtureOpen = true;
 /** The fixture panel: what to look at, the focus preview (forced-movement ends confirm as one command), counters and saving. */
 function showFixture(v: PlayView) {
   const panel = $('#zoo-panel');
@@ -891,7 +893,7 @@ function showFixture(v: PlayView) {
     if (p.tool === 'push' || p.tool === 'pull') {
       lines.push(h('p', { textContent: `${p.tool === 'push' ? 'Push' : 'Pull'} ${p.amount} on ${p.target ? figureById(v, p.target)?.label ?? p.target : 'a target'}: ${p.options.length} possible end${p.options.length === 1 ? '' : 's'}.` }),
         ...p.options.map(o => button(`${p.tool === 'push' ? 'Push' : 'Pull'} to ${at(o.hex)}${o.notes.length ? ` · ${o.notes.join('; ')}` : ''}`,
-          () => submit({ type: 'move', figure: p.target!, hex: o.hex, forced: p.tool as 'push' | 'pull', path: o.path, reason: `${p.tool} ${p.amount} by ${figureById(v, p.figure)?.label ?? p.figure}` }),
+          () => submit({ type: 'move', figure: p.target!, hex: o.hex, forced: p.tool as 'push' | 'pull', path: o.path, by: p.figure, amount: p.amount, reason: `${p.tool} ${p.amount} by ${figureById(v, p.figure)?.label ?? p.figure}` }),
           { className: 'preview-option', aria: { label: `Confirm ${p.tool} to ${at(o.hex)}` } })));
     } else if (p.tool === 'move' || p.tool === 'jump' || p.tool === 'fly') {
       lines.push(h('p', { textContent: `${p.tool === 'move' ? 'Move' : p.tool === 'jump' ? 'Jump' : 'Fly'} ${p.budget}: ${p.options.length} destination${p.options.length === 1 ? '' : 's'}.` }),
@@ -916,8 +918,9 @@ function showFixture(v: PlayView) {
         $('#message').textContent = `Saved as local/${name.value}. Open it with ?fixture=local/${name.value}.`;
       } catch (error) { $('#message').textContent = (error as Error).message; }
     }), saved) : null;
-  panel.replaceChildren(...nodes(
-    h('div', { className: 'insp-eyebrow', textContent: `Fixture · ${fx.category}` }),
+  const body = h('details', { open: fixtureOpen, ontoggle: () => { fixtureOpen = body.open; } } as Partial<HTMLDetailsElement>,
+    h('summary', { className: 'insp-eyebrow', textContent: `Fixture · ${fx.category}` }),
+    ...nodes(
     h('h2', { id: 'zoo-title', textContent: fx.title }),
     h('p', { id: 'zoo-look', textContent: fx.look }),
     preview,
@@ -927,6 +930,7 @@ function showFixture(v: PlayView) {
       button('End round', () => submit({ type: 'gm', edit: { kind: 'end-round' } }))),
     save,
   ));
+  panel.replaceChildren(body);
 }
 
 // ---- board input ---------------------------------------------------------------

@@ -5,6 +5,7 @@
 // optionally prefixed with a room letter (default room A):
 //   .  floor     #  obstacle   ^  trap        ~  hazardous
 //   :  difficult |  closed door $  one coin    -  no hex (wall)
+// A coin token may carry a count: $3 is three coins on the hex.
 // This module has no DOM, three.js or network dependencies.
 import type { Hex } from '../hex';
 
@@ -78,9 +79,9 @@ export function parseMap(rows: string[]): Tile[] {
   rows.forEach((row, r) => {
     if (typeof row !== 'string') throw Error('Map rows are strings.');
     row.trim().split(/\s+/).forEach((token, col) => {
-      const match = /^([A-Z])?([.#^~:|$-])$/.exec(token);
-      if (!match) throw Error(`Unknown map token "${token}" in row ${r}.`);
-      const [, room = 'A', mark] = match;
+      const match = /^([A-Z])?([.#^~:|$-])([1-9]\d?)?$/.exec(token);
+      if (!match || (match[3] && match[2] !== '$')) throw Error(`Unknown map token "${token}" in row ${r}.`);
+      const [, room = 'A', mark, count] = match;
       if (mark === '-') return;
       const tile: Tile = { ...offsetToHex(col, r), room };
       if (mark === '#') tile.terrain = 'obstacle';
@@ -88,7 +89,7 @@ export function parseMap(rows: string[]): Tile[] {
       if (mark === '~') tile.terrain = 'hazardous';
       if (mark === ':') tile.terrain = 'difficult';
       if (mark === '|') tile.door = 'closed';
-      if (mark === '$') tile.loot = 1;
+      if (mark === '$') tile.loot = Number(count ?? 1);
       tiles.push(tile);
     });
   });
@@ -104,7 +105,7 @@ export function writeMap(tiles: Tile[]): string[] {
     const [col, row] = hexToOffset(tile);
     if (col < 0 || row < 0) throw Error('Saving needs a map with non-negative offset coordinates.');
     const mark = tile.door === 'closed' ? '|' : tile.terrain === 'obstacle' ? '#' : tile.terrain === 'trap' ? '^'
-      : tile.terrain === 'hazardous' ? '~' : tile.terrain === 'difficult' ? ':' : tile.loot ? '$' : '.';
+      : tile.terrain === 'hazardous' ? '~' : tile.terrain === 'difficult' ? ':' : tile.loot ? (tile.loot > 1 ? `$${tile.loot}` : '$') : '.';
     if (!rows.has(row)) rows.set(row, new Map());
     rows.get(row)!.set(col, tile.room === 'A' ? mark : tile.room + mark);
     width = Math.max(width, col + 1);

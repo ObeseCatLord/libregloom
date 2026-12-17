@@ -1357,7 +1357,16 @@ body.play #game-log button { grid-column: 2; justify-self: start; padding: 2px 6
 .story-page.cropped { position: absolute; max-width: none; margin: 0; border-radius: 0; }
 
 /* Fixture tables (rules zoo, Salt Vault): what to look at, the focus preview, GM edits. */
-body.play .zoo-panel { max-width: 420px; display: grid; gap: 6px; font-size: 12px; pointer-events: auto; }
+/* Docked at the left edge under the timeline, never over the board's centre; it scrolls and collapses. */
+body.play .zoo-panel {
+  position: fixed; left: 14px; top: 150px; z-index: 21; width: 300px;
+  max-height: calc(100vh - 560px); min-height: 0; overflow-y: auto;
+  padding: 10px 14px; font-size: 12px; pointer-events: auto;
+}
+body.play .zoo-panel[hidden] { display: none; }
+body.play .zoo-panel > details { display: grid; gap: 6px; }
+body.play .zoo-panel > details > * + * { margin-top: 6px; }
+body.play .zoo-panel summary { cursor: pointer; }
 body.play .zoo-panel h2 { margin: 0; font-size: 15px; }
 body.play .zoo-panel p { margin: 0; }
 body.play #zoo-preview { display: grid; gap: 4px; }

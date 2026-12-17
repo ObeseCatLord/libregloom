@@ -220,7 +220,7 @@ export function boardTiles(content: Content, s: PlayState): Tile[] {
 
 /**
  * Writes the current table back out as a fixture, so a debugged state can be
- * saved and shared. Opened doors save as floor; a stack of coins saves as one.
+ * saved and shared. Opened doors save as floor; coins keep their count.
  */
 export function toFixture(content: Content, s: PlayState, id: string, title: string, deck: Card[]): Fixture {
   const tiles = boardTiles(content, s).map(t => (t.door === 'open' ? { ...t, door: undefined } : t));

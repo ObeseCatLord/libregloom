@@ -78,7 +78,7 @@ persistent and lost cards, long rest, exhaustion, initiative ties, elites and
 a dense board) and opens on the play table with its rule preview ready. GM
 edits (HP, place or remove figures, elite, terrain, doors, coins, card uses,
 counters, the round) are journal commands logged as rulings the host can roll
-back. Load any fixture with `play.html?fixture=zoo/<id>`; save the current
+back. Load any fixture with `play.html?fixture=zoo/<id>` (or `?fixture=<id>`); save the current
 table as a fixture from the fixture panel. See
 [rules zoo and fixture format](docs/rules-zoo.md).
 
