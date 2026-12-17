@@ -2,6 +2,7 @@
 // table's presentation of it can be checked at a glance. Names, numbers and
 // layouts are Libregloom's own. Maps use the token format in src/debug/fixture.ts.
 import type { Fixture, FixtureFigure, Zones } from '../../engine/fixture';
+import { heroFixtures } from './hero-fixtures';
 
 type Spot = [number, number];
 const rope = (at: Spot, extra: Partial<FixtureFigure> = {}): FixtureFigure =>
@@ -302,4 +303,4 @@ const monsterAbilities: Fixture[] = [
     { Abilities: { Attack1: { Attack: 2, Range: 0, Target: 1 } }, Consumes: { C1: { Elements: ['fire'], Abilities: { A: { Attack: 2, Add: true } } } } }, { elements: { fire: 'strong' } }),
 ];
 
-export const zooFixtures: Fixture[] = [...fixtures, ...monsterTurns, ...monsterAbilities, denseBoard()];
+export const zooFixtures: Fixture[] = [...fixtures, ...monsterTurns, ...monsterAbilities, ...heroFixtures, denseBoard()];

@@ -8,8 +8,8 @@
 import type { Hex } from '../hex';
 import type { CardHalf } from '../import/digital';
 import type { GAction } from '../import/ghs';
-import type { AreaPattern } from './fixture';
-import { parseArea } from './card-read';
+import type { AreaPattern, HalfAction } from './fixture';
+import { parseArea } from './area';
 
 export type HeroAct =
   | { kind: 'move'; value: number; mode: 'walk' | 'jump' | 'fly' | 'teleport' }
@@ -26,7 +26,7 @@ export type HeroAct =
   | { kind: 'heal'; value: number; range: number; targets: number | 'all'; self: boolean; ally: boolean }
   | { kind: 'defence'; shield: number; retaliate: number; range: number; targets: number | 'all'; self: boolean; ally: boolean }
   | { kind: 'condition'; condition: string; range: number; targets: number | 'all'; self: boolean; ally: boolean; enemy: boolean }
-  | { kind: 'summon'; name: string; key: string }
+  | { kind: 'summon'; name: string; key: string; /** A hand-made fixture's summon: its HP, since no import defines it. */ hp?: number; look?: string }
   | { kind: 'loot'; range: number }
   | { kind: 'manual'; what: string; text: string };
 
@@ -470,9 +470,49 @@ export function readGhsHalf(half: CardHalf): HalfRead {
 /** Reads a half whichever way the import wrote it. A half without structure (an old import or a fixture) falls back to its `effects`. */
 export function readHalf(half: CardHalf): HalfRead {
   if (half.actions) return readGhsHalf(half);
+  if (isFixtureHalf(half)) return readFixtureHalf(half);
   if (half.effects && !half.abilities) return readEffectsHalf(half);
   if (half.effects?.length && !Object.keys((half.abilities ?? {}) as object).length) return readEffectsHalf(half);
   return readDigitalHalf(half);
+}
+
+const fixtureKeys = ['xp', 'bonus', 'ally', 'slots', 'move', 'jump', 'fly', 'attack', 'range', 'targets', 'aoe', 'push', 'pull', 'pierce', 'conditions', 'infuse', 'consume', 'shield', 'retaliate', 'heal', 'loot', 'summon'];
+/** A hand-made zoo half: its abilities are a flat `HalfAction` (lower-case keys, plain values). */
+export function isFixtureHalf(half: CardHalf): boolean {
+  const a = half.abilities;
+  return Array.isArray(half.effects) && Boolean(a) && typeof a === 'object' && Object.keys(a as object).length > 0 && Object.keys(a as object).every(k => fixtureKeys.includes(k));
+}
+
+/** Reads a zoo fixture's half the way a rules case needs it: one action each, in the order a card lists them. */
+export function readFixtureHalf(half: CardHalf): HalfRead {
+  const r = empty();
+  const a = half.abilities as HalfAction;
+  const consume = (a.consume ?? []).map(low);
+  const conds = (a.conditions ?? []).map(low);
+  if (a.move !== undefined) r.acts.push({ kind: 'move', value: a.move, mode: a.fly ? 'fly' : a.jump ? 'jump' : 'walk' });
+  if (a.attack !== undefined) {
+    const own = consume.length ? [] : conds;
+    r.acts.push({ kind: 'attack', value: a.attack, range: a.range ?? 0, targets: a.targets ?? 1, pierce: a.pierce ?? 0, conditions: own.filter(c => c !== 'curse' && !isPositive(c)), curse: own.includes('curse'),
+      push: a.push ?? 0, pull: a.pull ?? 0, ...(a.aoe ? { area: { hexes: a.aoe.hexes, melee: Boolean(a.aoe.melee) } } : {}), xpEach: 0, self: own.filter(isPositive), melee: a.aoe ? Boolean(a.aoe.melee) : (a.range ?? 0) <= 1 });
+  } else {
+    if (a.push) r.acts.push({ kind: 'force', how: 'push', amount: a.push, range: a.range ?? 1, targets: a.targets ?? 1 });
+    if (a.pull) r.acts.push({ kind: 'force', how: 'pull', amount: a.pull, range: a.range ?? 1, targets: a.targets ?? 1 });
+    if (!consume.length) for (const c of conds) r.acts.push({ kind: 'condition', condition: c, range: a.range ?? 0, targets: a.targets ?? 1, self: isPositive(c), ally: false, enemy: !isPositive(c) });
+  }
+  if (a.heal) r.acts.push({ kind: 'heal', value: a.heal, range: a.ally ? Math.max(1, a.range ?? 2) : 0, targets: 1, self: true, ally: Boolean(a.ally) });
+  if (a.shield || a.retaliate) r.acts.push({ kind: 'defence', shield: a.shield ?? 0, retaliate: a.retaliate ?? 0, range: a.ally ? Math.max(1, a.range ?? 2) : 0, targets: 1, self: true, ally: Boolean(a.ally) });
+  if (a.loot) r.acts.push({ kind: 'loot', range: a.loot });
+  if (a.summon) r.acts.push({ kind: 'summon', name: a.summon.name, key: a.summon.name, hp: a.summon.hp, ...(a.summon.look ? { look: a.summon.look } : {}) });
+  if (consume.length) {
+    const bonus = noBonus();
+    bonus.conditions.push(...conds); bonus.attack = a.bonus?.attack ?? 0; bonus.xp = a.bonus?.xp ?? 0;
+    const at = r.acts.findIndex(x => x.kind === 'attack');
+    r.consumes.push({ elements: consume, any: false, bonus, extra: [], at: at < 0 ? 0 : at, text: `Consume ${consume.join(' or ')}` });
+  }
+  r.infuse = (a.infuse ?? []).map(low);
+  r.xp = half.xp ?? 0; r.lost = Boolean(half.lost); r.active = half.active ?? null;
+  if (r.active === 'Persistent') r.slots = a.slots ?? [];
+  return finish(r, []);
 }
 
 /** Older Secretariat imports and hand-written fixtures keep a flat list of effects. */

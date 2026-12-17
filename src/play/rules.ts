@@ -10,6 +10,9 @@ import type { Enhancement } from '../campaign/outpost';
 import type { Fixture, Objective } from '../engine/fixture';
 import { cardFace, monsterCardDeltas, monsterCardLines, monsterStats, statLine, type CardFace, type Stats } from './text';
 import { evalExpr, evalFormula, FH_LOOT_CARDS, type HalfEffect, type ImportedObjective, type RuleIdentifier, type ScenarioRule } from '../import/ghs';
+import { readHalf, describeAct, type Bonus, type HeroAct } from '../engine/hero-read';
+import { areaLegal, areaTargets, bonusText, choiceFor, isAuto, isPositive, payable, placeArea, stepLines, summonDef, type Choice, type HeroTurn } from '../engine/hero-turn';
+import { boardOf } from '../engine/geometry';
 import { chosenOption, narrow, pendingOf, remaining, type Direct, type Extra, type MonsterMode, type MonsterStep, type MonsterTurn } from './monster-state';
 
 export const conditionNames = ['poison', 'wound', 'immobilize', 'disarm', 'stun', 'muddle', 'invisible', 'strengthen',
@@ -78,6 +81,10 @@ export interface Hero {
   treasures?: string[];
   /** Uses left on active persistent cards (fixture tables and GM edits). */
   uses?: Record<string, number>;
+  /** Shield and retaliate that persistent card halves played through the character turn keep giving while they stay active. */
+  bonuses?: Record<string, { shield: number; retaliate: number }>;
+  /** Summons that have acted (or appeared) this turn. */
+  acted?: string[];
 }
 /** A Frosthaven loot card: type and amount for 4 / 3 / 2 characters. */
 export interface LootCard { type: string; values: [number, number, number] }
@@ -102,6 +109,10 @@ export interface PlayState {
   /** Special rules already fired (once rules, and always rules per round), and rules turned off. */
   rulesFired?: string[]; rulesDisabled?: string[];
   pendingAttack?: PendingAttack | null;
+  /** Character cards run an action at a time (src/engine/hero-turn.ts); absent on tables saved before. */
+  heroMode?: 'auto';
+  /** The card half being played, with what is left of it. */
+  heroTurn?: HeroTurn | null;
   /** Fixture tables: progress counters ("Clear the halls 3/28"). */
   counters?: Objective[];
   /** A monster group's initiative set by a GM edit, in place of its ability card's. */
@@ -118,9 +129,21 @@ export type PlanView = { rest: true } | { cards: CardFace[]; lead: number };
 /** A character as the host seated it: the imported member plus the campaign's loadout when there is one. */
 export type SeatMember = PartyMember & { maxHp?: number; modifiers?: string[]; enhancements?: Enhancement[]; /** The campaign character this seat plays, for handing results back. */ campaignId?: string };
 /** A table's setup: an imported scenario and its party, or a fixture (which brings its own figures). */
-export interface Setup { scenario: string; members: SeatMember[]; edition?: string; fixture?: Fixture; /** New tables run monster turns on their own; absent means by hand. */ monsters?: MonsterMode }
+export interface Setup { scenario: string; members: SeatMember[]; edition?: string; fixture?: Fixture; /** New tables run monster turns on their own; absent means by hand. */ monsters?: MonsterMode; /** New tables run character cards an action at a time; absent means by hand. */ heroes?: 'auto' }
 export interface Journal { seed: number; setup: Setup; commands: Command[] }
 export interface Command { id: string; revision: number; seat: number; action: Action }
+
+/** One pick in a character's turn (see src/engine/hero-turn.ts). */
+export type HeroStep =
+  | { kind: 'pay'; option: number; element?: Element }
+  | { kind: 'move'; hex: Hex }
+  | { kind: 'attack'; targets?: string[]; anchor?: Hex; orient?: number }
+  | { kind: 'targets'; targets: string[] }
+  | { kind: 'force'; hex: Hex }
+  | { kind: 'summon'; hex: Hex }
+  | { kind: 'done'; reason?: string }
+  | { kind: 'skip'; reason?: string }
+  | { kind: 'bonus'; card: number };
 
 export type Action =
   | { type: 'claim'; hero: string; seat?: number }
@@ -132,6 +155,7 @@ export type Action =
   | { type: 'move'; figure: string; hex: Hex; reason?: string; forced?: 'push' | 'pull'; path?: Hex[]; by?: string; amount?: number; /** A planned walk (monster turns): the hexes crossed, and which of them spring traps. */ route?: Hex[]; springs?: Hex[] }
   | { type: 'attack'; attacker: string; target: string; value: number; pierce?: number; conditions?: Condition[]; mode?: 'advantage' | 'disadvantage' | 'normal'; curse?: boolean }
   | { type: 'monster'; step: MonsterStep }
+  | { type: 'hero'; step: HeroStep }
   | { type: 'monster-mode'; mode: MonsterMode }
   | { type: 'hp'; figure: string; delta: number; reason?: string }
   | { type: 'condition'; figure: string; condition: Condition; on: boolean; reason?: string }
@@ -280,6 +304,7 @@ export function createRules(content: Content) {
   function initial(journal: Journal): PlayState {
     const state = build(journal);
     if (journal.setup.monsters) state.monsterMode = journal.setup.monsters;
+    if (journal.setup.heroes) state.heroMode = journal.setup.heroes;
     return state;
   }
   function build(journal: Journal): PlayState {
@@ -775,6 +800,11 @@ export function createRules(content: Content) {
         if (e.type === 'retaliate' && e.self) retaliate += e.value;
       }
     }
+    for (const [id, b] of Object.entries(h?.bonuses ?? {})) {
+      const card = Number(id);
+      if (!h!.active.includes(card) && !h!.used.some(u => u.card === card)) continue;
+      shield += b.shield; retaliate += b.retaliate;
+    }
     return { shield, retaliate };
   }
   /**
@@ -974,7 +1004,7 @@ export function createRules(content: Content) {
         text += ` ${h.member.name} cannot play or rest and is exhausted.`;
       }
     }
-    s.pendingAttack = null;
+    s.pendingAttack = null; delete s.heroTurn;
     return text + ` Round ${s.round} begins.` + runRules(s, 'start') + checkResult(s);
   }
 
@@ -1449,6 +1479,295 @@ export function createRules(content: Content) {
     }
   }
 
+  // ---- character turns: the half being played, one action at a time (src/engine/hero-turn.ts) ----
+  const ownerOf = (s: PlayState, id: string) => heroOf(s, id) ?? heroOf(s, fig(s, id)?.owner ?? '');
+  const immunities = (s: PlayState, t: Figure) => (figureStats(s, t)?.immunities ?? []).map(i => i.toLowerCase());
+  const basicActs = (half: Half): HeroAct[] => (half === 'top'
+    ? [{ kind: 'attack', value: 2, range: 0, targets: 1, pierce: 0, conditions: [], curse: false, push: 0, pull: 0, xpEach: 0, self: [], melee: true }]
+    : [{ kind: 'move', value: 2, mode: 'walk' }]);
+
+  /** Starts the played half: reads its actions and applies the ones that need nobody's pick. */
+  function startHero(s: PlayState, h: Hero, card: number | 'basic', half: Half): string {
+    const raw = card === 'basic' ? null : content.cards.get(card)?.[half];
+    const read = raw ? readHalf(raw) : null;
+    const acts: HeroAct[] = read ? structuredClone(read.acts) : basicActs(half);
+    const stickers = card === 'basic' ? [] : h.member.enhancements?.filter(e => e.card === card && e.half === half) ?? [];
+    if (stickers.length) acts.push({ kind: 'manual', what: 'enhancement', text: `Enhancements on this half: ${stickers.map(e => e.sticker.replace(':', ' ')).join(', ')}. Apply them by hand.` });
+    const source = card === 'basic' ? (half === 'top' ? 'basic Attack 2' : 'basic Move 2') : `${half} of ${content.cards.get(card)?.name}`;
+    const ht: HeroTurn = {
+      hero: h.id, card, half, source, acts, done: acts.map(() => 'todo'), at: 0, consumes: structuredClone(read?.consumes ?? []), paid: [],
+      infuse: read?.infuse ?? [], lost: read?.lost ?? false, active: read?.active ?? null, slots: read?.slots ?? [], trail: [], forces: [],
+    };
+    s.heroTurn = ht;
+    if (ht.active === 'Persistent' && ht.slots.length && card !== 'basic') h.uses = { ...(h.uses ?? {}), [card]: ht.slots.length };
+    return heroAdvance(s, ht);
+  }
+
+  /** Applies an action to the figures it names (heal, shield and retaliate, a condition, loot, a pull or push to queue). */
+  function heroEffect(s: PlayState, ht: HeroTurn, a: HeroAct, ids: string[]): string {
+    const h = ownerOf(s, ht.hero)!;
+    let text = '';
+    for (const id of ids) {
+      const t = fig(s, id);
+      if (!t || !t.alive) continue;
+      switch (a.kind) {
+        case 'heal': text += heal(s, t, a.value); break;
+        case 'defence': {
+          if (id === ht.hero && ht.active === 'Persistent' && typeof ht.card === 'number') {
+            const was = h.bonuses?.[ht.card] ?? { shield: 0, retaliate: 0 };
+            h.bonuses = { ...(h.bonuses ?? {}), [ht.card]: { shield: was.shield + a.shield, retaliate: was.retaliate + a.retaliate } };
+            text += ` ${t.name} gains ${[a.shield ? `shield ${a.shield}` : '', a.retaliate ? `retaliate ${a.retaliate}` : ''].filter(Boolean).join(' and ')} while the card is active.`;
+          } else {
+            t.shield += a.shield; t.retaliate += a.retaliate;
+            text += ` ${label(s, t.id)} gains ${[a.shield ? `shield ${a.shield}` : '', a.retaliate ? `retaliate ${a.retaliate}` : ''].filter(Boolean).join(' and ')} this round.`;
+          }
+          break;
+        }
+        case 'condition': {
+          if (a.condition === 'bless' || a.condition === 'curse') text += addModifierCard(s, t, a.condition);
+          else if ((conditionNames as readonly string[]).includes(a.condition)) text += inflict(s, t, a.condition as Condition, immunities(s, t));
+          else text += ` ${label(s, t.id)} gains ${a.condition}: apply it by hand.`;
+          break;
+        }
+        default: break;
+      }
+    }
+    if (a.kind === 'loot') { h.loot = Math.max(h.loot ?? 0, a.range); text += ` Loot ${a.range} at the end of the turn.`; }
+    return text;
+  }
+
+  /** Moves on past every action that needs no pick, then closes the half when nothing is left. */
+  function heroAdvance(s: PlayState, ht: HeroTurn): string {
+    let text = '';
+    for (let guard = 0; guard < 60; guard++) {
+      if (ht.forces.length) {
+        const c = choiceFor(content, s, ht);
+        if (c?.kind === 'force' && !c.hexes.length) {
+          const f = ht.forces.shift()!;
+          text += ` ${label(s, f.target)} cannot be ${f.how === 'push' ? 'pushed' : 'pulled'} any farther.`;
+          continue;
+        }
+        break;
+      }
+      const i = ht.done.indexOf('todo');
+      ht.at = i < 0 ? ht.acts.length : i;
+      if (i < 0) break;
+      const a = ht.acts[i];
+      if (!isAuto(a)) break;
+      text += heroEffect(s, ht, a, [ht.hero]);
+      ht.done[i] = 'done';
+    }
+    if (ht.done.every(d => d !== 'todo') && !ht.forces.length) {
+      const h = ownerOf(s, ht.hero)!;
+      if (ht.hero === h.id) for (const e of ht.infuse) if ((elementNames as readonly string[]).includes(e)) h.infuse = [...(h.infuse ?? []), e as Element];
+      if (ht.infuse.length && ht.hero === h.id) text += ` Infuses ${ht.infuse.join(' and ')} at the end of the turn.`;
+      text += ` ${ht.source} is resolved.`;
+      s.heroTurn = null;
+    }
+    return text;
+  }
+
+  /** Folds a paid consume's bonus into the action it improves, or adds the action it brings. */
+  function heroMerge(s: PlayState, ht: HeroTurn, idx: number, b: Bonus): string {
+    const h = ownerOf(s, ht.hero)!;
+    let text = '';
+    const add = (a: HeroAct) => { ht.acts.push(a); ht.done.push('todo'); };
+    const a = ht.acts[idx];
+    if (a?.kind === 'attack') {
+      a.value += b.attack; a.pierce += b.pierce; a.push += b.push; a.pull += b.pull;
+      if (b.range && !a.melee) a.range += b.range;
+      if (b.target && a.targets !== 'all') a.targets += b.target;
+    } else if (a?.kind === 'move') a.value += b.move;
+    else if (a?.kind === 'heal') a.value += b.heal;
+    else if (a?.kind === 'defence') a.shield += b.shield;
+    const attack = a?.kind === 'attack' ? a : null;
+    if (!attack && (b.attack || b.pierce || b.push || b.pull || b.range || b.target)) add({ kind: 'manual', what: 'consume', text: 'The consumed element improves an action this half does not have: apply it by hand.' });
+    if (!a || a.kind !== 'move') if (b.move) add({ kind: 'move', value: b.move, mode: 'walk' });
+    if (a?.kind !== 'heal' && b.heal) add({ kind: 'heal', value: b.heal, range: 0, targets: 1, self: true, ally: false });
+    if (a?.kind !== 'defence' && b.shield) add({ kind: 'defence', shield: b.shield, retaliate: 0, range: 0, targets: 1, self: true, ally: false });
+    for (const c of b.conditions) {
+      if (isPositive(c)) add({ kind: 'condition', condition: c, range: 0, targets: 1, self: true, ally: false, enemy: false });
+      else if (attack && c === 'curse') attack.curse = true;
+      else if (attack) attack.conditions.push(c);
+      else add({ kind: 'condition', condition: c, range: Math.max(1, (ht.acts.find(x => x.kind === 'attack') as { range?: number } | undefined)?.range ?? 1), targets: 1, self: false, ally: false, enemy: true });
+    }
+    if (b.xp) { h.xp += b.xp; text += ` +${b.xp} XP.`; }
+    return text;
+  }
+
+  function heroStep(s: PlayState, seat: number, step: HeroStep, need: (ok: unknown, message: string) => void): PlayState {
+    if (step.kind === 'bonus') return heroBonus(s, seat, step.card, need);
+    const ht = s.heroTurn;
+    need(ht, 'No card half is being played.');
+    const owner = ownerOf(s, ht!.hero)!;
+    need(owner.seat === seat || seat === 0, 'It is not your turn.');
+    const f = fig(s, ht!.hero)!;
+    need(f.alive, 'That character is down.');
+    const idx = ht!.done.indexOf('todo');
+    const a = ht!.acts[idx];
+    let cur = s;
+    let text = '';
+    const run = (action: Action) => { cur = act(cur, seat, action); text += ` ${cur.event ?? ''}`; };
+    const board = () => boardOf(content, cur);
+    const finish = (how: 'done' | 'skipped') => { const t = cur.heroTurn!; t.done[idx] = how; t.left = undefined; };
+    switch (step.kind) {
+      case 'pay': {
+        const opt = ht!.consumes[step.option];
+        need(opt && !ht!.paid.includes(step.option), 'That consume is not on offer.');
+        const at = opt.at < 0 || ht!.done[opt.at] !== 'todo' ? idx : opt.at;
+        need(at >= 0 && ht!.done[at] === 'todo', 'Every action this consume could improve is already resolved.');
+        const ready = payable(s, opt);
+        const el = step.element ?? (ready.length === 1 ? ready[0] : undefined);
+        need(el && ready.includes(el), ready.length ? 'Choose which element to consume.' : 'No element is ready for that.');
+        s.elements[el!] = 0;
+        ht!.paid.push(step.option);
+        text = ` ${owner.member.name} consumes ${el}.${heroMerge(s, ht!, at, opt.bonus)}`;
+        break;
+      }
+      case 'skip': {
+        need(a, 'Nothing is left to skip.');
+        if (ht!.forces.length) { const fo = ht!.forces.shift()!; text = ` ${label(s, fo.target)} is not ${fo.how === 'push' ? 'pushed' : 'pulled'}.${ruling(seat, step.reason)}`; break; }
+        const ch = choiceFor(content, s, ht!);
+        const none = !ch || (ch.kind === 'move' && !ch.hexes.length) || (ch.kind === 'attack' && !ch.area && !ch.targets.length) || (ch.kind === 'attack' && ch.area && !ch.area.anchors.length)
+          || (ch.kind === 'targets' && !ch.targets.length) || (ch.kind === 'summon' && !ch.hexes.length);
+        text = ` ${owner.member.name} skips ${describeAct(a!)}${none ? ' (nothing legal)' : ''}.${none && !step.reason ? '' : ruling(seat, step.reason)}`;
+        ht!.done[idx] = 'skipped'; ht!.left = undefined;
+        break;
+      }
+      case 'done': {
+        need(a, 'Nothing is left to resolve.');
+        need(a!.kind === 'manual' || ht!.left !== undefined, 'Pick from the options, or skip it.');
+        text = ` ${owner.member.name} ${a!.kind === 'manual' ? `resolves by hand: ${a!.text}` : 'stops moving'}.${a!.kind === 'manual' ? ruling(seat, step.reason) : ''}`;
+        ht!.done[idx] = 'done'; ht!.left = undefined;
+        break;
+      }
+      case 'move': {
+        need(a?.kind === 'move' && !ht!.forces.length, 'There is no move to make now.');
+        const c = choiceFor(content, s, ht!) as Extract<Choice, { kind: 'move' }>;
+        const opt = c.hexes.find(x => hexKey(x.hex) === hexKey(step.hex));
+        need(opt, 'That hex is out of reach.');
+        const trap = (h: Hex) => s.props.some(p => !p.gone && p.kind === 'trap' && hexKey(p.hex) === hexKey(h));
+        const springs = c.mode === 'fly' ? [] : c.mode === 'walk' ? opt!.path.slice(1).filter(trap) : trap(opt!.hex) ? [opt!.hex] : [];
+        const door = s.props.find(p => p.kind === 'door' && !p.open && hexKey(p.hex) === hexKey(step.hex));
+        run({ type: 'move', figure: ht!.hero, hex: opt!.hex, route: opt!.path, springs });
+        if (!cur.heroTurn) break;
+        cur.heroTurn.trail = opt!.path.slice(1);
+        const left = c.value - opt!.cost;
+        if (door && left > 0 && fig(cur, ht!.hero)?.alive) { cur.heroTurn.left = left; text += ` ${left} move point${left === 1 ? '' : 's'} left.`; } else finish('done');
+        break;
+      }
+      case 'attack': {
+        need(a?.kind === 'attack' && !ht!.forces.length, 'There is no attack to make now.');
+        const c = choiceFor(content, s, ht!) as Extract<Choice, { kind: 'attack' }>;
+        let targets: string[];
+        if (c.area) {
+          need(step.anchor && Number.isInteger(step.orient), 'Place the area first.');
+          const anchor = c.area.melee ? fig(s, ht!.hero)!.hex : step.anchor!;
+          need(areaLegal(c.area, anchor, step.orient!), 'That placement cannot reach a target.');
+          targets = areaTargets(board(), ht!.hero, placeArea({ hexes: c.area.pattern, melee: c.area.melee }, fig(s, ht!.hero)!.hex, anchor, step.orient!));
+        } else if (c.every) targets = c.targets;
+        else {
+          targets = [...new Set(step.targets ?? [])];
+          need(targets.length >= 1 && (c.count === 'all' || targets.length <= c.count), `Choose ${c.count === 'all' ? 'a target' : `1 to ${c.count} targets`}.`);
+          need(targets.every(t => c.targets.includes(t)), 'One of those targets is out of range or out of sight.');
+        }
+        need(targets.length, 'There is nobody to attack there.');
+        const me = fig(s, ht!.hero)!;
+        const strong = me.conditions.includes('strengthen') ? 1 : 0;
+        const weak = me.conditions.includes('muddle') || c.disadvantage ? 1 : 0;
+        const mode = strong && weak ? 'normal' : strong ? 'advantage' : weak ? 'disadvantage' : 'normal';
+        for (const id of targets) {
+          if (cur.result || !fig(cur, ht!.hero)?.alive) break;
+          if (!fig(cur, id)?.alive) continue;
+          const af = a as Extract<HeroAct, { kind: 'attack' }>;
+          run({ type: 'attack', attacker: ht!.hero, target: id, value: af.value, pierce: af.pierce, conditions: af.conditions.filter(x => (conditionNames as readonly string[]).includes(x)) as Condition[], mode, curse: af.curse });
+          const t = fig(cur, id);
+          const nulled = cur.lastDraw?.chosen.includes('null');
+          if (af.xpEach) { ownerOf(cur, ht!.hero)!.xp += af.xpEach; }
+          if (t?.alive && !nulled) {
+            if (af.push) cur.heroTurn!.forces.push({ target: id, how: 'push', amount: af.push });
+            if (af.pull) cur.heroTurn!.forces.push({ target: id, how: 'pull', amount: af.pull });
+          }
+        }
+        if (!cur.heroTurn) break;
+        const af = a as Extract<HeroAct, { kind: 'attack' }>;
+        if (af.xpEach) text += ` +${af.xpEach} XP for each target.`;
+        for (const cond of af.self) if (fig(cur, ht!.hero)?.alive) text += heroEffect(cur, cur.heroTurn, { kind: 'condition', condition: cond, range: 0, targets: 1, self: true, ally: false, enemy: false }, [ht!.hero]);
+        finish('done');
+        break;
+      }
+      case 'targets': {
+        need(a && ['heal', 'defence', 'condition', 'force'].includes(a.kind) && !ht!.forces.length, 'There is no action that names targets now.');
+        const c = choiceFor(content, s, ht!) as Extract<Choice, { kind: 'targets' }>;
+        const picked = c.count === 'all' ? c.targets : [...new Set(step.targets)];
+        need(picked.length >= 1 && (c.count === 'all' || picked.length <= c.count), `Choose ${c.count === 'all' ? 'the targets' : `1 to ${c.count} targets`}.`);
+        need(picked.every(t => c.targets.includes(t)), 'One of those is out of range or out of sight.');
+        if (a!.kind === 'force') {
+          const fa = a as Extract<HeroAct, { kind: 'force' }>;
+          for (const t of picked) ht!.forces.push({ target: t, how: fa.how, amount: fa.amount });
+          text = ` ${owner.member.name} ${fa.how === 'push' ? 'pushes' : 'pulls'} ${picked.map(t => label(s, t)).join(' and ')}.`;
+        } else text = heroEffect(s, ht!, a!, picked);
+        ht!.done[idx] = 'done';
+        break;
+      }
+      case 'force': {
+        need(ht!.forces.length, 'Nothing is waiting to be pushed or pulled.');
+        const c = choiceFor(content, s, ht!) as Extract<Choice, { kind: 'force' }>;
+        const opt = c.hexes.find(x => hexKey(x.hex) === hexKey(step.hex));
+        need(opt, 'That is not a legal end for the push or pull.');
+        const fo = ht!.forces[0];
+        const forceHero = fig(s, ht!.hero)!;
+        run({ type: 'move', figure: fo.target, hex: opt!.hex, forced: fo.how, path: opt!.path, by: forceHero.id, amount: fo.amount });
+        if (cur.heroTurn) cur.heroTurn.forces.shift();
+        break;
+      }
+      case 'summon': {
+        need(a?.kind === 'summon' && !ht!.forces.length, 'There is nothing to summon now.');
+        const c = choiceFor(content, s, ht!);
+        need(c?.kind === 'summon', 'Place this summon by hand.');
+        need((c as Extract<Choice, { kind: 'summon' }>).hexes.some(x => hexKey(x) === hexKey(step.hex)), 'Summon into an empty hex next to the character.');
+        const sa = a as Extract<HeroAct, { kind: 'summon' }>;
+        const def = summonDef(content, owner.member.classId, sa);
+        if (def) run({ type: 'summon', owner: owner.id, summon: def.id, hex: step.hex });
+        else run({ type: 'gm', edit: { kind: 'place', figure: { kind: 'summon', name: sa.name, hex: step.hex, hp: sa.hp, maxHp: sa.hp, owner: owner.id, ...(sa.look ? { look: sa.look } : {}) } } });
+        if (cur.heroTurn) {
+          const made = cur.figures.filter(x => x.kind === 'summon' && x.owner === owner.id).at(-1);
+          const o = ownerOf(cur, ht!.hero)!;
+          if (made) o.acted = [...(o.acted ?? []), made.id];
+          finish('done');
+        }
+        break;
+      }
+      default: throw Error('Unknown step.');
+    }
+    cur.event = text.trim();
+    const t = cur.heroTurn;
+    const heroFig = fig(cur, ht!.hero);
+    if (t && (!heroFig?.alive || ownerOf(cur, ht!.hero)?.exhausted)) { cur.heroTurn = null; cur.event += ` ${owner.member.name}'s ${t.source} ends here.`; }
+    else if (t) cur.event += heroAdvance(cur, t);
+    cur.event += checkResult(cur);
+    return cur;
+  }
+
+  /** Spends a use of a persistent bonus in play: its slot's XP, and the card is lost when the last use goes. */
+  function heroBonus(s: PlayState, seat: number, card: number, need: (ok: unknown, message: string) => void): PlayState {
+    const h = s.heroes.find(x => x.active.includes(card) && (x.seat === seat || seat === 0));
+    need(h && (h.uses?.[card] ?? 0) > 0, 'That bonus has no uses left.');
+    const half = h!.activeHalves?.[card] ?? 'top';
+    const slots = readHalf(content.cards.get(card)![half]).slots;
+    const left = h!.uses![card] - 1;
+    h!.uses![card] = left;
+    const xp = slots[slots.length - 1 - left] ?? 0;
+    h!.xp += xp;
+    s.event = `${h!.member.name} uses ${content.cards.get(card)?.name} (${left} use${left === 1 ? '' : 's'} left${xp ? `, +${xp} XP` : ''}).`;
+    if (left === 0) {
+      h!.active = h!.active.filter(c => c !== card); h!.lost.push(card);
+      delete h!.persistent?.[card]; if (h!.bonuses) delete h!.bonuses[card];
+      s.event += ` The card is lost.`;
+    }
+    return s;
+  }
+
   function act(state: PlayState, seat: number, action: Action): PlayState {
     const s = clone(state);
     s.lastDraw = action.type === 'attack' ? null : s.lastDraw;
@@ -1536,12 +1855,16 @@ export function createRules(content: Content) {
         } else {
           need(cards.includes(action.card) && !used.some(u => u.card === action.card), 'That card is not available.');
         }
+        need(!(s.heroMode === 'auto' && s.heroTurn), `Finish the ${s.heroTurn?.source} first, or skip what is left of it.`);
         used.push({ card: action.card, half: action.half });
         const face = action.card === 'basic' ? null : content.cards.get(action.card);
         const xp = face?.[action.half].xp ?? 0;
         turnHero!.xp += xp;
         s.event = `${turnHero!.member.name} plays ${face ? `the ${action.half} of ${face.name}` : action.half === 'top' ? 'a basic Attack 2' : 'a basic Move 2'}${xp ? ` (+${xp} XP)` : ''}.`;
-        if (action.card === 'basic' && action.half === 'top') s.pendingAttack = { hero: turnHero!.id, value: 2, range: 0, target: 1, pierce: 0, conditions: [], push: 0, pull: 0, area: false, curse: false, source: 'basic attack' };
+        if (s.heroMode === 'auto') {
+          s.event += startHero(s, turnHero!, action.card, action.half);
+          if (!s.heroTurn || s.heroTurn.done.some(d => d !== 'todo')) used[used.length - 1].applied = true;
+        } else if (action.card === 'basic' && action.half === 'top') s.pendingAttack = { hero: turnHero!.id, value: 2, range: 0, target: 1, pierce: 0, conditions: [], push: 0, pull: 0, area: false, curse: false, source: 'basic attack' };
         else if (action.card !== 'basic') {
           const snapshot = () => JSON.stringify([fig(s, turnHero!.id), s.elements, turnHero!.persistent, turnHero!.deck.draw.length, turnHero!.loot, turnHero!.infuse]);
           const before = snapshot();
@@ -1554,6 +1877,10 @@ export function createRules(content: Content) {
         need(turnHero && (turnHero.seat === seat || seat === 0) && turnHero.used.length, 'Nothing to take back.');
         need(!turnHero!.used[turnHero!.used.length - 1].applied, 'That half already took effect. Restore an earlier revision from the game log to undo it.');
         const u = turnHero!.used.pop()!;
+        if (s.heroTurn && s.heroTurn.hero === turnHero!.id) {
+          if (typeof u.card === 'number' && turnHero!.uses) delete turnHero!.uses[u.card];
+          s.heroTurn = null;
+        }
         const xp = u.card === 'basic' ? 0 : content.cards.get(u.card)?.[u.half].xp ?? 0;
         turnHero!.xp -= xp;
         s.event = `${turnHero!.member.name} takes back a ${u.half} half.`;
@@ -1735,6 +2062,7 @@ export function createRules(content: Content) {
         if (entry!.kind === 'hero') {
           const h = turnHero!;
           need(h.seat === seat || seat === 0, 'It is not your turn.');
+          need(!(s.heroMode === 'auto' && s.heroTurn), `Finish the ${s.heroTurn?.source} first, or skip what is left of it.`);
           const f = fig(s, h.id)!;
           let text = '';
           if (h.plan && 'cards' in h.plan) {
@@ -1772,6 +2100,7 @@ export function createRules(content: Content) {
         return s;
       }
       case 'monster': return monsterStep(s, seat, action.step, need);
+      case 'hero': return heroStep(s, seat, action.step, need);
       case 'monster-mode': {
         need(['run', 'step', 'off'].includes(action.mode), 'Unknown monster mode.');
         s.monsterMode = action.mode;
@@ -1980,6 +2309,17 @@ export function createRules(content: Content) {
       ruleset, notes: (scenario as { notes?: string[] }).notes ?? [], generatedLayout: (scenario as { layout?: string }).layout === 'generated',
       lootDeck: s.lootDeck ? { draw: s.lootDeck.draw.length, drawn: s.lootDeck.drawn } : null,
       pendingAttack: s.pendingAttack ?? null,
+      heroMode: s.heroMode ?? null,
+      hero: s.heroTurn ? (() => {
+        const ht = s.heroTurn!;
+        const now = ht.done.indexOf('todo');
+        return {
+          figure: ht.hero, source: ht.source, steps: stepLines(ht), choice: choiceFor(content, s, ht), forces: ht.forces.length,
+          pay: ht.consumes.map((o, index) => ({ index, text: o.text, any: o.any, elements: payable(s, o), bonus: bonusText(o.bonus) }))
+            .filter(o => !ht.paid.includes(o.index) && o.elements.length && now >= 0 && (ht.consumes[o.index].at < 0 || ht.done[ht.consumes[o.index].at] === 'todo' || ht.consumes[o.index].at < now)),
+          left: ht.left ?? null,
+        };
+      })() : null,
       sections: s.sections ?? [],
       story: content.story ? (() => {
         // Solo scenarios share campaign numbers: only their own book entry (bookIndex) applies.

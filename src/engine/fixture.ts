@@ -28,6 +28,10 @@ export type HalfAction = {
   aoe?: AreaPattern; push?: number; pull?: number; pierce?: number; conditions?: FixtureCondition[];
   infuse?: ElementName[]; consume?: ElementName[]; shield?: number; retaliate?: number; heal?: number;
   loot?: number; summon?: { name: string; hp: number; look?: string };
+  /** XP the half earns when played. */ xp?: number;
+  /** What consuming the element adds: more attack, and XP. */ bonus?: { attack?: number; xp?: number };
+  /** A heal, shield or retaliate that goes to allies within the range (and to self) rather than to self alone. */ ally?: boolean;
+  /** A persistent bonus's use circles: the XP each use earns. */ slots?: number[];
 };
 export type CardHalfSpec = { text: string; lost?: boolean; persistent?: boolean; uses?: number; action?: HalfAction };
 export type Card = { id: string; name: string; initiative: number; top: CardHalfSpec; bottom: CardHalfSpec };
@@ -100,6 +104,8 @@ export type Fixture = {
   /** A monster-AI case, run by tests/engine/monster-ai.test.ts and `npm run sim -- <fixture> --plan <figure>`. */
   ai?: AiCase;
   cards?: Card[];
+  /** Character cards run an action at a time on this table (src/engine/hero-turn.ts). */
+  heroes?: 'auto';
   /** Win condition for the table: "kill all enemies" (the default) or none. */
   win?: string[];
 };

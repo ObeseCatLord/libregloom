@@ -38,3 +38,26 @@ export function onMonsterTurn(t: ReturnType<typeof table>, classId: string, mode
   t.history.push({ ...s, parentRevision: t.history.length - 1 });
   return t;
 }
+
+/** The card id for a fixture card key. */
+export const cardId = (t: ReturnType<typeof table>, key: string) => [...t.content.cards.values()].find(c => c.key === key)!.id;
+
+/**
+ * Plays selection for every character (the named one takes the two cards given, the rest their first two) and
+ * passes turns until it is that character's. Character cards run an action at a time on these tables.
+ */
+export function onHeroTurn(t: ReturnType<typeof table>, heroId: string, keys: [string, string]) {
+  for (const h of t.state().heroes.filter(x => !x.exhausted)) {
+    const cards = h.id === heroId ? keys.map(k => cardId(t, k)) as [number, number] : [h.hand[0], h.hand[1]] as [number, number];
+    t.act({ type: 'plan', plan: { cards, lead: cards[0] }, hero: h.id }, 0);
+  }
+  for (let i = 0; i < 12; i++) {
+    const e = t.state().order[t.state().turn];
+    if (e?.kind === 'hero' && e.id === heroId) break;
+    t.act({ type: 'end-turn' }, 0);
+  }
+  return t;
+}
+
+/** What the table offers now: the hero panel of the view for the seat that plays. */
+export const offer = (t: ReturnType<typeof table>) => t.rules.view(t.history, 0).hero;

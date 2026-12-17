@@ -37,7 +37,7 @@ function effects(spec: CardHalfSpec): HalfEffect[] {
 
 function importedCard(card: Card, id: number): ImportedCard {
   const half = (h: CardHalfSpec) => ({
-    rows: [h.text], abilities: h.action ?? null, xp: 0, lost: Boolean(h.lost),
+    rows: [h.text], abilities: h.action ?? null, xp: h.action?.xp ?? 0, lost: Boolean(h.lost),
     ...(h.persistent ? { active: 'Persistent' as const } : {}), ...(h.action?.infuse?.length ? { infuse: [...h.action.infuse] } : {}),
     effects: effects(h),
   });
@@ -193,7 +193,7 @@ function zoneCards(fixture: Fixture, hero: string) {
 }
 
 /** A fixture table's journal: the fixture rides in the setup, so the table replays even if the fixture file changes later. */
-export const fixtureJournal = (fixture: Fixture, seed = 1): Journal => ({ seed, setup: { scenario: `fixture-${fixture.id.replace(/\//g, '-')}`, members: [], fixture, monsters: 'run' }, commands: [] });
+export const fixtureJournal = (fixture: Fixture, seed = 1): Journal => ({ seed, setup: { scenario: `fixture-${fixture.id.replace(/\//g, '-')}`, members: [], fixture, monsters: 'run', ...(fixture.heroes ? { heroes: fixture.heroes } : {}) }, commands: [] });
 
 /** The engine for a fixture: content, rules and its journal helpers. */
 export function fixtureTable(fixture: Fixture, deck: Card[]) {

@@ -91,7 +91,7 @@ function* combinations<T>(items: T[], k: number, from = 0, chosen: T[] = []): Ge
 
 // The twelve ways to turn and flip an area pattern.
 const turn = (h: Hex): Hex => ({ q: -h.r, r: h.q + h.r });
-function symmetry(h: Hex, k: number): Hex {
+export function symmetry(h: Hex, k: number): Hex {
   let p = k >= 6 ? { q: h.r, r: h.q } : h;
   for (let i = 0; i < k % 6; i++) p = turn(p);
   return { q: p.q || 0, r: p.r || 0 };
