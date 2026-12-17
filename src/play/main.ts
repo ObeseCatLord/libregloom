@@ -105,6 +105,8 @@ const ui = {
   consume: true,
   /** The character's card action in progress: the figures picked as targets, the hex picked for a move, the area placed. */
   heroPick: [] as string[], heroHex: null as Hex | null, area: null as { anchor: Hex; orient: number } | null, heroKey: '', skipReason: '',
+  /** The figure the camera was last kept clear of the panels for. */
+  framed: '',
 };
 
 // ---- boot ---------------------------------------------------------------------
@@ -622,7 +624,28 @@ function show(v: PlayView) {
   const engineRuns = (v.monsters.mode ?? 'off') !== 'off' && Boolean(engine?.figure);
   const heroMarks = heroBoard(v);
   void scene.show(v, { actor: ui.actor, target: ui.inspect !== ui.actor ? ui.inspect : undefined, reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v) })
-    .then(() => { if (view === v) stage.dataset.ready = 'ready'; });
+    .then(() => {
+      if (view !== v) return;
+      // The figure whose turn it is must not sit behind a panel: pan once when the acting figure changes.
+      const key = actor && onTurn(v, actor) ? actor.id : '';
+      if (key && key !== ui.framed) { ui.framed = key; scene.keepClear(actor!.hex, clearRect()); }
+      stage.dataset.ready = 'ready';
+    });
+}
+
+/** The part of the screen the HUD panels leave clear, in viewport pixels. */
+function clearRect() {
+  const box = (sel: string) => { const e = document.querySelector<HTMLElement>(sel); return e && !e.hidden && e.getClientRects().length ? e.getBoundingClientRect() : null; };
+  const margin = 56;
+  const left = Math.max(0, ...['#hud-hero-cluster', '#zoo-panel'].map(s => box(s)?.right ?? 0));
+  const top = Math.max(0, ...['#hud-timeline', '#hud-top-center', '#hud-top-right'].map(s => box(s)?.bottom ?? 0));
+  const tray = box('#tray');
+  const inspect = box('#inspect');
+  return {
+    left: left + margin, top: top + margin,
+    right: (inspect?.left ?? innerWidth) - margin,
+    bottom: (tray && tray.height > 0 ? tray.top : innerHeight) - margin,
+  };
 }
 
 /** What the board shows of the engine's plan: its route, the hexes a tie leaves open, and whom it may attack. */

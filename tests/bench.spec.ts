@@ -130,7 +130,7 @@ test('a flight runs a state, asks for a vote, records it and downloads the resul
   await page.evaluate(() => localStorage.clear());
   await page.goto('/bench.html#flight=first-flight');
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'First flight: awkward moments' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'The first flight' })).toBeVisible();
   await page.getByPlaceholder('Your name or handle (optional)').fill('Tester');
   await page.getByRole('button', { name: 'Begin' }).click();
   const frame = page.frameLocator('iframe.flight-frame');

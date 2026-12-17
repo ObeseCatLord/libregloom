@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "first-flight",
-  "title": "First flight: awkward moments",
+  "title": "The first flight",
   "intro": "Thirteen moments of the table, about a minute each. Each opens the real thing: poke at it, then press Done and say how it felt. Bookmark anything that bothers you as you go.",
   "entries": [
     { "state": "cards-three-heroes", "question": "You are playing three heroes alone. Is choosing cards for all of them in one place easy, or do you lose track of whose hand this is?" },

@@ -383,6 +383,36 @@ export class PlayScene {
     this.orbit.update();
   }
 
+  /**
+   * Pans the view (never zooms or turns it) so a hex sits inside `safe`, a rectangle of viewport pixels the HUD
+   * panels leave clear. Does nothing when the hex is already inside.
+   */
+  keepClear(hex: Hex, safe: { left: number; top: number; right: number; bottom: number }) {
+    // The first frame may not have been drawn yet: bring the camera's matrices up to date before projecting.
+    if (!this.stage.clientHeight) return;
+    this.camera.aspect = this.stage.clientWidth / this.stage.clientHeight;
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld(true);
+    const at = this.screenOf(hex);
+    if (![at.x, at.y].every(Number.isFinite)) return;
+    const x = Math.min(Math.max(at.x, safe.left), Math.max(safe.left, safe.right));
+    const y = Math.min(Math.max(at.y, safe.top), Math.max(safe.top, safe.bottom));
+    if (Math.abs(x - at.x) < 1 && Math.abs(y - at.y) < 1) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ground = new T.Plane(new T.Vector3(0, 1, 0), -.1);
+    const under = (sx: number, sy: number) => {
+      const ray = new T.Raycaster();
+      ray.setFromCamera(new T.Vector2((sx - rect.left) / rect.width * 2 - 1, -(sy - rect.top) / rect.height * 2 + 1), this.camera);
+      return ray.ray.intersectPlane(ground, new T.Vector3());
+    };
+    const [from, to] = [under(at.x, at.y), under(x, y)];
+    if (!from || !to) return;
+    const pan = from.sub(to).setY(0);
+    this.camera.position.add(pan);
+    this.orbit.target.add(pan);
+    this.orbit.update();
+  }
+
   /** Screen position of a hex, for tests and overlays. */
   /** The hex a figure is drawn on right now (for tests). */
   drawnHex(id: string): string | undefined { return this.figures.get(id)?.hex; }

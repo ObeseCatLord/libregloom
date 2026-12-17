@@ -42,7 +42,7 @@ function render() {
     el('h1', { textContent: 'State bench' }),
     el('p', { className: 'bench-intro', textContent: 'Each state opens the real table, on the real engine, in one awkward moment. Jump in, poke at it, then go back. A flight runs a handful of them in order and asks what you thought.' }),
     el('div', { className: 'bench-actions' },
-      ...flights.map(f => el('a', { className: 'bench-primary', href: flightHref(f.id), textContent: `Start flight: ${f.title}` })),
+      ...flights.map(f => el('a', { className: 'bench-primary', href: flightHref(f.id), textContent: `Start ${f.title.toLowerCase()}` })),
       el('button', { type: 'button', textContent: 'Load a state or flight file…', onclick: () => fileInput.click() }), fileInput),
     message,
     el('div', { className: 'bench-columns' },
@@ -54,3 +54,4 @@ function render() {
 
 if (/^#flight=/.test(location.hash)) runFlightPage(main, decodeURIComponent(location.hash.slice('#flight='.length)));
 else render();
+window.addEventListener('hashchange', () => location.reload());

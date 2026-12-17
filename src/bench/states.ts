@@ -27,49 +27,49 @@ export const benchStates: BenchState[] = [
     source: { fixture: 'zoo/push-into-trap' }, steps: [solo], monsters: 'run',
   }),
   table('half-played-move', 'Your turn', 'A half played, a move to choose', 'The Ropewright played Stride’s bottom: move 4 is lit, the hound blocks the way.', {
-    source: { fixture: 'zoo/hero-moves' }, monsters: 'run', ui: { actor: 'rope', topView: true },
+    source: { fixture: 'zoo/hero-moves' }, monsters: 'run', ui: { actor: 'rope' },
     steps: [solo, { choose: { rope: ['hero-vault', 'hero-stride'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-stride', half: 'bottom' } }],
   }),
   table('aoe-placement', 'Your turn', 'Placing an area attack', 'Burst is played: choose where it lands and which way it faces.', {
-    source: { fixture: 'zoo/hero-areas' }, monsters: 'run', ui: { actor: 'rope', topView: true },
+    source: { fixture: 'zoo/hero-areas' }, monsters: 'run', ui: { actor: 'rope' },
     steps: [solo, { choose: { rope: ['hero-burst', 'hero-cleave'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-burst', half: 'top' } }],
   }),
   table('push-choice', 'Your turn', 'Where does the push end?', 'The attack hit; the hound may be pushed two hexes and the table picks where it lands.', {
-    source: { fixture: 'zoo/hero-forces' }, monsters: 'run', ui: { actor: 'rope', topView: true },
+    source: { fixture: 'zoo/hero-forces' }, monsters: 'run', ui: { actor: 'rope' },
     steps: [solo, { choose: { rope: ['hero-shove', 'hero-hook'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-shove', half: 'top' } },
       { hero: { kind: 'attack', targets: ['hound-2'] } }],
   }),
   table('monster-tie', 'Monsters', 'A monster turn paused on a tie', 'The hound could step to either of two hexes; it waits for the table to choose.', {
-    source: { fixture: 'zoo/monster-tie' }, monsters: 'run', ui: { topView: true },
+    source: { fixture: 'zoo/monster-tie' }, monsters: 'run', 
     steps: [solo, { choose: 'first' }, { endTurns: 2 }, { engine: true }],
   }),
   table('monster-mid-turn', 'Monsters', 'A monster group in the middle of its turn', 'The elite hound has planned its route and waits; Next figure plays it, one figure at a time.', {
-    source: { fixture: 'zoo/monster-round' }, monsters: 'step', ui: { topView: true },
+    source: { fixture: 'zoo/monster-round' }, monsters: 'step', 
     steps: [solo, { choose: 'first' }, { endTurns: 3 }, { engineSteps: 1 }],
   }),
   table('resolve-by-hand', 'Monsters', 'A card the engine hands to the table', 'The engine could not play this ability card, so it lists the lines and waits for you.', {
-    source: { fixture: 'zoo/monster-round' }, monsters: 'run', ui: { topView: true },
+    source: { fixture: 'zoo/monster-round' }, monsters: 'run', 
     steps: [solo, { choose: 'first' }, { endTurns: 3 },
       { action: { type: 'monster', step: { kind: 'manual', lines: ['Move 3, then attack 2.', 'The engine does not read this line; play it with the figures below.'] } } }],
   }),
   table('exhausted-hero', 'Rest and exhaustion', 'A hero with no cards left to play', 'Round 2 begins and the Ember Scribe, with one card and one discard, cannot play or rest: exhausted.', {
-    source: { fixture: 'zoo/exhaustion' }, monsters: 'run', ui: { topView: true },
+    source: { fixture: 'zoo/exhaustion' }, monsters: 'run', 
     steps: [solo, { action: { type: 'gm', edit: { kind: 'end-round' }, reason: 'the first round is played' } }],
   }),
   table('long-rest', 'Rest and exhaustion', 'A long rest', 'The Monk rested instead of choosing cards; now the table asks which discard to lose.', {
-    source: { fixture: 'zoo/long-rest' }, monsters: 'run', ui: { actor: 'monk', topView: true },
+    source: { fixture: 'zoo/long-rest' }, monsters: 'run', ui: { actor: 'monk' },
     steps: [solo, { choose: { monk: 'rest' } }, { endTurnsUntil: 'monk' }],
   }),
   table('door-reveal', 'Exploring', 'A door opens on a new room', 'The Ropewright just stepped onto the door: room B and its two crawlers are on the board.', {
-    source: { fixture: 'zoo/door-and-reveal' }, monsters: 'off', ui: { actor: 'rope', topView: true },
+    source: { fixture: 'zoo/door-and-reveal' }, monsters: 'off', ui: { actor: 'rope' },
     steps: [solo, { action: { type: 'move', figure: 'rope', hex: hex(4, 1) } }],
   }),
   table('scenario-won', 'Endings', 'The scenario is won', 'The last hound fell; the result banner and the end-of-scenario tools show.', {
-    source: { fixtureInline: { ...bundledFixture('zoo/monster-tie')!, win: ['Kill all enemies'] } }, monsters: 'run', ui: { topView: true },
+    source: { fixtureInline: { ...bundledFixture('zoo/monster-tie')!, win: ['Kill all enemies'] } }, monsters: 'run', 
     steps: [solo, { choose: 'first' }, { endTurnsUntil: 'rope' }, { action: { type: 'attack', attacker: 'rope', target: 'hound-1', value: 9 } }],
   }),
   table('scenario-lost', 'Endings', 'The scenario is lost', 'Both heroes are down.', {
-    source: { fixtureInline: { ...bundledFixture('zoo/monster-tie')!, win: ['Kill all enemies'] } }, monsters: 'run', ui: { topView: true },
+    source: { fixtureInline: { ...bundledFixture('zoo/monster-tie')!, win: ['Kill all enemies'] } }, monsters: 'run', 
     steps: [solo, { action: { type: 'hp', figure: 'rope', delta: -99, reason: 'bench' } }, { action: { type: 'hp', figure: 'scribe', delta: -99, reason: 'bench' } }],
   }),
 
