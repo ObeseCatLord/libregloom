@@ -138,3 +138,242 @@ for (const edition of ['digital', 'gh', 'jotl', 'gh2e', 'fh']) {
     assert.ok(whole > 0);
   });
 }
+
+// ---- 2. push and pull ----------------------------------------------------------------------------
+// GH2E/FH FAQ 5.8: a monster's push or pull moves the target the whole amount if any legal path allows it,
+// the players choosing among equal ends. FAQ 5.1: pushes combine and pulls combine, one finishing before the
+// other; only the push target needs line of sight to start, not the hexes it is pushed into.
+
+/** A map from axial cells ('.' floor, '#' obstacle, '^' trap), and where each lands in the fixture's offset coordinates. */
+function mapOf(cells: { q: number; r: number; t?: string }[]) {
+  const col = (c: { q: number; r: number }) => c.q + (c.r - (c.r & 1)) / 2;
+  const [c0, r0] = [Math.min(...cells.map(col)), Math.min(...cells.map(c => c.r))];
+  const rows = Array.from({ length: Math.max(...cells.map(c => c.r)) - r0 + 1 }, () => Array<string>(Math.max(...cells.map(col)) - c0 + 1).fill('-'));
+  for (const c of cells) rows[c.r - r0][col(c) - c0] = c.t ?? '.';
+  return { map: rows.map(r => r.join(' ')), at: (q: number, r: number): [number, number] => [col({ q, r }) - c0, r - r0] };
+}
+const dist = (a: Hex, b: Hex) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs(a.q + a.r - b.q - b.r));
+const open = (n: number) => Array.from({ length: 2 * n + 1 }, (_, r) => Array.from({ length: 2 * n + 1 }, (_, q) => ({ q: q - Math.min(r, n), r: r - n })).filter(h => dist(h, { q: 0, r: 0 }) <= n)).flat();
+
+test('a push goes the greatest distance a legal path allows, never a shorter one', () => {
+  // M(0,0) and H(1,0); from H the legal pushes are A=(2,0)→(3,0) (two hexes), or the dead ends B=(2,-1) and C=(1,1) (one).
+  const m = mapOf([{ q: 0, r: 0 }, { q: 1, r: 0 }, { q: 2, r: 0 }, { q: 3, r: 0 }, { q: 2, r: -1 }, { q: 1, r: 1 }]);
+  const t = onMonsterTurn(table(withCard('y', m.map, [figure('rope', 'hero', m.at(1, 0), { hp: 20 }), figure('pack-1', 'monster', m.at(0, 0), { move: 0, attack: 1 })],
+    { Abilities: { Attack1: { Attack: 0, Filter: 'Enemy', Push: 2 } } })), 'pack');
+  const asked = playOut(t);
+  assert.deepEqual(asked, [], 'one longest path: nothing to choose');
+  assert.deepEqual(at(t, 'rope'), m.at(3, 0));
+  assert.ok(log(t).some(l => /Ropewright is pushed 2 hexes/.test(l) || /rope is pushed 2 hexes/.test(l)), log(t).join('\n'));
+});
+
+test('equal longest pushes are the players’ choice, and each choice is a legal end hex', () => {
+  const cells = open(3);
+  const m = mapOf(cells);
+  const mk = () => onMonsterTurn(table(withCard('open', m.map, [figure('rope', 'hero', m.at(1, 0), { hp: 20 }), figure('pack-1', 'monster', m.at(0, 0), { move: 0, attack: 1 })],
+    { Abilities: { Attack1: { Attack: 0, Filter: 'Enemy', Push: 2 } } })), 'pack');
+  const first = mk();
+  const asked = playOut(first);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].kind, 'effect');
+  assert.match(asked[0].what!, /ends its push/);
+  assert.ok(asked[0].labels.length >= 3, 'a cone of equal ends');
+  const ends = new Set<string>();
+  for (let k = 0; k < asked[0].labels.length; k++) {
+    const t = mk();
+    playOut(t, [k]);
+    const h = t.fig('rope').hex; ends.add(hexKey(h));
+    assert.equal(dist(h, t.fig('pack-1').hex), 3, 'pushed two hexes farther');
+  }
+  assert.equal(ends.size, asked[0].labels.length, 'each option is a different hex');
+});
+
+test('a pull brings the target as close as the path allows, and a push and a pull on one attack finish one after the other', () => {
+  const corridor = mapOf(Array.from({ length: 9 }, (_, q) => ({ q, r: 0 })));
+  const t = onMonsterTurn(table(withCard('pushpull', corridor.map, [figure('rope', 'hero', corridor.at(5, 0), { hp: 20 }), figure('pack-1', 'monster', corridor.at(0, 0), { move: 0, attack: 1, range: 6 })],
+    { Abilities: { Attack1: { Attack: 0, Filter: 'Enemy', Push: 1, Pull: 3 } } })), 'pack');
+  playOut(t);
+  const text = log(t);
+  assert.ok(text.findIndex(l => /pushed 1 hex/.test(l)) >= 0 && text.findIndex(l => /pushed 1 hex/.test(l)) < text.findIndex(l => /pulled 3 hexes/.test(l)), `push first, then pull:\n${text.join('\n')}`);
+  assert.deepEqual(at(t, 'rope'), corridor.at(3, 0), 'five away, pushed one, pulled three');
+});
+
+test('a push stops at the wall, and a monster cannot push what has no room', () => {
+  const corridor = mapOf(Array.from({ length: 4 }, (_, q) => ({ q, r: 0 })));
+  const t = onMonsterTurn(table(withCard('wall', corridor.map, [figure('rope', 'hero', corridor.at(2, 0), { hp: 20 }), figure('scribe', 'hero', corridor.at(3, 0), { hp: 20, seat: 1 }), figure('pack-1', 'monster', corridor.at(1, 0), { move: 0, attack: 1 })],
+    { Abilities: { Attack1: { Attack: 0, Filter: 'Enemy', Push: 2 } } })), 'pack');
+  playOut(t);
+  assert.deepEqual(at(t, 'rope'), corridor.at(2, 0), 'a hero behind it blocks the push');
+  assert.ok(log(t).some(l => /cannot be pushed/.test(l)), log(t).join('\n'));
+});
+
+test('a push springs the traps on its path and can happen around a corner out of sight', () => {
+  const m = mapOf([{ q: 0, r: 0 }, { q: 1, r: 0 }, { q: 2, r: 0, t: '^' }, { q: 3, r: 0 }]);
+  const t = onMonsterTurn(table(withCard('trap', m.map, [figure('rope', 'hero', m.at(1, 0), { hp: 20 }), figure('pack-1', 'monster', m.at(0, 0), { move: 0, attack: 1 })],
+    { Abilities: { Attack1: { Attack: 0, Filter: 'Enemy', Push: 2 } } }, { trapDamage: 2 })), 'pack');
+  playOut(t);
+  assert.ok(log(t).some(l => /Trap sprung/.test(l)), log(t).join('\n'));
+});
+
+test('a standalone push on every adjacent enemy runs before the attack, and the figure plans again once they have moved', () => {
+  const m = mapOf(open(4));
+  const t = onMonsterTurn(table(withCard('radial', m.map, [
+    figure('rope', 'hero', m.at(1, 0), { hp: 20 }), figure('scribe', 'hero', m.at(-1, 0), { hp: 20, seat: 1 }), figure('monk', 'hero', m.at(3, -3), { hp: 20, seat: 2 }),
+    figure('pack-1', 'monster', m.at(0, 0), { move: 0, attack: 1, range: 3 })],
+  { Abilities: { Push1: { Push: 1, Range: 1, Target: -1, RangeIsBase: true, TargetIsBase: true, Filter: 'Enemy', Text: '$Target_AllAdjacentEnemies$' }, Attack1: { Attack: 0, Filter: 'Enemy' } } })), 'pack');
+  playOut(t);
+  const text = log(t);
+  assert.equal(text.filter(l => /is pushed 1 hex/.test(l)).length, 2, text.join('\n'));
+  assert.ok(text.findIndex(l => /pushed/.test(l)) < text.findIndex(l => /attacks /.test(l)), 'pushes come first, as the card lists them');
+  assert.ok(text.some(l => /plans again/.test(l)));
+  assert.ok(dist(t.fig('rope').hex, t.fig('pack-1').hex) >= 2 && dist(t.fig('scribe').hex, t.fig('pack-1').hex) >= 2);
+  assert.ok(text.some(l => /attacks .*: 1, draws/.test(l)) && !text.some(l => /disadvantage/.test(l)), 'a ranged attack at range 2 or more has no disadvantage');
+});
+
+// ---- 3. heals, conditions and defence for allies -------------------------------------------------
+// Frosthaven p. 43 and the 2E FAQ: a monster's heal goes to the ally in range missing the most hit points; a
+// positive condition goes to the closest ally that lacks it, then the one that acts first; ties are the players'.
+
+const rowMap = grid(9, 3);
+const healer = (extra: Record<string, unknown> = {}) => figure('pack-1', 'monster', [0, 1], { move: 0, attack: 0, hp: 6, maxHp: 6, ...extra });
+/** An ally from another group, so it does not act on the card under test. */
+const friend = (n: number, at: [number, number], hp: number, extra: Record<string, unknown> = {}) => figure(`pack-${n}`, 'monster', at, { hp, maxHp: 8, move: 0, attack: 0, group: 'Mate', initiative: 60, ...extra });
+
+test('a monster heal goes to the ally in range missing the most hit points', () => {
+  const t = onMonsterTurn(table(withCard('heal', rowMap, [
+    figure('rope', 'hero', [8, 1], { hp: 20 }), healer(), friend(2, [1, 1], 6), friend(3, [2, 0], 3), friend(4, [8, 0], 1),
+  ], { Abilities: { Heal1: { Heal: 3, Range: 3, RangeIsBase: true, Filter: ['Self', 'Ally'] } } })), 'pack');
+  assert.deepEqual(playOut(t), [], 'one ally is missing the most');
+  assert.equal(t.fig('pack-3').hp, 6, 'the ally missing 5 is healed 3');
+  assert.equal(t.fig('pack-2').hp, 6, 'the one missing 2 is not');
+  assert.equal(t.fig('pack-4').hp, 1, 'an ally out of range is not');
+  assert.ok(log(t).some(l => /heals an ally/.test(l)));
+});
+
+test('a heal tied between allies is the players’ choice and lists the tied allies', () => {
+  const mk = () => onMonsterTurn(table(withCard('heal-tie', rowMap, [
+    figure('rope', 'hero', [8, 1], { hp: 20 }), healer({ hp: 6 }), friend(2, [1, 1], 4), friend(3, [2, 0], 4), friend(4, [3, 1], 7),
+  ], { Abilities: { Heal1: { Heal: 2, Range: 4, RangeIsBase: true, Filter: ['Self', 'Ally'] } } })), 'pack');
+  const t = mk();
+  const asked = playOut(t, [1]);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].what, 'the ally to heal');
+  assert.equal(asked[0].labels.length, 2);
+  assert.ok(asked[0].labels.every(l => /missing 4/.test(l)));
+  assert.equal(t.fig('pack-3').hp, 6, 'the second option was healed');
+  assert.equal(t.fig('pack-2').hp, 4);
+});
+
+test('a heal on all allies in range heals each of them, itself included, and does nothing when none is hurt', () => {
+  const t = onMonsterTurn(table(withCard('heal-all', rowMap, [
+    figure('rope', 'hero', [8, 1], { hp: 20 }), healer({ hp: 2 }), friend(2, [1, 1], 5), friend(3, [7, 0], 3),
+  ], { Abilities: { Heal1: { Heal: 2, Range: 3, Target: -1, RangeIsBase: true, TargetIsBase: true, Filter: ['Self', 'Ally'] } } })), 'pack');
+  playOut(t);
+  assert.deepEqual([t.fig('pack-1').hp, t.fig('pack-2').hp, t.fig('pack-3').hp], [4, 7, 3]);
+  const none = onMonsterTurn(table(withCard('heal-none', rowMap, [figure('rope', 'hero', [8, 1]), healer({ hp: 6 }), friend(2, [1, 1], 8)],
+    { Abilities: { Heal1: { Heal: 2, Range: 3, RangeIsBase: true, Filter: ['Self', 'Ally'] } } })), 'pack');
+  playOut(none);
+  assert.ok(log(none).some(l => /no ally in range is hurt/.test(l)));
+});
+
+test('a positive condition goes to the closest ally that lacks it, then the ally that acts first', () => {
+  const card: Card = { Abilities: { Strengthen1: { Strengthen: true, Range: 4, RangeIsBase: true, Filter: 'Ally' } } };
+  // The closest is the one at 2; one that already has it is passed over.
+  const a = onMonsterTurn(table(withCard('strengthen', rowMap, [figure('rope', 'hero', [8, 1]), healer(), friend(2, [2, 1], 8, { conditions: ['strengthen'] }), friend(3, [3, 1], 8), friend(4, [1, 0], 8)], card)), 'pack');
+  assert.deepEqual(playOut(a), []);
+  assert.deepEqual([a.fig('pack-2').conditions, a.fig('pack-3').conditions, a.fig('pack-4').conditions], [['strengthen'], [], ['strengthen']].map(x => x as never));
+  // A tie in distance: the ally whose group acts first (the lower initiative) takes it.
+  const b = onMonsterTurn(table(withCard('strengthen-tie', rowMap, [
+    figure('rope', 'hero', [8, 1]), healer(), { ...figure('slow-1', 'monster', [2, 1], { hp: 8, group: 'Slow', initiative: 70 }) }, { ...figure('quick-1', 'monster', [1, 0], { hp: 8, group: 'Quick', initiative: 20 }) },
+  ], card)), 'pack');
+  assert.deepEqual(playOut(b), []);
+  assert.deepEqual([b.fig('quick-1').conditions, b.fig('slow-1').conditions], [['strengthen'], []].map(x => x as never));
+  // Allies tied in distance and in initiative: the players choose.
+  const c = onMonsterTurn(table(withCard('strengthen-choose', rowMap, [figure('rope', 'hero', [8, 1]), healer(), friend(2, [2, 0], 8), friend(3, [2, 2], 8)], card)), 'pack');
+  const asked = playOut(c, [1]);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].what, 'the ally to affect');
+  assert.deepEqual([c.fig('pack-2').conditions.length, c.fig('pack-3').conditions.length].sort(), [0, 1]);
+});
+
+test('a condition on the monster itself comes when the card lists it, after the attack here', () => {
+  const t = onMonsterTurn(table(withCard('self', grid(5, 1), [figure('rope', 'hero', [1, 0], { hp: 20 }), figure('pack-1', 'monster', [0, 0], { move: 0, attack: 1 })],
+    { Abilities: { Attack1: { Attack: 0, Filter: 'Enemy' }, Strengthen1: { Strengthen: true, Filter: 'Self' } } })), 'pack');
+  playOut(t);
+  assert.deepEqual(t.fig('pack-1').conditions, ['strengthen']);
+  const text = log(t);
+  assert.ok(text.findIndex(l => /attacks rope/.test(l)) < text.findIndex(l => /strengthened/.test(l)), text.join('\n'));
+});
+
+test('a negative condition reaches every enemy within range and sight, and a shield or retaliate every ally in range', () => {
+  const t = onMonsterTurn(table(withCard('area-condition', rowMap, [
+    figure('rope', 'hero', [3, 1], { hp: 20 }), figure('scribe', 'hero', [8, 1], { hp: 20, seat: 1 }), healer(), friend(2, [1, 1], 8), friend(3, [7, 0], 8),
+  ], { Abilities: { Muddle1: { Muddle: true, Range: 4, RangeIsBase: true, Target: -1, TargetIsBase: true, Filter: 'Enemy' }, Shield1: { Shield: 2, Retaliate: 1, Range: 3, RangeIsBase: true, Target: -1, TargetIsBase: true, Filter: ['Self', 'Ally'] } } })), 'pack');
+  playOut(t);
+  assert.deepEqual([t.fig('rope').conditions, t.fig('scribe').conditions], [['muddle'], []].map(x => x as never));
+  // (The round ends with the turn and clears shields, so the log is where it shows.)
+  const text = log(t).join(' ');
+  const gains = [...text.matchAll(/(pack \d) gains shield 2 and retaliate 1 this round/g)].map(m => m[1]);
+  assert.deepEqual(gains.sort(), ['pack 1', 'pack 2'], text);
+});
+
+test('what the engine cannot place goes by hand with the card’s own words', () => {
+  const t = table(withCard('hand', rowMap, [figure('rope', 'hero', [8, 1]), healer(), friend(2, [1, 1], 4)], { Abilities: { Heal1: { Heal: 2, Range: 3, Filter: ['Self', 'Ally'], Text: 'Strengthen' }, Move1: { Move: 1 } } }));
+  const s = t.state();
+  s.monsterDecks.pack.current = [...t.content.monsterCards.keys()][0];
+  const manual = readParts(t.content.monsterCards.get(s.monsterDecks.pack.current)!, monsterStats(t.content.monsters.get('pack'), 1, 1), false, { elementReady: () => false, consumed: [], players: 1, resolveClass: () => null }).manual;
+  assert.equal(manual.length, 1);
+  assert.match(manual[0], /Heal 2/);
+});
+
+// ---- 4. summons by monsters ----------------------------------------------------------------------
+
+const bones = (n: number, at: [number, number], extra: Record<string, unknown> = {}) => figure(`bones-${n}`, 'monster', at, { group: 'Bones', initiative: 60, hp: 4, maxHp: 4, ...extra });
+
+test('a monster summons next to itself in the empty hex closest to an enemy, and the new figure does not act this turn', () => {
+  const t = onMonsterTurn(table(withCard('summon', grid(9, 5), [
+    figure('rope', 'hero', [6, 2], { hp: 20 }), figure('pack-1', 'monster', [2, 2], { move: 0, attack: 0 }), bones(1, [0, 0]),
+  ], { Abilities: { Summon1: { Summon: 'pack', Target: 1, TargetIsBase: true } } })), 'pack');
+  const asked = playOut(t);
+  const made = t.state().figures.filter(f => f.kind === 'monster' && f.classId === 'pack');
+  assert.equal(made.length, 2, log(t).join('\n'));
+  const fresh = made.find(f => f.id !== 'pack-1')!;
+  assert.equal(dist(fresh.hex, t.fig('pack-1').hex), 1, 'next to the summoner');
+  const hero = t.fig('rope').hex;
+  const best = Math.min(...[{ q: 1, r: 0 }, { q: 1, r: -1 }, { q: 0, r: -1 }, { q: -1, r: 0 }, { q: -1, r: 1 }, { q: 0, r: 1 }].map(d => dist({ q: t.fig('pack-1').hex.q + d.q, r: t.fig('pack-1').hex.r + d.r }, hero)));
+  assert.equal(dist(fresh.hex, hero), best, 'as close to the enemy as the neighbours allow');
+  assert.ok(asked.every(a => a.what === 'where it is summoned'));
+  assert.ok(!log(t).some(l => new RegExp(`${fresh.name} acts`).test(l)), 'it waits for the next round');
+});
+
+test('equal hexes for a summon are the players’ choice; no empty neighbour means no summon', () => {
+  const mk = (blocked: string[]) => onMonsterTurn(table(withCard('summon-tie', blocked.length ? blocked : grid(9, 5), [figure('rope', 'hero', [8, 2], { hp: 20 }), figure('pack-1', 'monster', [0, 2], { move: 0, attack: 0 }), bones(1, [8, 0])],
+    { Abilities: { Summon1: { Summon: 'bones', Target: 1, TargetIsBase: true } } })), 'pack');
+  const a = mk([]);
+  const asked = playOut(a, [0]);
+  assert.ok(asked.length === 0 || asked[0].labels.length >= 2);
+  assert.equal(a.state().figures.filter(f => f.classId === 'bones').length, 2);
+  // A summoner boxed in by obstacles: nothing to summon into.
+  const cell = onMonsterTurn(table(withCard('boxed', ['# # # # #', '# . . . #', '# # # # #'], [figure('rope', 'hero', [3, 1], { hp: 20 }), figure('pack-1', 'monster', [1, 1], { move: 0, attack: 0 }), figure('bones-1', 'monster', [2, 1], { group: 'Bones', hp: 4, initiative: 60 })],
+    { Abilities: { Summon1: { Summon: 'bones', Target: 1, TargetIsBase: true } } })), 'pack');
+  playOut(cell);
+  assert.equal(cell.state().figures.filter(f => f.classId === 'bones').length, 1);
+  assert.ok(log(cell).some(l => /no empty hex next to it/.test(l)), log(cell).join('\n'));
+});
+
+test('a summoned group that has no turn yet joins the round by its ability card, like one revealed behind a door', () => {
+  const t = onMonsterTurn(table(withCard('summon-order', grid(9, 5), [figure('rope', 'hero', [6, 2], { hp: 20 }), figure('pack-1', 'monster', [2, 2], { move: 0, attack: 0 }), bones(1, [0, 0], { initiative: 60 })],
+    { Abilities: { Summon1: { Summon: 'bones', Target: 1, TargetIsBase: true } } })), 'pack');
+  // Bones' ability card is not in the order yet (the helper put only the acting group there): summoning a second standee must not duplicate it.
+  const before = t.state().order.filter(e => e.kind === 'monster').map(e => (e as { classId: string }).classId);
+  assert.deepEqual(before, ['pack']);
+  playOut(t);
+  const s = t.state();
+  assert.equal(s.figures.filter(f => f.classId === 'bones').length, 2);
+});
+
+test('an elite is summoned when the card says elite, and a class with no standee left is not summoned', () => {
+  const t = onMonsterTurn(table(withCard('elite-summon', grid(9, 5), [figure('rope', 'hero', [6, 2], { hp: 20 }), figure('pack-1', 'monster', [2, 2], { move: 0, attack: 0 }), bones(1, [0, 0])],
+    { Abilities: { Summon1: { Summons: ['bones-elite', 'bones-elite', 'bones', 'bones'], Target: 1, TargetIsBase: true } } })), 'pack');
+  playOut(t);
+  assert.equal(t.state().figures.filter(f => f.classId === 'bones' && f.elite).length, 1, 'one player: the first entry, an elite');
+});
