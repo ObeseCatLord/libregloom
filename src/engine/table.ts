@@ -99,7 +99,7 @@ export function fixtureContent(fixture: Fixture, deck: Card[]): Content {
     const card = allCards.find(c => c.id === id)!;
     for (const half of [card.top, card.bottom]) {
       const sm = half.action?.summon;
-      if (sm) summons.set(`${h.id}:${slug(sm.name)}`, { id: `${h.id}:${slug(sm.name)}`, classId: h.id, name: sm.name, cardId: card.id, level: 1, health: sm.hp, attack: 0, movement: 0, range: 0, flying: false, notes: [] });
+      if (sm) summons.set(`${h.id}:${slug(sm.name)}`, { id: `${h.id}:${slug(sm.name)}`, classId: h.id, name: sm.name, cardId: card.id, level: 1, health: sm.hp, attack: sm.attack ?? 0, movement: sm.move ?? 0, range: sm.range ?? 0, flying: false, notes: [] });
     }
   }
 

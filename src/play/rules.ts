@@ -1625,7 +1625,7 @@ export function createRules(content: Content) {
         break;
       }
       case 'skip': {
-        need(a, 'Nothing is left to skip.');
+        need(a || ht!.forces.length, 'Nothing is left to skip.');
         if (ht!.forces.length) { const fo = ht!.forces.shift()!; text = ` ${label(s, fo.target)} is not ${fo.how === 'push' ? 'pushed' : 'pulled'}.${ruling(seat, step.reason)}`; break; }
         const ch = choiceFor(content, s, ht!);
         const none = !ch || (ch.kind === 'move' && !ch.hexes.length) || (ch.kind === 'attack' && !ch.area && !ch.targets.length) || (ch.kind === 'attack' && ch.area && !ch.area.anchors.length)
@@ -1733,6 +1733,7 @@ export function createRules(content: Content) {
         if (cur.heroTurn) {
           const made = cur.figures.filter(x => x.kind === 'summon' && x.owner === owner.id).at(-1);
           const o = ownerOf(cur, ht!.hero)!;
+          if (made && !def && sa.stats) made.summon = { attack: sa.stats.attack, move: sa.stats.move, range: sa.stats.range, flying: false, notes: [] };
           if (made) o.acted = [...(o.acted ?? []), made.id];
           finish('done');
         }
@@ -2063,6 +2064,22 @@ export function createRules(content: Content) {
           const h = turnHero!;
           need(h.seat === seat || seat === 0, 'It is not your turn.');
           need(!(s.heroMode === 'auto' && s.heroTurn), `Finish the ${s.heroTurn?.source} first, or skip what is left of it.`);
+          // A summon acts right after its summoner, never on the turn it appeared.
+          if (s.heroMode === 'auto' && !h.exhausted) {
+            const next = s.figures.find(x => x.alive && x.kind === 'summon' && x.owner === h.id && !(h.acted ?? []).includes(x.id));
+            if (next) {
+              h.acted = [...(h.acted ?? []), next.id];
+              const sm = next.summon;
+              const acts: HeroAct[] = [
+                ...(sm && sm.move > 0 ? [{ kind: 'move', value: sm.move, mode: sm.flying ? 'fly' : 'walk' } as HeroAct] : []),
+                ...(sm && sm.attack > 0 ? [{ kind: 'attack', value: sm.attack, range: sm.range, targets: 1, pierce: 0, conditions: [], curse: false, push: 0, pull: 0, xpEach: 0, self: [], melee: sm.range <= 1 } as HeroAct] : []),
+              ];
+              s.heroTurn = { hero: next.id, card: 'basic', half: 'top', source: `${next.name}'s turn`, acts, done: acts.map(() => 'todo'), at: 0, consumes: [], paid: [], infuse: [], lost: false, active: null, slots: [], trail: [], forces: [] };
+              s.event = `${next.name} acts after ${h.member.name}.${heroAdvance(s, s.heroTurn)}`;
+              return s;
+            }
+            h.acted = [];
+          }
           const f = fig(s, h.id)!;
           let text = '';
           if (h.plan && 'cards' in h.plan) {

@@ -26,7 +26,7 @@ export type HeroAct =
   | { kind: 'heal'; value: number; range: number; targets: number | 'all'; self: boolean; ally: boolean }
   | { kind: 'defence'; shield: number; retaliate: number; range: number; targets: number | 'all'; self: boolean; ally: boolean }
   | { kind: 'condition'; condition: string; range: number; targets: number | 'all'; self: boolean; ally: boolean; enemy: boolean }
-  | { kind: 'summon'; name: string; key: string; /** A hand-made fixture's summon: its HP, since no import defines it. */ hp?: number; look?: string }
+  | { kind: 'summon'; name: string; key: string; /** A hand-made fixture's summon: its HP, since no import defines it. */ hp?: number; look?: string; stats?: { move: number; attack: number; range: number } }
   | { kind: 'loot'; range: number }
   | { kind: 'manual'; what: string; text: string };
 
@@ -502,12 +502,13 @@ export function readFixtureHalf(half: CardHalf): HalfRead {
   if (a.heal) r.acts.push({ kind: 'heal', value: a.heal, range: a.ally ? Math.max(1, a.range ?? 2) : 0, targets: 1, self: true, ally: Boolean(a.ally) });
   if (a.shield || a.retaliate) r.acts.push({ kind: 'defence', shield: a.shield ?? 0, retaliate: a.retaliate ?? 0, range: a.ally ? Math.max(1, a.range ?? 2) : 0, targets: 1, self: true, ally: Boolean(a.ally) });
   if (a.loot) r.acts.push({ kind: 'loot', range: a.loot });
-  if (a.summon) r.acts.push({ kind: 'summon', name: a.summon.name, key: a.summon.name, hp: a.summon.hp, ...(a.summon.look ? { look: a.summon.look } : {}) });
+  if (a.summon) r.acts.push({ kind: 'summon', name: a.summon.name, key: a.summon.name, hp: a.summon.hp, ...(a.summon.look ? { look: a.summon.look } : {}), stats: { move: a.summon.move ?? 0, attack: a.summon.attack ?? 0, range: a.summon.range ?? 0 } });
   if (consume.length) {
     const bonus = noBonus();
     bonus.conditions.push(...conds); bonus.attack = a.bonus?.attack ?? 0; bonus.xp = a.bonus?.xp ?? 0;
     const at = r.acts.findIndex(x => x.kind === 'attack');
-    r.consumes.push({ elements: consume, any: false, bonus, extra: [], at: at < 0 ? 0 : at, text: `Consume ${consume.join(' or ')}` });
+    const any = consume.includes('any');
+    r.consumes.push({ elements: any ? [] : consume, any, bonus, extra: [], at: at < 0 ? 0 : at, text: any ? 'Consume any element' : `Consume ${consume.join(' or ')}` });
   }
   r.infuse = (a.infuse ?? []).map(low);
   r.xp = half.xp ?? 0; r.lost = Boolean(half.lost); r.active = half.active ?? null;

@@ -26,8 +26,8 @@ export type AreaPattern = { hexes: Hex[]; melee?: boolean };
 export type HalfAction = {
   move?: number; jump?: boolean; fly?: boolean; attack?: number; range?: number; targets?: number;
   aoe?: AreaPattern; push?: number; pull?: number; pierce?: number; conditions?: FixtureCondition[];
-  infuse?: ElementName[]; consume?: ElementName[]; shield?: number; retaliate?: number; heal?: number;
-  loot?: number; summon?: { name: string; hp: number; look?: string };
+  infuse?: ElementName[]; consume?: (ElementName | 'any')[]; shield?: number; retaliate?: number; heal?: number;
+  loot?: number; summon?: { name: string; hp: number; look?: string; move?: number; attack?: number; range?: number };
   /** XP the half earns when played. */ xp?: number;
   /** What consuming the element adds: more attack, and XP. */ bonus?: { attack?: number; xp?: number };
   /** A heal, shield or retaliate that goes to allies within the range (and to self) rather than to self alone. */ ally?: boolean;

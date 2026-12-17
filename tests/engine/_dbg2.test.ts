@@ -1,10 +1,15 @@
 import { test } from 'node:test';
-import { offsetToHex, hexToOffset } from '../../src/engine/fixture';
 import { cardId, offer, onHeroTurn, table } from './helpers';
 test('dbg', () => {
-  const t = onHeroTurn(table('hero-moves'), 'rope', ['hero-vault', 'hero-stride']);
-  t.act({ type: 'use', card: cardId(t, 'hero-stride'), half: 'bottom' });
+  const t = onHeroTurn(table('hero-support'), 'rope', ['hero-call', 'hero-mend']);
+  t.act({ type: 'use', card: cardId(t, 'hero-call'), half: 'bottom' });
   const c: any = offer(t)!.choice;
-  console.log(c.hexes.map((x: any) => `${hexToOffset(x.hex)}:${x.cost}:${x.notes.join('/')}`).join('\n'));
-  console.log(t.state().figures.map(f => f.id + hexToOffset(f.hex)).join(' '));
+  t.act({ type: 'hero', step: { kind: 'summon', hex: c.hexes[0] } });
+  console.log(JSON.stringify(t.state().figures.find(f => f.kind === 'summon')));
+  for (let i = 0; i < 8 && t.state().phase === 'turns'; i++) t.act({ type: 'end-turn' });
+  console.log(t.state().round, t.state().phase);
+  onHeroTurn(t, 'rope', ['hero-hex', 'hero-pause']);
+  t.act({ type: 'use', card: cardId(t, 'hero-hex'), half: 'bottom' });
+  const done = t.act({ type: 'end-turn' });
+  console.log(done.event, JSON.stringify(done.heroTurn));
 });
