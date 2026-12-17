@@ -11,6 +11,7 @@
     "verify": "playwright test",
     "test": "node --import tsx --test tests/engine/*.test.ts",
     "sim": "tsx tools/sim.ts",
+    "flight-summary": "tsx tools/flight-summary.ts",
     "ai-oracle": "tsx tools/ai-oracle.ts",
     "ai-coverage": "tsx tools/ai-coverage.ts",
     "hero-coverage": "tsx tools/hero-coverage.ts",

@@ -17,6 +17,8 @@ import { ELEMENT_SVG, heroCrestSvg } from '../ui/crests';
 import { formatAbilityRow } from '../ui-tokens';
 import { findFixture, fixtureName, saveFixture, savedFixtures, zooDeck } from '../debug/zoo';
 import { fixtureContent, fixtureJournal, toFixture } from '../engine/table';
+import { saveMoment } from '../bench/moment';
+import type { OpenBench } from '../bench/runtime';
 import type { Content } from './content';
 import type { PlayState } from './rules';
 import '../style.css';
@@ -112,10 +114,57 @@ let hosted: { content: Content; history: PlayState[]; rules: Rules } | null = nu
 
 const params = new URLSearchParams(location.hash.slice(1));
 const fixtureParam = new URLSearchParams(location.search).get('fixture');
-if (params.get('host')) void bootHost(params.get('host')!);
+if (params.get('bench')) void bootBench(params.get('bench')!);
+else if (params.get('host')) void bootHost(params.get('host')!);
 else if (params.get('seat')) bootGuest(params.get('seat')!);
 else if (fixtureParam) fixtureLobby(fixtureParam);
 else void lobby();
+
+// ---- the state bench: play.html#bench=<id> opens a named moment (src/bench) ----------------------------------
+
+/** The open bench state: its fake network, and the flags to apply once the table has drawn. */
+let bench: OpenBench | null = null;
+let benchUiPending = false;
+const benchHooks = {
+  drawer: (id: string) => { if (openDrawer !== id) setDrawer(id); },
+  inspect: (id: string) => { ui.inspect = id; },
+  actor: (id: string) => { ui.actor = id; },
+  topView: (top: boolean) => { topView.setAttribute('aria-pressed', String(top)); scene.setTopView(top); },
+};
+
+async function bootBench(id: string) {
+  try {
+    const { openBench, mountOverlay } = await import('../bench/runtime');
+    bench = await openBench(id);
+    fixtureOpen = bench.ui.fixturePanel === 'open';
+    benchUiPending = true;
+    const open = bench;
+    mountOverlay(open, { save: open.boot.kind === 'host' ? () => { setDrawer('history-panel'); $('#save-moment')?.scrollIntoView(); } : undefined });
+    document.title = `Libregloom · ${open.state.title}`;
+    const boot = open.boot;
+    if (boot.kind === 'host') await bootHost(boot.code);
+    else if (boot.kind === 'guest') bootGuest(boot.invite);
+    else if (boot.kind === 'lobby') {
+      if (boot.fault === 'import') get = () => Promise.reject(new Error('No import here.'));
+      await lobby();
+    } else $('#message').textContent = boot.text;
+  } catch (error) {
+    console.error(error);
+    $('#message').textContent = (error as Error).message;
+  }
+}
+
+/** Applies a bench state's interface flags once, after the first draw. */
+function applyBenchUi(v: PlayView) {
+  if (!benchUiPending || !bench) return;
+  benchUiPending = false;
+  const flags = bench.ui;
+  if (flags.drawer) benchHooks.drawer(flags.drawer);
+  if (flags.inspect && figureById(v, flags.inspect)) benchHooks.inspect(flags.inspect);
+  if (flags.actor && figureById(v, flags.actor)) benchHooks.actor(flags.actor);
+  if (flags.topView !== undefined) benchHooks.topView(flags.topView);
+  show(v);
+}
 
 /** A fixture (the rules zoo, the Salt Vault or one saved in this browser) hosted on this table. */
 function fixtureLobby(name: string) {
@@ -216,13 +265,22 @@ async function bootHost(code: string) {
   hostEdition = journal.setup.edition ?? edition;
   const content = journal.setup.fixture ? fixtureContent(journal.setup.fixture, zooDeck) : await loadContent(get, journal.setup.scenario);
   const rules = createRules(content);
-  const history = rules.replay(journal);
+  let history: PlayState[];
+  try { history = rules.replay(journal); } catch (error) {
+    // The journal stays untouched in this browser; nothing is written until a command is accepted.
+    console.error(error);
+    stage.dataset.ready = 'broken';
+    $('#title').textContent = journal.setup.fixture?.title ?? 'A saved table';
+    $('#message').textContent = `This saved table does not replay on this version (${(error as Error).message}). It is left as it was in this browser.`;
+    return;
+  }
   hosted = { content, history, rules };
   const table = hostTable(code, { seats: journal.setup.fixture ? history[0].players : journal.setup.members.length, apply: rules.apply, view: rules.view }, history, journal, render,
     identity => { hostIdentity = identity; if (view) show(view); });
   submit = action => { table.submit(action); };
   hostSubmit = action => table.submit(action);
   hostError = table.error;
+  mountMomentTools();
   Object.assign(window, { playHost: { journal: () => JSON.parse(localStorage.getItem(playKey(roomOf(code)))!) } });
 }
 
@@ -232,7 +290,7 @@ function bootGuest(invite: string) {
     submit = action => { if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
     $('#message').textContent = 'Connecting to the host…';
   } catch (error) {
-    $('#message').textContent = (error as Error).message;
+    $('#message').textContent = `${(error as Error).message} Ask the host for a new link.`;
   }
 }
 
@@ -241,6 +299,7 @@ function render(next: PlayView | null, message?: string) {
   if (!next) return;
   view = next;
   show(next);
+  applyBenchUi(next);
   tickMonsters();
 }
 
@@ -1137,6 +1196,25 @@ function showLog(v: PlayView) {
   $('#log-tools').replaceChildren(previous ? (isHost
     ? button('Undo last', () => submit({ type: 'rollback', to: previous.revision }), { title: `Restore revision ${previous.revision}` })
     : button('Ask to undo last', () => submit({ type: 'propose', to: previous.revision, text: 'undo the last action' }))) : '');
+}
+
+/** "Save this moment as a bench state" under the game log: the host's journal as a state file, kept here and downloaded. */
+function mountMomentTools() {
+  const slot = $('#moment-tools');
+  const title = h('input', { placeholder: 'Name this moment', aria: { label: 'Bench state name' } } as Partial<HTMLInputElement>);
+  const label = h('input', { placeholder: 'One line: what is awkward here?', aria: { label: 'Bench state description' } } as Partial<HTMLInputElement>);
+  const done = h('p', { className: 'help', role: 'status' });
+  const save = () => {
+    const journal = JSON.parse(localStorage.getItem(playKey(roomOf(hostCode))) ?? 'null') as Journal | null;
+    if (!journal || !title.value.trim()) { done.textContent = journal ? 'Give the moment a name first.' : 'This table is not stored in this browser.'; return; }
+    const state = saveMoment(journal, { title: title.value, label: label.value, ui: {
+      ...(openDrawer ? { drawer: openDrawer as 'monsters-panel' | 'party-panel' | 'history-panel' } : {}),
+      ...(ui.inspect ? { inspect: ui.inspect } : {}), ...(ui.actor ? { actor: ui.actor } : {}),
+      ...(topView.getAttribute('aria-pressed') === 'true' ? { topView: true } : {}) } });
+    done.textContent = `Saved as ${state.id} and downloaded. Open the bench page to find it under Saved.`;
+  };
+  slot.replaceChildren(h('details', { id: 'save-moment', className: 'zoo-save' }, h('summary', { textContent: 'Save this moment as a bench state' }),
+    title, label, h('div', { className: 'row' }, button('Save and download', save, { className: 'primary' }), h('a', { href: './bench.html', target: '_blank', textContent: 'Open the bench' })), done));
 }
 
 // ---- fixtures and GM edits -------------------------------------------------------

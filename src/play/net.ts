@@ -7,6 +7,10 @@
 import { localLinks, type Connect, type Link } from '../link';
 import { remoteLinks } from '../remote-link';
 
+/** The wire the tables run over. The state bench swaps in a fake one (src/bench/fake-net.ts) behind the same functions. */
+export const transport = { local: localLinks, remote: remoteLinks };
+export function useTransport(replacement: Partial<typeof transport>) { Object.assign(transport, replacement); }
+
 export interface Game<A, S, V> {
   seats: number;
   apply(history: readonly S[], command: { id: string; revision: number; seat: number; action: A }): S;
@@ -16,7 +20,7 @@ type Command<A> = { id: string; revision: number; seat: number; action: A };
 export interface StoredJournal<A> { seed: number; commands: Command<A>[] }
 
 type GuestPacket<A> = { type: 'join'; token: string; instance: string } | { type: 'command'; id: string; revision: number; action: A };
-type HostPacket<V> = { type: 'snapshot'; view: V; seat: number; ack?: string; error?: string } | { type: 'superseded' };
+type HostPacket<V> = { type: 'snapshot'; view: V; seat: number; ack?: string; error?: string } | { type: 'superseded' } | { type: 'refused' };
 export type Render<V> = (view: V | null, message?: string) => void;
 
 const MAX_GUESTS = 3;
@@ -87,7 +91,12 @@ export function hostTable<A, S, V>(
           for (let candidate = 1; candidate < game.seats; candidate++) {
             if (input.token === seatInvite(code, candidate)) seat = candidate;
           }
-          if (seat === undefined || typeof input.instance !== 'string') { link.close(); return; }
+          if (seat === undefined || typeof input.instance !== 'string') {
+            // An invitation from another table: say so, so the guest stops knocking.
+            link.send({ type: 'refused' } satisfies HostPacket<V>);
+            setTimeout(() => link.close(), 2500);
+            return;
+          }
           if (retired.has(input.instance)) { supersede(link); return; }
           const previous = guests.get(seat);
           const owner = owners.get(seat);
@@ -110,8 +119,8 @@ export function hostTable<A, S, V>(
     if (!lock) { render(null, 'This table is already hosted in another tab.'); return; }
     localStorage.setItem(key, JSON.stringify(journal));
     stop = password
-      ? remoteLinks({ room, password, onHostIdentity, onError: message => publish(0, undefined, message) }, connect)
-      : localLinks(room, true, connect);
+      ? transport.remote({ room, password, onHostIdentity, onError: message => publish(0, undefined, message) }, connect)
+      : transport.local(room, true, connect);
     ready = true;
     publish(0);
     await new Promise<void>(resolve => { release = resolve; });
@@ -143,6 +152,8 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
   let view: V | null = null;
   let pending: GuestPacket<A> | undefined;
   let joinRetry: ReturnType<typeof setInterval> | undefined;
+  // Nobody answering is not an error the transports report: say so after a while.
+  const silence = setTimeout(() => { if (!view) render(null, 'No answer from the host yet. If this goes on, check the invitation or ask the host for a new link.'); }, 8000);
   const connect: Connect = link => {
     active = link;
     const requestSeat = () => link.send({ type: 'join', token, instance } satisfies GuestPacket<A>);
@@ -154,12 +165,18 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
         const next = packet as HostPacket<V>;
         if (next?.type === 'superseded') {
           active = undefined; view = null; pending = undefined;
-          clearInterval(joinRetry); stop();
+          clearInterval(joinRetry); clearTimeout(silence); stop();
           render(null, 'This seat was opened in another tab.');
           return;
         }
+        if (next?.type === 'refused') {
+          active = undefined; view = null; pending = undefined;
+          clearInterval(joinRetry); clearTimeout(silence); stop();
+          render(null, 'This invitation is no longer valid. Ask the host for a new link.');
+          return;
+        }
         if (next?.type !== 'snapshot' || next.seat !== seat) return;
-        clearInterval(joinRetry);
+        clearInterval(joinRetry); clearTimeout(silence);
         const reconnect = view === null;
         view = next.view;
         if (pending?.type === 'command' && next.ack === pending.id) pending = undefined;
@@ -175,8 +192,8 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
     };
   };
   const stop = password && hostId
-    ? remoteLinks({ room, password, hostId, onError: message => render(view, message) }, connect)
-    : localLinks(room, false, connect);
+    ? transport.remote({ room, password, hostId, onError: message => render(view, message) }, connect)
+    : transport.local(room, false, connect);
   // A command the host has not acknowledged goes out again; the host drops
   // duplicates by id, so a lost packet cannot wedge the seat.
   const resend = setInterval(() => { if (pending) active?.send(pending); }, 3000);
@@ -188,6 +205,6 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
       active?.send(pending);
       return true;
     },
-    close() { clearInterval(joinRetry); clearInterval(resend); stop(); },
+    close() { clearInterval(joinRetry); clearInterval(resend); clearTimeout(silence); stop(); },
   };
 }
