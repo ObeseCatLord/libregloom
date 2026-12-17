@@ -56,8 +56,9 @@ export function hostTable<A, S, V>(
     if (seat === 0) render(view, error);
     else guests.get(seat)?.send({ type: 'snapshot', view, seat, ack, error } satisfies HostPacket<V>);
   };
-  function accept(command: Command<A>) {
-    if (journal.commands.some(e => e.seat === command.seat && e.id === command.id)) { publish(command.seat, command.id); return; }
+  let lastError = '';
+  function accept(command: Command<A>): boolean {
+    if (journal.commands.some(e => e.seat === command.seat && e.id === command.id)) { publish(command.seat, command.id); return true; }
     try {
       if (typeof command.id !== 'string' || !Number.isSafeInteger(command.revision)) throw Error('Invalid command.');
       const next = game.apply(history, command);
@@ -66,10 +67,12 @@ export function hostTable<A, S, V>(
       journal = updated;
       history.push(next);
     } catch (error) {
-      publish(command.seat, command.id, error instanceof Error ? error.message : 'Command failed.');
-      return;
+      lastError = error instanceof Error ? error.message : 'Command failed.';
+      publish(command.seat, command.id, lastError);
+      return false;
     }
     for (let seat = 0; seat < game.seats; seat++) publish(seat, seat === command.seat ? command.id : undefined);
+    return true;
   }
   function supersede(link: Link) {
     link.send({ type: 'superseded' } satisfies HostPacket<V>);
@@ -114,7 +117,9 @@ export function hostTable<A, S, V>(
     await new Promise<void>(resolve => { release = resolve; });
   });
   return {
-    submit(action: A) { if (ready) accept({ id: crypto.randomUUID(), seat: 0, revision: history.length - 1, action }); },
+    /** The host's own command; false when the table refused it (see `error`). */
+    submit(action: A) { return ready && accept({ id: crypto.randomUUID(), seat: 0, revision: history.length - 1, action }); },
+    error: () => lastError,
     connected: () => [...guests.keys()],
     close() { closed = true; stop(); release(); },
   };

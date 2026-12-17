@@ -4,8 +4,10 @@
 import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
 import { hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
-import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type FigureView, type Journal, type PlayView, type SeatMember, type Zone } from './rules';
-import { PlayScene, type Pick } from './scene';
+import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type FigureView, type Journal, type PlayView, type Rules, type SeatMember, type Zone } from './rules';
+import { nextMonsterAction } from '../engine/monster-turn';
+import type { MonsterMode } from './monster-state';
+import { PlayScene, type PlanMarks, type Pick } from './scene';
 import { loadParty } from '../campaign/api';
 import { savePlayResult, successXp } from '../campaign/handoff';
 import { EDITIONS, currentEdition, editionName, importBase, importCommand } from '../edition';
@@ -74,6 +76,18 @@ for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data
 
 let view: PlayView | null = null;
 let submit: (action: Action) => void = () => {};
+/** The host's table and engine, for running monster turns (see tickMonsters). */
+let hostSubmit: ((action: Action) => boolean) | null = null;
+let hostError: () => string = () => '';
+const delayParam = new URLSearchParams(location.search).get('monsterDelay');
+/** The pause between the engine's steps, so a person can follow them (`?monsterDelay=0` for tests). */
+const monsterDelay = delayParam !== null && Number.isFinite(Number(delayParam)) ? Number(delayParam) : 700;
+/** How a new table runs its monsters: on their own unless `?monsters=step|off` says otherwise. */
+const newTableMonsters = (): MonsterMode => {
+  const m = new URLSearchParams(location.search).get('monsters');
+  return m === 'step' || m === 'off' ? m : 'run';
+};
+let monsterTimer: ReturnType<typeof setTimeout> | undefined;
 let isHost = false;
 let hostCode = '';
 let hostEdition = edition;
@@ -90,7 +104,7 @@ const ui = {
 // ---- boot ---------------------------------------------------------------------
 
 /** The host's own table, for saving it as a fixture. */
-let hosted: { content: Content; history: PlayState[] } | null = null;
+let hosted: { content: Content; history: PlayState[]; rules: Rules } | null = null;
 
 const params = new URLSearchParams(location.hash.slice(1));
 const fixtureParam = new URLSearchParams(location.search).get('fixture');
@@ -111,6 +125,7 @@ function fixtureLobby(name: string) {
   const host = () => {
     const code = tableCode(online.checked);
     const journal = fixtureJournal(fixture, crypto.getRandomValues(new Uint32Array(1))[0]);
+    journal.setup.monsters = newTableMonsters();
     localStorage.setItem(playKey(roomOf(code)), JSON.stringify(journal));
     location.hash = `host=${code}`;
     location.reload();
@@ -170,7 +185,7 @@ async function lobby() {
           : quick.filter(l => l.querySelector('input')!.checked).map(l => quickMember(classes.find(c => c.id === l.querySelector('input')!.value)!));
         if (!chosen.length) { $('#message').textContent = 'Choose at least one character.'; return; }
         const code = tableCode(online.checked);
-        const journal: Journal = { seed: crypto.getRandomValues(new Uint32Array(1))[0], setup: { scenario: select.value, members: chosen.slice(0, 4), edition }, commands: [] };
+        const journal: Journal = { seed: crypto.getRandomValues(new Uint32Array(1))[0], setup: { scenario: select.value, members: chosen.slice(0, 4), edition, monsters: newTableMonsters() }, commands: [] };
         localStorage.setItem(playKey(roomOf(code)), JSON.stringify(journal));
         location.hash = `host=${code}`;
         location.reload();
@@ -198,10 +213,12 @@ async function bootHost(code: string) {
   const content = journal.setup.fixture ? fixtureContent(journal.setup.fixture, zooDeck) : await loadContent(get, journal.setup.scenario);
   const rules = createRules(content);
   const history = rules.replay(journal);
-  hosted = { content, history };
+  hosted = { content, history, rules };
   const table = hostTable(code, { seats: journal.setup.fixture ? history[0].players : journal.setup.members.length, apply: rules.apply, view: rules.view }, history, journal, render,
     identity => { hostIdentity = identity; if (view) show(view); });
-  submit = action => table.submit(action);
+  submit = action => { table.submit(action); };
+  hostSubmit = action => table.submit(action);
+  hostError = table.error;
   Object.assign(window, { playHost: { journal: () => JSON.parse(localStorage.getItem(playKey(roomOf(code)))!) } });
 }
 
@@ -220,6 +237,36 @@ function render(next: PlayView | null, message?: string) {
   if (!next) return;
   view = next;
   show(next);
+  tickMonsters();
+}
+
+/**
+ * The host's engine: after every command, asks what the monster group on turn would do next and
+ * plays it after a short pause. Replaying a journal never runs this; the steps are in the journal.
+ */
+function tickMonsters() {
+  clearTimeout(monsterTimer);
+  if (!isHost || !hosted || !hostSubmit) return;
+  const { content, rules, history } = hosted;
+  const state = history.at(-1)!;
+  let next: Action | null = null;
+  try { next = nextMonsterAction(content, rules, state); } catch (error) { console.error(error); return; }
+  if (!next) return;
+  const step = next;
+  monsterTimer = setTimeout(() => {
+    if (hosted?.history.at(-1) !== state || !hostSubmit) return;
+    if (!hostSubmit(step)) {
+      // The table refused the engine's step: hand the turn to the players with the reason, never stall or skip it.
+      hostSubmit({ type: 'monster', step: { kind: 'manual', lines: [`The engine's step was refused (${hostError() || 'no reason given'}).`] } });
+    }
+  }, monsterDelay);
+}
+
+/** Next: the host plays the engine's next step now, even in step mode or on hold. */
+function nextStep() {
+  if (!hosted || !hostSubmit) return;
+  const step = nextMonsterAction(hosted.content, hosted.rules, hosted.history.at(-1)!, { force: true });
+  if (step) hostSubmit(step);
 }
 
 // ---- derived helpers ---------------------------------------------------------
@@ -236,6 +283,34 @@ function onTurn(v: PlayView, f: FigureView) {
   if (!c) return false;
   return c.kind === 'hero' ? f.id === c.id || f.owner === c.id : f.kind === 'monster' && f.classId === c.classId;
 }
+/** The engine's panel on a monster group's turn: mode, what the figure plans, the choice the table owes, and the latest steps. */
+function monsterControls(v: PlayView): HTMLElement {
+  const eng = v.monsters;
+  const mt = eng.turn;
+  const mode = h('select', { aria: { label: 'Monster turns' }, onchange: () => submit({ type: 'monster-mode', mode: mode.value as MonsterMode }) } as Partial<HTMLSelectElement>,
+    ...([['run', 'Monsters play themselves'], ['step', 'One figure at a time'], ['off', 'Monsters by hand']] as const).map(([value, text]) => { const o = new Option(text, value); o.selected = (eng.mode ?? 'off') === value; return o; }));
+  const parts: Child[] = [mode];
+  if ((eng.mode ?? 'off') !== 'off') {
+    if (mt?.figure) parts.push(h('p', { className: 'monster-plan', textContent: `${mt.figureLabel}${mt.text ? ` · ${mt.text}` : ''}${mt.focus ? ` · focus ${mt.focus.picked ?? mt.focus.ids.join(' or ')}` : ''}` }));
+    if (mt?.manual) parts.push(h('div', { className: 'monster-manual', role: 'status' },
+      h('strong', { textContent: 'Resolve by hand' }), h('ul', {}, ...mt.manual.map(l => h('li', { textContent: l }))),
+      h('p', { textContent: 'Play the figures with the controls below, then end the turn.' })));
+    if (mt?.pending) {
+      const pending = mt.pending;
+      parts.push(h('div', { className: 'monster-choice', role: 'group', aria: { label: 'The table chooses' } },
+        h('strong', { textContent: pending.kind === 'focus' ? `Tie: who is ${mt.figureLabel}'s focus?` : pending.kind === 'destination' ? `Tie: where does ${mt.figureLabel} move?` : `Tie: whom does ${mt.figureLabel} attack?` }),
+        ...pending.options.map(o => button(o.label, () => submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: o.value } }), { className: 'primary', aria: { label: `Choose ${o.label}` } }))));
+    }
+    if (eng.held && isHost) parts.push(h('div', { className: 'monster-hold', role: 'status' },
+      h('span', { textContent: 'The engine is paused after a rollback.' }),
+      h('div', { className: 'row' }, button('Run next step', nextStep), button('Resume monsters', () => submit({ type: 'monster', step: { kind: 'resume' } }), { className: 'primary' }))));
+    else if (eng.mode === 'step' && isHost && !mt?.pending && !mt?.manual && !mt?.figure) parts.push(button('Next figure', nextStep, { className: 'primary' }));
+    const steps = v.log.filter(l => l.active).slice(-5);
+    parts.push(h('ol', { className: 'monster-feed', aria: { label: 'Latest steps' } }, ...steps.map(l => h('li', { textContent: l.text }))));
+  }
+  return h('div', { className: 'monster-panel' }, ...parts);
+}
+
 function turnHero(v: PlayView) { return v.current?.kind === 'hero' ? v.heroes.find(x => x.id === (v.current as { id: string }).id) : undefined; }
 function usedFaces(v: PlayView) {
   const hero = turnHero(v);
@@ -295,6 +370,7 @@ function show(v: PlayView) {
   const turnFig = v.current?.kind === 'hero' ? figureById(v, v.current.id) : undefined;
   if (turnFig && myTurn(v) && (!ui.actor || !onTurn(v, figureById(v, ui.actor)!))) ui.actor = turnFig.id;
   if (v.current?.kind === 'monster' && ui.actor && !onTurn(v, figureById(v, ui.actor)!)) ui.actor = undefined;
+  if (v.monsters.turn?.figure && (v.monsters.mode ?? 'off') !== 'off') ui.actor = v.monsters.turn.figure;
   if (v.phase === 'select') ui.zones = {};
 
   document.title = `Libregloom · ${v.title}`;
@@ -332,8 +408,22 @@ function show(v: PlayView) {
   $('#hint').textContent = actor ? `${actor.label}${budget ? ` · move ${budget}` : ''} · click a hex to move, click an enemy to attack` : '';
 
   stage.dataset.ready = 'loading';
-  void scene.show(v, { actor: ui.actor, target: ui.inspect !== ui.actor ? ui.inspect : undefined, reach: actor && canControl(v, actor) ? reach(v, actor, budget) : [] })
+  const engine = v.monsters.turn;
+  const engineRuns = (v.monsters.mode ?? 'off') !== 'off' && Boolean(engine?.figure);
+  void scene.show(v, { actor: ui.actor, target: ui.inspect !== ui.actor ? ui.inspect : undefined, reach: actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: planMarks(v) })
     .then(() => { if (view === v) stage.dataset.ready = 'ready'; });
+}
+
+/** What the board shows of the engine's plan: its route, the hexes a tie leaves open, and whom it may attack. */
+function planMarks(v: PlayView): PlanMarks | undefined {
+  const mt = v.monsters.turn;
+  if (!mt?.figure) return undefined;
+  if (mt.pending) {
+    const p = mt.pending;
+    return { route: [], destinations: p.kind === 'destination' ? p.options.flatMap(o => (o.hex ? [o.hex] : [])) : mt.options.map(o => o.destination), targets: p.options.flatMap(o => o.ids ?? []) };
+  }
+  if (!mt.chosen) return undefined;
+  return { route: mt.chosen.moved ? [] : mt.chosen.path.slice(1, -1), destinations: mt.chosen.moved ? [] : [mt.chosen.destination], targets: mt.chosen.attacks.filter(id => !mt.chosen!.attacked.includes(id)) };
 }
 
 function showElements(v: PlayView) {
@@ -496,11 +586,15 @@ function showTurn(v: PlayView) {
   if (c?.kind === 'monster') {
     const cls = v.monsterClasses.find(m => m.classId === c.classId);
     const standees = v.figures.filter(f => f.kind === 'monster' && f.classId === c.classId).sort((a, b) => Number(b.elite) - Number(a.elite) || a.standee - b.standee);
+    const eng = v.monsters;
+    const running = (eng.mode ?? 'off') !== 'off';
+    const byHand = !running || Boolean(eng.turn?.manual);
     parts.push(h('h2', { textContent: `${c.name} · ${c.initiative}` }),
+      monsterControls(v),
       cls?.card ? h('ul', { className: 'card-lines' }, ...cls.card.lines.map(l => h('li', { textContent: l }))) : null,
-      h('div', { className: 'standees' }, ...standees.map(f => button(`${f.elite ? '★ ' : ''}${f.label} · ${f.hp}/${f.maxHp}`, () => { ui.actor = f.id; ui.inspect = f.id; show(v); }, {
-        className: ui.actor === f.id ? 'chosen' : '', aria: { label: `Act with ${f.label}` } }))),
-      button(`End ${c.name} turn`, () => { ui.actor = undefined; submit({ type: 'end-turn' }); }, { className: 'primary' }));
+      byHand ? h('div', { className: 'standees' }, ...standees.map(f => button(`${f.elite ? '★ ' : ''}${f.label} · ${f.hp}/${f.maxHp}`, () => { ui.actor = f.id; ui.inspect = f.id; show(v); }, {
+        className: ui.actor === f.id ? 'chosen' : '', aria: { label: `Act with ${f.label}` } }))) : null,
+      button(`End ${c.name} turn`, () => { ui.actor = undefined; submit({ type: 'end-turn' }); }, { className: byHand ? 'primary' : '' }));
   } else if (c?.kind === 'hero') {
     const x = turnHero(v)!;
     parts.push(h('h2', { textContent: `${x.name}'s turn · ${c.initiative}` }));
@@ -938,6 +1032,12 @@ function showFixture(v: PlayView) {
 scene.onPick = (pick: Pick) => {
   const v = view;
   if (!v) return;
+  // A tie waits for the table: clicking a highlighted hex or figure chooses it.
+  const pending = v.monsters.turn?.pending;
+  if (pending) {
+    const hits = pending.options.filter(o => (pick.hex && o.hex && hexKey(o.hex) === hexKey(pick.hex)) || (pick.figure && o.ids?.includes(pick.figure)));
+    if (hits.length === 1) { submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: hits[0].value } }); return; }
+  }
   if (pick.figure) {
     const f = figureById(v, pick.figure)!;
     const actor = figureById(v, ui.actor);

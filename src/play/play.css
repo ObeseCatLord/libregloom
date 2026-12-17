@@ -1374,3 +1374,21 @@ body.play #zoo-preview .preview-option { text-align: left; }
 body.play .sight-blocked { opacity: .65; }
 body.play .gm-tools .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 body.play .gm-tools input[type=number] { width: 56px; }
+
+/* Monster turns run by the engine */
+.monster-panel { display: flex; flex-direction: column; gap: 6px; }
+.monster-panel select { font-size: 11px; padding: 3px 6px; }
+.monster-plan { color: var(--ink-primary); font-family: var(--font-mono); }
+.monster-choice, .monster-manual, .monster-hold {
+  display: flex; flex-direction: column; gap: 5px; padding: 7px 9px;
+  background: rgba(201, 162, 77, 0.10); border: 1px solid var(--brass-end); border-radius: 4px;
+}
+.monster-choice strong, .monster-manual strong { font-size: 12px; color: var(--brass-end); }
+.monster-choice button { text-align: left; font-size: 11px; padding: 5px 8px; }
+.monster-manual ul { margin: 0; padding-left: 16px; font-size: 11px; color: var(--ink-primary); }
+.monster-feed {
+  margin: 0; padding: 0 0 0 18px; max-height: 118px; overflow-y: auto; font-size: 10.5px; line-height: 1.35;
+  color: var(--ink-secondary); border-left: 2px solid var(--brass-accent);
+}
+.monster-feed li { padding: 1px 4px; }
+.monster-feed li:last-child { color: var(--ink-primary); }
