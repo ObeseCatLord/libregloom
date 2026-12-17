@@ -6,7 +6,7 @@ import type {
 } from '../import/digital';
 import { importBase } from '../edition';
 import type { ImportedSummon } from '../import/ghs';
-import type { FixtureInfo, Focus, Objective, Tile } from '../engine/fixture';
+import type { AiCase, FixtureInfo, Focus, Objective, Tile } from '../engine/fixture';
 import type { PlayState } from './rules';
 
 export interface MonsterAbility { [key: string]: unknown }
@@ -49,7 +49,7 @@ export interface Content {
   /** Where book page images are served (dev server). */
   edition?: string;
   /** A fixture table: its starting state replaces the scenario setup (src/engine/table.ts). */
-  fixture?: { info: FixtureInfo; focus?: Focus; tiles: Tile[]; counters: Objective[]; initial(seed: number): PlayState; preview?(state: PlayState): unknown };
+  fixture?: { info: FixtureInfo; focus?: Focus; ai?: AiCase; tiles: Tile[]; counters: Objective[]; initial(seed: number): PlayState; preview?(state: PlayState): unknown };
 }
 
 /** A book page image; `crop` is the box (of a pw × ph page) holding just the part meant. */

@@ -180,7 +180,7 @@ export function fixtureContent(fixture: Fixture, deck: Card[]): Content {
 
   const content: Content = {
     scenario, classes, cards, monsters: monsterClasses, monsterCards, party: null, ruleset: 'gh', modernRules: false, summons, items: new Map(), story: null,
-    fixture: { info: { id: fixture.id, title: fixture.title, category: fixture.category, look: fixture.look }, focus: fixture.focus, tiles, counters, initial,
+    fixture: { info: { id: fixture.id, title: fixture.title, category: fixture.category, look: fixture.look }, focus: fixture.focus, ai: fixture.ai, tiles, counters, initial,
       preview: state => (fixture.focus?.tool ? previewFocus(content, state, fixture.focus) : null) },
   };
   return content;
@@ -192,7 +192,7 @@ function zoneCards(fixture: Fixture, hero: string) {
 }
 
 /** A fixture table's journal: the fixture rides in the setup, so the table replays even if the fixture file changes later. */
-export const fixtureJournal = (fixture: Fixture, seed = 1): Journal => ({ seed, setup: { scenario: `fixture-${fixture.id.replace(/\//g, '-')}`, members: [], fixture }, commands: [] });
+export const fixtureJournal = (fixture: Fixture, seed = 1): Journal => ({ seed, setup: { scenario: `fixture-${fixture.id.replace(/\//g, '-')}`, members: [], fixture, monsters: 'run' }, commands: [] });
 
 /** The engine for a fixture: content, rules and its journal helpers. */
 export function fixtureTable(fixture: Fixture, deck: Card[]) {

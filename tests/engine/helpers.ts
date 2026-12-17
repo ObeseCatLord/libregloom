@@ -22,3 +22,19 @@ export function table(fixture: Fixture | string, seed = 7) {
   const fig = (id: string) => state().figures.find(x => x.id === id)!;
   return { fixture: f, content, rules, journal, history, act, state, fig };
 }
+
+/**
+ * Puts a fixture table on a monster group's turn: the heroes have acted, the group
+ * holds its ability card, and monster turns run on their own (or as `mode` says).
+ * The state is pushed onto the history directly, as a table that reached it by play would be.
+ */
+export function onMonsterTurn(t: ReturnType<typeof table>, classId: string, mode: 'run' | 'step' | 'off' = 'run') {
+  const s = structuredClone(t.state());
+  const heroes = s.heroes.filter(h => !h.exhausted).map((h, i) => ({ kind: 'hero' as const, id: h.id, initiative: 10, second: 50 + i }));
+  s.order = [...heroes, { kind: 'monster', classId, initiative: 40 }];
+  s.turn = heroes.length; s.phase = 'turns'; s.monsterMode = mode;
+  s.monsterDecks[classId].current = t.content.monsters.get(classId)!.deck[0];
+  s.event = `Test: ${classId} turn.`;
+  t.history.push({ ...s, parentRevision: t.history.length - 1 });
+  return t;
+}

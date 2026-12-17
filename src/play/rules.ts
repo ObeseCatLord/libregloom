@@ -10,6 +10,7 @@ import type { Enhancement } from '../campaign/outpost';
 import type { Fixture, Objective } from '../engine/fixture';
 import { cardFace, monsterCardDeltas, monsterCardLines, monsterStats, statLine, type CardFace, type Stats } from './text';
 import { evalExpr, evalFormula, FH_LOOT_CARDS, type HalfEffect, type ImportedObjective, type RuleIdentifier, type ScenarioRule } from '../import/ghs';
+import { chosenOption, narrow, pendingOf, remaining, type MonsterMode, type MonsterStep, type MonsterTurn } from './monster-state';
 
 export const conditionNames = ['poison', 'wound', 'immobilize', 'disarm', 'stun', 'muddle', 'invisible', 'strengthen',
   // Frosthaven and Gloomhaven Second Edition.
@@ -105,13 +106,19 @@ export interface PlayState {
   counters?: Objective[];
   /** A monster group's initiative set by a GM edit, in place of its ability card's. */
   initiatives?: Record<string, number>;
+  /** How monster turns run (absent: by hand, as tables saved before the engine ran them). */
+  monsterMode?: MonsterMode;
+  /** The monster group's turn in progress when the engine is running it (src/engine/monster-turn.ts). */
+  monsterTurn?: MonsterTurn;
+  /** Set by a rollback during a monster turn: the engine waits for the host before acting again. */
+  monsterHold?: boolean;
 }
 
 export type PlanView = { rest: true } | { cards: CardFace[]; lead: number };
 /** A character as the host seated it: the imported member plus the campaign's loadout when there is one. */
 export type SeatMember = PartyMember & { maxHp?: number; modifiers?: string[]; enhancements?: Enhancement[]; /** The campaign character this seat plays, for handing results back. */ campaignId?: string };
 /** A table's setup: an imported scenario and its party, or a fixture (which brings its own figures). */
-export interface Setup { scenario: string; members: SeatMember[]; edition?: string; fixture?: Fixture }
+export interface Setup { scenario: string; members: SeatMember[]; edition?: string; fixture?: Fixture; /** New tables run monster turns on their own; absent means by hand. */ monsters?: MonsterMode }
 export interface Journal { seed: number; setup: Setup; commands: Command[] }
 export interface Command { id: string; revision: number; seat: number; action: Action }
 
@@ -122,8 +129,10 @@ export type Action =
   | { type: 'swap-order'; index: number; reason?: string }
   | { type: 'use'; card: number | 'basic'; half: Half; consume?: boolean }
   | { type: 'unuse' }
-  | { type: 'move'; figure: string; hex: Hex; reason?: string; forced?: 'push' | 'pull'; path?: Hex[]; by?: string; amount?: number }
-  | { type: 'attack'; attacker: string; target: string; value: number; pierce?: number; conditions?: Condition[]; mode?: 'advantage' | 'disadvantage'; curse?: boolean }
+  | { type: 'move'; figure: string; hex: Hex; reason?: string; forced?: 'push' | 'pull'; path?: Hex[]; by?: string; amount?: number; /** A planned walk (monster turns): the hexes crossed, and which of them spring traps. */ route?: Hex[]; springs?: Hex[] }
+  | { type: 'attack'; attacker: string; target: string; value: number; pierce?: number; conditions?: Condition[]; mode?: 'advantage' | 'disadvantage' | 'normal'; curse?: boolean }
+  | { type: 'monster'; step: MonsterStep }
+  | { type: 'monster-mode'; mode: MonsterMode }
   | { type: 'hp'; figure: string; delta: number; reason?: string }
   | { type: 'condition'; figure: string; condition: Condition; on: boolean; reason?: string }
   | { type: 'bonus'; figure: string; shield: number; retaliate: number; reason?: string }
@@ -269,6 +278,11 @@ export function createRules(content: Content) {
   const trapDamage = (s: PlayState) => (scenario as { trapDamage?: number }).trapDamage ?? 2 + s.level;
 
   function initial(journal: Journal): PlayState {
+    const state = build(journal);
+    if (journal.setup.monsters) state.monsterMode = journal.setup.monsters;
+    return state;
+  }
+  function build(journal: Journal): PlayState {
     // A fixture brings its whole starting state (src/engine/table.ts).
     if (content.fixture) return content.fixture.initial(journal.seed);
     const members = journal.setup.members;
@@ -891,6 +905,7 @@ export function createRules(content: Content) {
   function finishTurn(s: PlayState): string {
     const entry = current(s);
     let text = '';
+    delete s.monsterTurn; delete s.monsterHold;
     if (entry) {
       const actors = s.figures.filter(f => f.alive && (entry.kind === 'hero' ? f.id === entry.id || f.owner === entry.id : f.kind === 'monster' && f.classId === entry.classId));
       for (const f of actors) {
@@ -922,6 +937,7 @@ export function createRules(content: Content) {
   }
 
   function endRound(s: PlayState) {
+    delete s.monsterTurn; delete s.monsterHold;
     let text = runRules(s, 'end') + ` Round ${s.round} ends.`;
     for (const el of elementNames) if (s.elements[el]) s.elements[el]--;
     for (const f of s.figures) { f.shield = 0; f.retaliate = 0; }
@@ -1169,6 +1185,126 @@ export function createRules(content: Content) {
     }
   }
 
+  // ---- monster turns run by the engine ----------------------------------------
+  /**
+   * One step of a monster group's turn, as the engine (src/engine/monster-turn.ts)
+   * or a seat chooses it. Moves and attacks go through the ordinary `move` and
+   * `attack` commands, so traps, modifier draws, shield, retaliate and conditions
+   * resolve as they do by hand; the turn's progress lives in `monsterTurn`.
+   */
+  function monsterStep(s: PlayState, seat: number, step: MonsterStep, need: (ok: unknown, message: string) => void): PlayState {
+    const entry = current(s);
+    need(entry?.kind === 'monster' && !s.result, 'It is not a monster group\'s turn.');
+    const classId = (entry as { classId: string }).classId;
+    need(step.kind === 'pick' || seat === 0, 'The host runs the monsters; other seats can pick where the rules leave a choice.');
+    let mt = s.monsterTurn?.classId === classId && s.monsterTurn.round === s.round ? s.monsterTurn : undefined;
+    const name = (id: string) => label(s, id);
+    const fresh = (): MonsterTurn => ({ classId, round: s.round, done: [] });
+    const clear = (t: MonsterTurn) => { delete t.figure; delete t.call; delete t.plan; delete t.candidates; delete t.focusPick; delete t.moved; delete t.attacked; };
+    /** The figure is finished when nothing is left to walk or attack, or it has died. */
+    const settle = (st: PlayState, t: MonsterTurn): string => {
+      const f = fig(st, t.figure!);
+      const one = chosenOption(t);
+      if (!one) return '';
+      const todo = (!t.moved && one.path.length > 1) || one.attacks.some(id => !(t.attacked ?? []).includes(id) && fig(st, id)?.alive);
+      if (f?.alive && todo) return '';
+      const text = f?.alive ? ` ${label(st, t.figure!)} is done.` : '';
+      t.done.push(t.figure!);
+      clear(t);
+      return text;
+    };
+    const sayPlan = (t: MonsterTurn): string => {
+      const pending = pendingOf(t, name);
+      const one = chosenOption(t);
+      let text = '';
+      if (t.plan!.focus) text += ` Focus: ${(t.focusPick ? [t.focusPick] : t.plan!.focus.ids).map(name).join(' or ')}${t.plan!.focus.tie && !t.focusPick ? ' (tied)' : ''}.`;
+      else text += ' No enemy to focus on.';
+      if (pending) return `${text} The table chooses ${pending.kind === 'focus' ? 'the focus' : pending.kind === 'destination' ? 'where it moves' : 'its targets'}: ${pending.options.map(o => o.label).join('; ')}.`;
+      if (!one) return text;
+      const f = fig(s, t.figure!)!;
+      if (one.path.length > 1) text += ` Moves ${one.path.length - 1} hex${one.path.length === 2 ? '' : 'es'} to (${one.destination.q}, ${one.destination.r})${one.traps ? `, crossing ${one.traps} trap${one.traps === 1 ? '' : 's'}` : ''}.`;
+      else if (t.call!.move && f) text += ' Stays put.';
+      if (one.attacks.length) text += ` Attacks ${one.attacks.map(name).join(' and ')}.`;
+      else if (t.call!.attack) text += one.path.length > 1 ? ' Cannot attack this turn.' : ' Has nothing to attack.';
+      return text;
+    };
+
+    switch (step.kind) {
+      case 'plan': {
+        need(!mt?.figure && !mt?.manual, 'A figure is already acting.');
+        const f = fig(s, step.figure);
+        need(f && f.alive && f.kind === 'monster' && f.classId === classId && !(mt?.done ?? []).includes(f.id), 'That monster cannot act now.');
+        need(step.plan?.figure === f!.id && Array.isArray(step.plan.options) && step.plan.options.length > 0, 'The plan does not match the figure.');
+        mt = mt ?? fresh();
+        mt.figure = f!.id; mt.call = step.call; mt.plan = step.plan; mt.candidates = step.plan.options.map((_, i) => i);
+        mt.moved = false; mt.attacked = [];
+        s.monsterTurn = mt; delete s.monsterHold;
+        s.event = `${label(s, f!.id)} acts${step.call.text ? ` (${step.call.text})` : ''}.${sayPlan(mt)}`;
+        s.event += settle(s, mt);
+        return s;
+      }
+      case 'pick': {
+        const pending = pendingOf(mt, name);
+        need(mt && pending, 'There is nothing to choose.');
+        const option = pending!.options.find(o => o.value === step.value);
+        need(pending!.kind === step.choice && option, 'That is not one of the choices.');
+        const next = narrow(mt!, step.choice, step.value)!;
+        mt!.candidates = next.candidates;
+        if (next.focusPick) mt!.focusPick = next.focusPick;
+        s.event = `Seat ${seat + 1} chooses ${step.choice === 'focus' ? `${name(step.value)} as ${label(s, mt!.figure!)}'s focus` : step.choice === 'destination' ? `where ${label(s, mt!.figure!)} moves: ${option!.label}` : `${label(s, mt!.figure!)}'s targets: ${option!.label}`}.`;
+        s.event += sayPlan(mt!).replace(/^ Focus:[^.]*\./, '');
+        s.event += settle(s, mt!);
+        return s;
+      }
+      case 'move': {
+        need(mt?.figure && mt.call && !pendingOf(mt, name) && !mt.moved, 'There is no move to make.');
+        const one = chosenOption(mt!)!;
+        need(one.path.length > 1, 'This plan has no move.');
+        const f = fig(s, mt!.figure!)!;
+        const springs = mt!.call!.flying ? [] : mt!.call!.mode === 'walk' ? one.path.slice(1) : [one.destination];
+        const next = act(s, 0, { type: 'move', figure: f.id, hex: one.destination, route: one.path, springs });
+        const t = next.monsterTurn!;
+        t.moved = true;
+        next.event += settle(next, t);
+        return next;
+      }
+      case 'attack': {
+        need(mt?.figure && mt.call?.attack && !pendingOf(mt, name), 'There is no attack to make.');
+        const one = chosenOption(mt!)!;
+        need(one.attacks.includes(step.target) && !(mt!.attacked ?? []).includes(step.target), 'That is not a target of this plan.');
+        const a = fig(s, mt!.figure!)!; const target = fig(s, step.target);
+        need(a.alive && target?.alive, 'The attacker or the target is gone.');
+        const atk = mt!.call!.attack!;
+        const rangedAdjacent = atk.range > 0 && distance(a.hex, target!.hex) === 1;
+        const strong = a.conditions.includes('strengthen');
+        const weak = a.conditions.includes('muddle') || rangedAdjacent;
+        const mode = strong && weak ? 'normal' : strong ? 'advantage' : weak ? 'disadvantage' : undefined;
+        const conditions = atk.conditions.filter(c => (conditionNames as readonly string[]).includes(c)) as Condition[];
+        const next = act(s, 0, { type: 'attack', attacker: a.id, target: target!.id, value: atk.value, pierce: atk.pierce, conditions, curse: atk.curse, ...(mode ? { mode } : {}) });
+        const t = next.monsterTurn!;
+        (t.attacked ??= []).push(target!.id);
+        next.event += settle(next, t);
+        return next;
+      }
+      case 'manual': {
+        need(!mt?.figure && !mt?.manual, 'A figure is already acting.');
+        need(Array.isArray(step.lines) && step.lines.length > 0, 'Say what is left to do by hand.');
+        mt = mt ?? fresh();
+        mt.manual = step.lines.slice(0, 20);
+        s.monsterTurn = mt; delete s.monsterHold;
+        s.event = `${monsterName(classId)}: resolve by hand: ${mt.manual.join('; ')}. Play the figures with the controls, then end the turn.`;
+        return s;
+      }
+      case 'resume':
+        need(s.monsterHold, 'The monsters are not on hold.');
+        delete s.monsterHold;
+        s.event = `Seat ${seat + 1} resumes the monsters.`;
+        return s;
+      default:
+        throw Error('Unknown monster step.');
+    }
+  }
+
   function act(state: PlayState, seat: number, action: Action): PlayState {
     const s = clone(state);
     s.lastDraw = action.type === 'attack' ? null : s.lastDraw;
@@ -1291,17 +1427,19 @@ export function createRules(content: Content) {
         need(!occupant(s, action.hex), 'Another figure is there.');
         const offRules = action.forced ? forcedProblem(s, f!, action) : null;
         need(!offRules || action.reason, `${offRules} Give a reason to rule it anyway.`);
-        const d = steps(s, f!, action.hex);
+        need(!action.route || (action.route.length >= 2 && hexKey(action.route[0]) === hexKey(f!.hex) && hexKey(action.route.at(-1)!) === key), 'The route must run from the figure to the destination.');
+        const d = action.route ? action.route.length - 1 : steps(s, f!, action.hex);
         const from = f!.hex;
         f!.hex = { q: action.hex.q, r: action.hex.r };
         if (rooms.some(r => shown(s, r))) f!.room = rooms.find(r => shown(s, r))!;
         const outOfTurn = entry && !(entry.kind === 'hero' ? f!.id === entry.id || f!.owner === entry.id : f!.kind === 'monster' && f!.classId === entry.classId);
         if (action.forced) {
           s.event = `${label(s, f!.id)} is ${action.forced === 'push' ? 'pushed' : 'pulled'} ${Array.isArray(action.path) ? action.path.length - 1 : distance(from, action.hex)} hex${Array.isArray(action.path) && action.path.length === 2 ? '' : 'es'} (${from.q}, ${from.r}) → (${action.hex.q}, ${action.hex.r}).${offRules ? ` Off the rules: ${offRules}` : ''}${ruling(seat, action.reason)}`;
-        } else s.event = `${label(s, f!.id)} moves ${d === null ? `from ${from.q},${from.r}` : `${d} hex${d === 1 ? '' : 'es'}`}.${outOfTurn || action.reason ? ruling(seat, action.reason) : ''}`;
+        } else s.event = `${label(s, f!.id)} moves ${d === null ? `from ${from.q},${from.r}` : `${d} hex${d === 1 ? '' : 'es'}`}${action.route ? ` (${from.q}, ${from.r}) → (${action.hex.q}, ${action.hex.r})` : ''}.${outOfTurn || action.reason ? ruling(seat, action.reason) : ''}`;
         if (door && !door.open && f!.kind === 'hero') s.event += openDoor(s, door);
         // Forced movement springs every trap on its path; other moves only the one they end on.
-        const crossed = action.forced && Array.isArray(action.path) ? [...action.path.slice(1).map(hexKey).filter(k => k !== key), key] : [key];
+        const crossed = action.springs ? action.springs.map(hexKey)
+          : action.forced && Array.isArray(action.path) ? [...action.path.slice(1).map(hexKey).filter(k => k !== key), key] : [key];
         for (const k of crossed) {
           const trap = s.props.find(p => !p.gone && p.kind === 'trap' && hexKey(p.hex) === k);
           if (trap && f!.kind !== 'summon' && f!.alive && !(action.forced && f!.flying)) { trap.gone = true; s.event += ` Trap sprung.${damage(s, f!, trapDamage(s), 'trap')}`; }
@@ -1316,7 +1454,7 @@ export function createRules(content: Content) {
         need(Number.isInteger(action.value) && action.value >= 0 && action.value < 100, 'Attack value must be a whole number.');
         const deck = deckOf(s, a!);
         let value = action.value + (t!.conditions.includes('poison') ? 1 : 0);
-        const mode = action.mode ?? (a!.conditions.includes('strengthen') && !a!.conditions.includes('muddle') ? 'advantage'
+        const mode = action.mode === 'normal' ? undefined : action.mode ?? (a!.conditions.includes('strengthen') && !a!.conditions.includes('muddle') ? 'advantage'
           : a!.conditions.includes('muddle') && !a!.conditions.includes('strengthen') ? 'disadvantage' : undefined);
         // Advantage and disadvantage draw two chains and keep one; rolling
         // cards add up within a chain (a simplification the table can correct).
@@ -1489,6 +1627,13 @@ export function createRules(content: Content) {
         s.event += finishTurn(s) + checkResult(s);
         return s;
       }
+      case 'monster': return monsterStep(s, seat, action.step, need);
+      case 'monster-mode': {
+        need(['run', 'step', 'off'].includes(action.mode), 'Unknown monster mode.');
+        s.monsterMode = action.mode;
+        s.event = `${actor} sets monster turns to ${action.mode === 'run' ? 'run on their own' : action.mode === 'step' ? 'run one figure at a time' : 'be played by hand'}.`;
+        return s;
+      }
       case 'result': {
         need(seat === 0, 'The host declares the result.');
         s.result = action.result;
@@ -1575,7 +1720,9 @@ export function createRules(content: Content) {
       if (seat !== 0 || command.revision !== revision || !Number.isSafeInteger(action.to) || !prior || action.to >= revision) {
         throw Error('Choose an earlier point in the game log.');
       }
-      return { ...clone(prior), proposal: null, branchStart: revision + 1, parentRevision: action.to,
+      // Rolling back inside a monster turn stops the engine, so the host can rule before it acts again.
+      const hold = prior.monsterMode && prior.monsterMode !== 'off' && prior.phase === 'turns' && prior.order[prior.turn]?.kind === 'monster';
+      return { ...clone(prior), proposal: null, branchStart: revision + 1, parentRevision: action.to, ...(hold ? { monsterHold: true } : {}),
         event: `Host restored revision ${action.to}${state.proposal?.to === action.to ? ` as seat ${state.proposal.seat + 1} proposed` : ''}.` };
     }
     if (action.type === 'propose') {
@@ -1602,6 +1749,27 @@ export function createRules(content: Content) {
     const history = [initial(journal)];
     for (const command of journal.commands) history.push(apply(history, command));
     return history;
+  }
+
+  /** The engine's monster turn for the seat views: mode, whether a rollback holds it, and the figure acting with its plan and pending choice. */
+  function monstersView(s: PlayState) {
+    const entry = current(s);
+    const mt = entry?.kind === 'monster' && s.monsterTurn?.classId === entry.classId && s.monsterTurn.round === s.round ? s.monsterTurn : undefined;
+    const pending = pendingOf(mt, id => label(s, id));
+    const one = mt ? chosenOption(mt) : null;
+    return {
+      mode: s.monsterMode ?? null,
+      held: Boolean(s.monsterHold),
+      turn: mt ? {
+        classId: mt.classId, done: mt.done, manual: mt.manual ?? null,
+        figure: mt.figure ?? null, figureLabel: mt.figure ? label(s, mt.figure) : null, text: mt.call?.text ?? '',
+        focus: mt.plan?.focus ? { ids: mt.plan.focus.ids, tie: mt.plan.focus.tie, picked: mt.focusPick ?? null } : null,
+        pending,
+        /** The plans still possible: where they go and whom they attack (what the board highlights). */
+        options: mt.plan ? remaining(mt).map(o => ({ destination: o.destination, path: o.path, attacks: o.attacks, area: o.area })) : [],
+        chosen: one ? { destination: one.destination, path: one.path, attacks: one.attacks, moved: Boolean(mt.moved), attacked: mt.attacked ?? [] } : null,
+      } : null,
+    };
   }
 
   // ---- seat views -----------------------------------------------------------
@@ -1704,11 +1872,12 @@ export function createRules(content: Content) {
       counters: s.counters ?? [],
       uses: Object.fromEntries(s.heroes.map(h => [h.id, h.uses ?? {}])),
       initiatives: s.initiatives ?? {},
+      monsters: monstersView(s),
       log: history.map((h, i) => ({ revision: i, text: h.event ?? '', active: active.has(i) })),
     };
   }
 
-  return { initial, apply, replay, view, steps };
+  return { initial, apply, replay, view, steps, figureStats };
 }
 
 export type Rules = ReturnType<typeof createRules>;
