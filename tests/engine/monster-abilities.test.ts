@@ -16,6 +16,7 @@ import { runMonsters } from '../../src/engine/monster-turn';
 import type { MonsterCard } from '../../src/play/content';
 import type { ImportedMonsterClass } from '../../src/import/digital';
 import { monsterStats } from '../../src/play/text';
+import { zooFixtures } from '../../src/content/zoo';
 import { onMonsterTurn, table } from './helpers';
 
 type Card = NonNullable<NonNullable<Fixture['ai']>['card']>;
@@ -376,4 +377,64 @@ test('an elite is summoned when the card says elite, and a class with no standee
     { Abilities: { Summon1: { Summons: ['bones-elite', 'bones-elite', 'bones', 'bones'], Target: 1, TargetIsBase: true } } })), 'pack');
   playOut(t);
   assert.equal(t.state().figures.filter(f => f.classId === 'bones' && f.elite).length, 1, 'one player: the first entry, an elite');
+});
+
+// ---- 6. elements ---------------------------------------------------------------------------------
+
+const elemCard = (extra: Record<string, unknown> = {}): Card => ({
+  Abilities: { Attack1: { Attack: 2, Range: 0, Target: 1 } },
+  Consumes: { C1: { Elements: ['fire'], Abilities: { A: { Attack: 2, Add: true } } } }, ...extra,
+});
+const elemCase = (id: string, elements: Fixture['elements'], card: Card, figs?: Fixture['figures']) =>
+  onMonsterTurn(table(withCard(id, grid(6, 3), figs ?? [figure('pack-1', 'monster', [1, 1]), figure('rope', 'hero', [2, 1], { hp: 30 }), figure('pack-2', 'monster', [3, 1])], card, { elements })), 'pack');
+const hits = (t: ReturnType<typeof table>) => log(t).filter(l => /hits rope|attacks rope|rope takes|rope suffers/i.test(l)).length;
+
+test('a strong or waning element is consumed once by the group and adds its bonus to every figure; an inert one adds nothing', () => {
+  let boosted = 0;
+  for (const level of ['strong', 'waning'] as const) {
+    const t = elemCase(`consume-${level}`, { fire: level }, elemCard());
+    playOut(t);
+    assert.equal(t.state().elements.fire, 0, `${level}: consumed`);
+    assert.equal(log(t).filter(l => /consumes fire/i.test(l)).length, 1, `${level}: once for the group\n${log(t).join('\n')}`);
+    assert.ok(t.fig('rope').hp <= 30 - 2 * 4, `${level}: both pack members hit for 4\n${log(t).join('\n')}`);
+    boosted = t.fig('rope').hp;
+  }
+  const inert = elemCase('consume-inert', {}, elemCard());
+  playOut(inert);
+  assert.ok(inert.fig('rope').hp > boosted, 'without the element the hits are smaller');
+  assert.ok(!log(inert).some(l => /consumes fire/i.test(l)));
+});
+
+test('a Digital override on a push is read as a stronger push, and an element the card infuses is made only if the group acted', () => {
+  const push: Card = { Abilities: { Push1: { Push: 1, Range: 1, Target: -1, Filter: ['Enemy'] } }, Consumes: { C1: { Elements: ['earth'], AbilityOverrides: { O: { ParentName: 'Push1', Strength: 1 } } } } };
+  const parts = readParts({ id: 'x', name: 'x', initiative: 40, data: push } as unknown as MonsterCard, monsterStats(
+    { id: 'm', name: 'm', deck: [], levels: [{ level: 0, normal: { hp: 5, move: 2, attack: 2 }, elite: { hp: 8, move: 2, attack: 3 } }] } as unknown as ImportedMonsterClass, 0, 2) as never, false,
+  { elementReady: () => true, consumed: [], players: 2, resolveClass: () => null });
+  assert.ok(parts.call?.extras?.after.length || parts.call?.extras?.before.length, JSON.stringify(parts));
+  assert.deepEqual(parts.call?.consume, ['earth']);
+  const infuses = elemCase('infuse', {}, { Abilities: { Attack1: { Attack: 1, Range: 0, Target: 1 } }, Infuse: ['fire'] });
+  playOut(infuses);
+  assert.ok(infuses.state().elements.fire > 0, 'the group attacked, so the element is infused');
+  const idle = elemCase('infuse-idle', {}, { Abilities: { Attack1: { Attack: 1, Range: 0, Target: 1 } }, Infuse: ['fire'] },
+    [figure('rope', 'hero', [5, 1], { hp: 30, conditions: [] }), figure('pack-1', 'monster', [0, 0], { move: 0, attack: 1, conditions: ['immobilize'] })]);
+  playOut(idle);
+  assert.equal(idle.state().elements.fire, 0, 'nothing acted, nothing infused');
+});
+
+// ---- the zoo shows each of them at the table -------------------------------------------------------
+
+test('each ability fixture in the zoo runs its monster turn to the effect it shows', () => {
+  const zoo = Object.fromEntries(zooFixtures.filter(f => f.category === 'Monster abilities').map(f => [f.id, f]));
+  assert.equal(Object.keys(zoo).length, 5);
+  const play = (id: string, picks: number[] = []) => { const t = onMonsterTurn(table(zoo[id]), zoo[id].figures.find(f => f.kind === 'monster')!.group!.toLowerCase().replace(/ /g, '-')); return { t, asked: playOut(t, picks) }; };
+  const area = play('monster-area');
+  assert.ok(area.t.fig('rope').hp < 9 && area.t.fig('scribe').hp < 7, log(area.t).join('\n'));
+  const push = play('monster-push-pull');
+  assert.ok(log(push.t).some(l => /pushed|push/i.test(l)), log(push.t).join('\n'));
+  const help = play('monster-ally-help');
+  assert.ok(help.t.fig('hound-1').hp > 2, 'the most hurt hound is healed\n' + log(help.t).join('\n'));
+  const summon = play('monster-summon');
+  assert.equal(summon.t.state().figures.filter(f => f.classId === 'gravel-hound').length, 2, log(summon.t).join('\n'));
+  const el = play('monster-elements');
+  assert.equal(el.t.state().elements.fire, 0, log(el.t).join('\n'));
 });
