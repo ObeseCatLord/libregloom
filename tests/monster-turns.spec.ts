@@ -50,9 +50,11 @@ test('the engine plays a monster round: elite first, ties chosen by a click, the
   const plans = log.filter(t => / acts \(/.test(t));
   expect(plans[0]).toMatch(/^Elite Gravel Hound 1 acts/);
   expect(plans.some(t => /^Gravel Hound 2 acts/.test(t))).toBe(true);
-  expect(log.some(t => /attacks .*: 2, draws/.test(t))).toBe(true);
+  // The hounds start six hexes out: round one they close in.
+  expect(log.some(t => /^(Elite )?Gravel Hound \d moves \d hexes/.test(t))).toBe(true);
   await page.locator('[data-drawer="history-panel"]').click();
   await expect(page.locator('#game-log')).toContainText('Elite Gravel Hound 1 acts');
+  await page.locator('#game-log').evaluate(el => { el.scrollTop = el.scrollHeight; });
   await shot(page, 'monster-round-log');
   expect(errors).toEqual([]);
 });
@@ -68,10 +70,10 @@ test('a tie waits for the table: click a gold hex, mid-turn the route and target
   expect(pending.options).toHaveLength(2);
   await shot(page, 'monster-tie-pending');
   // Click the second option's hex on the board.
-  const hex = pending.options[1].hex as Hex;
+  const hex = pending.options[0].hex as Hex;
   const at = await page.evaluate(h => (window as unknown as { playScene: { screenOf(h: Hex): { x: number; y: number } } }).playScene.screenOf(h), hex);
   await page.mouse.click(at.x, at.y);
-  await expect(page.locator('#message, .monster-feed')).toContainText(/chooses where Gravel Hound 1 moves/);
+  await expect(page.locator('.monster-feed')).toContainText(/chooses where Gravel Hound 1 moves/);
   // The plan is settled and the engine pauses before it moves: the route and target are marked.
   await expect(page.locator('.monster-plan')).toContainText('Gravel Hound 1');
   await shot(page, 'monster-mid-turn');

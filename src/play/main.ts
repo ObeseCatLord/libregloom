@@ -308,7 +308,10 @@ function monsterControls(v: PlayView): HTMLElement {
     const steps = v.log.filter(l => l.active).slice(-5);
     parts.push(h('ol', { className: 'monster-feed', aria: { label: 'Latest steps' } }, ...steps.map(l => h('li', { textContent: l.text }))));
   }
-  return h('div', { className: 'monster-panel' }, ...parts);
+  const panel = h('div', { className: 'monster-panel' }, ...parts);
+  const feed = panel.querySelector('.monster-feed');
+  if (feed) queueMicrotask(() => { feed.scrollTop = feed.scrollHeight; });
+  return panel;
 }
 
 function turnHero(v: PlayView) { return v.current?.kind === 'hero' ? v.heroes.find(x => x.id === (v.current as { id: string }).id) : undefined; }
@@ -405,7 +408,8 @@ function show(v: PlayView) {
 
   const actor = figureById(v, ui.actor);
   const budget = actor && onTurn(v, actor) ? moveBudget(v, actor) : 0;
-  $('#hint').textContent = actor ? `${actor.label}${budget ? ` · move ${budget}` : ''} · click a hex to move, click an enemy to attack` : '';
+  const engineActs = (v.monsters.mode ?? 'off') !== 'off' && Boolean(v.monsters.turn?.figure);
+  $('#hint').textContent = actor && !engineActs ? `${actor.label}${budget ? ` · move ${budget}` : ''} · click a hex to move, click an enemy to attack` : '';
 
   stage.dataset.ready = 'loading';
   const engine = v.monsters.turn;
@@ -591,7 +595,7 @@ function showTurn(v: PlayView) {
     const byHand = !running || Boolean(eng.turn?.manual);
     parts.push(h('h2', { textContent: `${c.name} · ${c.initiative}` }),
       monsterControls(v),
-      cls?.card ? h('ul', { className: 'card-lines' }, ...cls.card.lines.map(l => h('li', { textContent: l }))) : null,
+      cls?.card && !cls.card.lines.every(l => l === '(no card data)') ? h('ul', { className: 'card-lines' }, ...cls.card.lines.map(l => h('li', { textContent: l }))) : null,
       byHand ? h('div', { className: 'standees' }, ...standees.map(f => button(`${f.elite ? '★ ' : ''}${f.label} · ${f.hp}/${f.maxHp}`, () => { ui.actor = f.id; ui.inspect = f.id; show(v); }, {
         className: ui.actor === f.id ? 'chosen' : '', aria: { label: `Act with ${f.label}` } }))) : null,
       button(`End ${c.name} turn`, () => { ui.actor = undefined; submit({ type: 'end-turn' }); }, { className: byHand ? 'primary' : '' }));
