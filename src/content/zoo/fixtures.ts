@@ -258,4 +258,23 @@ function denseBoard(): Fixture {
   };
 }
 
-export const zooFixtures: Fixture[] = [...fixtures, denseBoard()];
+/** Monster turns the engine runs: a round it plays through, and a tie it must hand to the players. */
+const monsterTurns: Fixture[] = [
+  {
+    schema: 1, id: 'monster-round', title: 'A monster round', category: 'Monster turns',
+    look: 'Two hounds close in on the party: the elite acts first, walks the route (a trap lies in the middle) and attacks with a modifier draw. Choose cards, end each hero turn, and watch the log.',
+    map: ['. . . . . . . .', '. . . . . . . .', '. . . ^ . . . .', '. . . . . . . .', '. . . . . . . .', '. . . . . . . .'],
+    figures: [rope([6, 3]), scribe([6, 1]), monk([6, 5]),
+      hound(1, [0, 2], { move: 3, attack: 2, elite: true, hp: 7, initiative: 95 }), hound(2, [1, 4], { move: 3, attack: 2, initiative: 95 })],
+    hands,
+  },
+  {
+    schema: 1, id: 'monster-tie', title: 'A monster turn that ties', category: 'Monster turns',
+    look: 'Two hexes sit between the hound and the Ropewright, so where it moves is the table’s choice. Click a gold hex or a button; any seat may choose, and the turn carries on.',
+    map: ['. . . . .', '. . . . .', '. . . . .'],
+    figures: [rope([1, 2]), scribe([4, 2]), hound(1, [1, 0], { move: 1, attack: 2, initiative: 95 })],
+    hands,
+  },
+];
+
+export const zooFixtures: Fixture[] = [...fixtures, ...monsterTurns, denseBoard()];

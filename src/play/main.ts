@@ -44,7 +44,7 @@ const edition = currentEdition();
 let get = browserFetch(importBase(edition));
 const stage = $('#stage');
 const scene = new PlayScene(stage);
-Object.assign(window, { playScene: scene, playView: () => view });
+Object.assign(window, { playScene: scene, playView: () => view, playSubmit: (action: Action) => submit(action) });
 const topView = $<HTMLButtonElement>('#top-view');
 topView.onclick = () => {
   const top = topView.getAttribute('aria-pressed') !== 'true';
