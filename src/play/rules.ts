@@ -1636,8 +1636,9 @@ export function createRules(content: Content) {
       }
       case 'done': {
         need(a, 'Nothing is left to resolve.');
-        need(a!.kind === 'manual' || ht!.left !== undefined, 'Pick from the options, or skip it.');
-        text = ` ${owner.member.name} ${a!.kind === 'manual' ? `resolves by hand: ${a!.text}` : 'stops moving'}.${a!.kind === 'manual' ? ruling(seat, step.reason) : ''}`;
+        const byHand = a!.kind === 'manual' || choiceFor(content, s, ht!)?.kind === 'manual';
+        need(byHand || ht!.left !== undefined, 'Pick from the options, or skip it.');
+        text = ` ${owner.member.name} ${byHand ? `resolves by hand: ${describeAct(a!)}` : 'stops moving'}.${byHand ? ruling(seat, step.reason) : ''}`;
         ht!.done[idx] = 'done'; ht!.left = undefined;
         break;
       }
@@ -2292,7 +2293,7 @@ export function createRules(content: Content) {
         modifiers: { draw: h.deck.draw.length, discard: h.deck.discard, reshuffle: h.deck.reshuffle, bless: h.deck.draw.filter(c => c === 'bless').length, curse: h.deck.draw.filter(c => c === 'curse').length },
         resources: h.resources ?? null, treasures: h.treasures ?? [], campaignId: h.member.campaignId,
         items: (h.items ?? []).map((i, index) => ({ ...i, index })),
-        persistentBonus: persistentBonus(s, f),
+        persistentBonus: persistentBonus(s, f), uses: h.uses ?? {},
         summons: [...content.summons.values()].filter(x => x.classId === h.member.classId).map(x => ({ id: x.id, name: x.name, cardId: x.cardId })),
       };
     });

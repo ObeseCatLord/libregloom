@@ -6,6 +6,7 @@ import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage }
 import { hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
 import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type FigureView, type Journal, type PlayView, type Rules, type SeatMember, type Zone } from './rules';
 import { nextMonsterAction } from '../engine/monster-turn';
+import { placeArea } from '../engine/hero-turn';
 import type { MonsterMode } from './monster-state';
 import { PlayScene, type PlanMarks, type Pick } from './scene';
 import { loadParty } from '../campaign/api';
@@ -99,6 +100,8 @@ const ui = {
   zones: {} as Record<string, Zone>, attack: { value: '', pierce: '0', mode: '', conditions: new Set<Condition>(), curse: false }, attackFor: '',
   /** Spend elements a played half can consume (off: keep them for later). */
   consume: true,
+  /** The character's card action in progress: the figures picked as targets, the hex picked for a move, the area placed. */
+  heroPick: [] as string[], heroHex: null as Hex | null, area: null as { anchor: Hex; orient: number } | null, heroKey: '', skipReason: '',
 };
 
 // ---- boot ---------------------------------------------------------------------
@@ -185,7 +188,7 @@ async function lobby() {
           : quick.filter(l => l.querySelector('input')!.checked).map(l => quickMember(classes.find(c => c.id === l.querySelector('input')!.value)!));
         if (!chosen.length) { $('#message').textContent = 'Choose at least one character.'; return; }
         const code = tableCode(online.checked);
-        const journal: Journal = { seed: crypto.getRandomValues(new Uint32Array(1))[0], setup: { scenario: select.value, members: chosen.slice(0, 4), edition, monsters: newTableMonsters() }, commands: [] };
+        const journal: Journal = { seed: crypto.getRandomValues(new Uint32Array(1))[0], setup: { scenario: select.value, members: chosen.slice(0, 4), edition, monsters: newTableMonsters(), ...(new URLSearchParams(location.search).get('heroes') === 'off' ? {} : { heroes: 'auto' as const }) }, commands: [] };
         localStorage.setItem(playKey(roomOf(code)), JSON.stringify(journal));
         location.hash = `host=${code}`;
         location.reload();
@@ -365,6 +368,138 @@ function reach(v: PlayView, actor: FigureView, budget: number): Hex[] {
   return out;
 }
 
+
+// ---- the character's card, one action at a time ---------------------------------------------------
+
+type HeroView = NonNullable<PlayView['hero']>;
+type HeroChoiceView = NonNullable<HeroView['choice']>;
+const heroActs = (v: PlayView) => Boolean(v.hero && v.hero.choice && (isHost || (v.current?.kind === 'hero' && myTurn(v))) );
+const countOf = (n: number | 'all', len: number) => (n === 'all' ? len : n);
+
+/** The area as it would lie on the board with the current placement. */
+function areaHexes(v: PlayView, c: Extract<HeroChoiceView, { kind: 'attack' }>): Hex[] {
+  const hv = v.hero!;
+  const me = figureById(v, hv.figure);
+  if (!c.area || !me || !ui.area) return [];
+  return placeArea({ hexes: c.area.pattern, melee: c.area.melee }, me.hex, ui.area.anchor, ui.area.orient);
+}
+/** A melee area has one anchor (the character); give it the first legal facing until the player turns it. */
+function defaultArea(c: Extract<HeroChoiceView, { kind: 'attack' }>) {
+  const first = c.area?.anchors[0];
+  if (c.area?.melee && first && !ui.area) ui.area = { anchor: first.hex, orient: first.orients[0] };
+}
+
+/** What the board shows for the action in progress: legal hexes and targets, the chosen path, the area preview. */
+function heroBoard(v: PlayView): { reach: Hex[]; plan: PlanMarks } | null {
+  const hv = v.hero;
+  if (!hv?.choice || !heroActs(v)) return null;
+  const c = hv.choice;
+  const legal: Hex[] = []; const targets: string[] = []; let route: Hex[] = []; const dest: Hex[] = []; let area: Hex[] = [];
+  if (c.kind === 'move' || c.kind === 'force') {
+    for (const o of c.hexes) legal.push(o.hex);
+    const picked = ui.heroHex ? c.hexes.find(o => hexKey(o.hex) === hexKey(ui.heroHex!)) : undefined;
+    if (picked) { route = picked.path.slice(1, -1); dest.push(picked.hex); }
+    if (c.kind === 'force') targets.push(c.target);
+  } else if (c.kind === 'summon') legal.push(...c.hexes);
+  else if (c.kind === 'targets') targets.push(...c.targets.filter(id => !ui.heroPick.includes(id)));
+  else if (c.kind === 'attack') {
+    defaultArea(c);
+    if (c.area) { for (const a of c.area.anchors) if (!c.area.melee) legal.push(a.hex); area = areaHexes(v, c); }
+    else targets.push(...c.targets.filter(id => !ui.heroPick.includes(id)));
+  }
+  for (const id of ui.heroPick) { const f = figureById(v, id); if (f) area.push(f.hex); }
+  return { reach: legal, plan: { route, destinations: dest, targets, area } };
+}
+
+/** A click on the board while a card action waits. Returns whether it was taken. */
+function heroPicked(v: PlayView, pick: Pick): boolean {
+  const hv = v.hero;
+  if (!hv?.choice || !heroActs(v)) return false;
+  const c = hv.choice;
+  const fig = pick.figure ? figureById(v, pick.figure) : undefined;
+  const hex = pick.hex ?? fig?.hex;
+  if (c.kind === 'move' || c.kind === 'force') {
+    const o = hex ? c.hexes.find(x => hexKey(x.hex) === hexKey(hex)) : undefined;
+    if (!o) return false;
+    if (ui.heroHex && hexKey(ui.heroHex) === hexKey(o.hex)) submit({ type: 'hero', step: { kind: c.kind, hex: o.hex } });
+    else { ui.heroHex = o.hex; show(v); }
+    return true;
+  }
+  if (c.kind === 'summon') {
+    if (!hex || !c.hexes.some(x => hexKey(x) === hexKey(hex))) return false;
+    submit({ type: 'hero', step: { kind: 'summon', hex } });
+    return true;
+  }
+  const toggle = (id: string, legal: string[], max: number) => {
+    if (!legal.includes(id)) return false;
+    ui.heroPick = ui.heroPick.includes(id) ? ui.heroPick.filter(x => x !== id) : [...ui.heroPick, id].slice(-max);
+    show(v);
+    return true;
+  };
+  if (c.kind === 'targets') return Boolean(fig) && toggle(fig!.id, c.targets, countOf(c.count, c.targets.length));
+  if (c.kind === 'attack') {
+    if (c.area) {
+      const a = hex ? c.area.anchors.find(x => hexKey(x.hex) === hexKey(hex)) : undefined;
+      if (c.area.melee || !a) return false;
+      ui.area = { anchor: a.hex, orient: a.orients.includes(ui.area?.orient ?? -1) ? ui.area!.orient : a.orients[0] };
+      show(v);
+      return true;
+    }
+    if (!fig || c.every) return false;
+    return toggle(fig.id, c.targets, countOf(c.count, c.targets.length));
+  }
+  return false;
+}
+
+/** The stepper: the half in progress as a list of actions, what the table asks now, and the way to skip or rule. */
+function heroPanel(v: PlayView): Node | null {
+  const hv = v.hero;
+  if (!hv) return null;
+  const mine = heroActs(v);
+  const c = hv.choice;
+  const parts: Child[] = [
+    h('div', { className: 'hero-step-title', textContent: hv.source }),
+    h('ol', { className: 'hero-steps', aria: { label: 'Actions of this half' } }, ...hv.steps.map(s => h('li', { className: s.state, textContent: `${s.state === 'done' ? '✓ ' : s.state === 'skipped' ? '– ' : s.state === 'now' ? '▶ ' : '· '}${s.text}` }))),
+  ];
+  if (!mine) { parts.push(h('p', { className: 'help', textContent: 'Waiting for the player.' })); return h('div', { className: 'hero-step', role: 'group', aria: { label: 'Card in play' } }, ...parts.filter(Boolean) as Node[]); }
+  for (const o of hv.pay) {
+    parts.push(h('div', { className: 'hero-pay' },
+      ...o.elements.map(e => button(`Consume ${e}: ${o.bonus || 'its bonus'}`, () => submit({ type: 'hero', step: { kind: 'pay', option: o.index, element: e as never } }), { className: 'element-pay', aria: { label: `Consume ${e}` } }))));
+  }
+  const stepOf = (kind: 'move' | 'force') => () => ui.heroHex && submit({ type: 'hero', step: { kind, hex: ui.heroHex } });
+  if (c?.kind === 'move' || c?.kind === 'force') {
+    const o = ui.heroHex ? c.hexes.find(x => hexKey(x.hex) === hexKey(ui.heroHex!)) : undefined;
+    const head = c.kind === 'move' ? `${c.mode === 'walk' ? 'Move' : c.mode === 'jump' ? 'Jump' : c.mode === 'fly' ? 'Fly' : 'Teleport'} ${c.value}` : `${c.how === 'push' ? 'Push' : 'Pull'} ${v.figures.find(f => f.id === c.target)?.label ?? ''} ${c.amount}`;
+    parts.push(h('p', { className: 'hero-prompt', textContent: c.hexes.length ? `${head}: click a green hex${o ? '' : '.'}${o ? `, then Go (or click it again). Path of ${o.path.length - 1}${'cost' in o ? `, cost ${o.cost}` : ''}${o.notes.length ? `: ${o.notes.join('; ')}` : ''}.` : ''}` : `${head}: nowhere to go.` }));
+    parts.push(h('div', { className: 'row' }, o ? button('Go', stepOf(c.kind), { className: 'primary' }) : null, c.kind === 'move' && hv.left ? button('Stop here', () => submit({ type: 'hero', step: { kind: 'done' } })) : null));
+  } else if (c?.kind === 'attack') {
+    defaultArea(c);
+    const need = c.area ? (c.area.melee ? 'Turn the area to face your targets' : 'Click a green hex to place the area') : c.every ? `Attack ${c.targets.length} target${c.targets.length === 1 ? '' : 's'}` : `Pick ${c.count === 'all' ? 'targets' : `up to ${c.count} target${c.count === 1 ? '' : 's'}`} on the board`;
+    parts.push(h('p', { className: 'hero-prompt', textContent: `Attack ${c.value}${c.range > 1 ? `, range ${c.range}` : ''}: ${need}.${c.disadvantage ? ' Disadvantage: an enemy is next to you.' : ''}${c.note ? ` ${c.note}` : ''}` }));
+    if (c.area) {
+      const legal = ui.area ? c.area.anchors.find(a => hexKey(a.hex) === hexKey(ui.area!.anchor))?.orients ?? [] : [];
+      const rot = () => { if (!ui.area || legal.length < 2) return; ui.area = { ...ui.area, orient: legal[(legal.indexOf(ui.area.orient) + 1) % legal.length] }; show(v); };
+      const hits = ui.area ? v.figures.filter(f => areaHexes(v, c).some(x => hexKey(x) === hexKey(f.hex)) && sideOf(f) === 'monster').length : 0;
+      parts.push(h('div', { className: 'row' },
+        button('Rotate area', rot, { disabled: legal.length < 2, aria: { label: 'Rotate the area' } }),
+        button(`Attack ${hits} enem${hits === 1 ? 'y' : 'ies'}`, () => ui.area && submit({ type: 'hero', step: { kind: 'attack', anchor: ui.area.anchor, orient: ui.area.orient } }), { className: 'primary', disabled: !ui.area })));
+    } else parts.push(h('div', { className: 'row' }, button(c.every ? `Attack ${c.targets.length}` : `Attack ${ui.heroPick.length || ''}`.trim(), () => submit({ type: 'hero', step: { kind: 'attack', ...(c.every ? {} : { targets: ui.heroPick }) } }), { className: 'primary', disabled: !c.targets.length || (!c.every && !ui.heroPick.length) })));
+  } else if (c?.kind === 'targets') {
+    const names = (ids: string[]) => ids.map(id => v.figures.find(f => f.id === id)?.label ?? id).join(', ');
+    parts.push(h('p', { className: 'hero-prompt', textContent: c.targets.length ? `Pick ${c.count === 'all' ? 'the targets' : `up to ${c.count}`} (${names(c.targets)}).` : 'No legal target.' }));
+    parts.push(h('div', { className: 'row' }, button('Confirm', () => submit({ type: 'hero', step: { kind: 'targets', targets: c.count === 'all' ? c.targets : ui.heroPick } }), { className: 'primary', disabled: !c.targets.length || (c.count !== 'all' && !ui.heroPick.length) })));
+  } else if (c?.kind === 'summon') {
+    parts.push(h('p', { className: 'hero-prompt', textContent: c.hexes.length ? 'Click a green hex next to you to place the summon.' : 'No empty hex beside you.' }));
+  } else if (c?.kind === 'manual') {
+    parts.push(h('p', { className: 'hero-prompt manual', textContent: `Resolve by hand: ${c.text}` }), h('div', { className: 'row' }, button('Done by hand', () => submit({ type: 'hero', step: { kind: 'done', reason: ui.skipReason || undefined } }), { className: 'primary' })));
+  }
+  if (c) {
+    const reason = h('input', { placeholder: 'Reason (optional)', value: ui.skipReason, aria: { label: 'Reason for skipping' }, oninput: () => { ui.skipReason = reason.value; } } as Partial<HTMLInputElement>);
+    parts.push(h('div', { className: 'row hero-skip' }, reason, button(c.kind === 'force' ? 'Do not move it' : 'Skip this action', () => submit({ type: 'hero', step: { kind: 'skip', reason: ui.skipReason || undefined } }), { aria: { label: 'Skip this action' } })));
+  }
+  return h('div', { className: 'hero-step', role: 'group', aria: { label: 'Card in play' } }, ...parts.filter(Boolean) as Node[]);
+}
+
 // ---- rendering -----------------------------------------------------------------
 
 function show(v: PlayView) {
@@ -375,6 +510,8 @@ function show(v: PlayView) {
   if (v.current?.kind === 'monster' && ui.actor && !onTurn(v, figureById(v, ui.actor)!)) ui.actor = undefined;
   if (v.monsters.turn?.figure && (v.monsters.mode ?? 'off') !== 'off') ui.actor = v.monsters.turn.figure;
   if (v.phase === 'select') ui.zones = {};
+  const stepKey = v.hero ? JSON.stringify([v.hero.source, v.hero.steps.map(s => s.state), v.hero.choice?.kind, v.hero.forces, v.hero.left]) : '';
+  if (stepKey !== ui.heroKey) { ui.heroKey = stepKey; ui.heroPick = []; ui.heroHex = null; ui.area = null; ui.skipReason = ''; }
 
   document.title = `Libregloom · ${v.title}`;
   $('#title').textContent = v.title;
@@ -414,7 +551,8 @@ function show(v: PlayView) {
   stage.dataset.ready = 'loading';
   const engine = v.monsters.turn;
   const engineRuns = (v.monsters.mode ?? 'off') !== 'off' && Boolean(engine?.figure);
-  void scene.show(v, { actor: ui.actor, target: ui.inspect !== ui.actor ? ui.inspect : undefined, reach: actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: planMarks(v) })
+  const heroMarks = heroBoard(v);
+  void scene.show(v, { actor: ui.actor, target: ui.inspect !== ui.actor ? ui.inspect : undefined, reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v) })
     .then(() => { if (view === v) stage.dataset.ready = 'ready'; });
 }
 
@@ -566,6 +704,8 @@ function showYou(v: PlayView) {
         h('div', { className: 'zone-lbl', textContent: 'Mods' }),
       ),
     ),
+    v.heroMode && x.active.some(c => (x.uses[c.id] ?? 0) > 0) ? h('div', { className: 'hero-bonuses' }, ...x.active.filter(c => (x.uses[c.id] ?? 0) > 0).map(c =>
+      button(`Use ${c.name} (${x.uses[c.id]} left)`, () => submit({ type: 'hero', step: { kind: 'bonus', card: c.id } }), { className: 'mini', aria: { label: `Spend a use of ${c.name}` } }))) : null,
     zoneDetails.length ? h('div', { className: 'zone-details-wrap' }, ...zoneDetails) : null,
   ));
 }
@@ -617,7 +757,7 @@ function showTurn(v: PlayView) {
         const half = u ? card[u.half as 'top' | 'bottom'] : undefined;
         return ui.zones[card.id] ?? (half?.lost ? 'lost' : half?.active ? 'active' : 'discard');
       };
-      parts.push(h('p', { className: 'help', textContent: x.used.length === 2 ? 'Both halves played. Resolve them on the board, then end your turn.'
+      parts.push(heroPanel(v), h('p', { className: 'help', textContent: v.hero ? '' : x.used.length === 2 ? (v.heroMode ? 'Both halves played. End your turn.' : 'Both halves played. Resolve them on the board, then end your turn.')
         : 'Play one top half and one bottom half from your cards.' }),
         h('div', { className: 'zones' }, ...plan.map(card => h('label', {}, `${card.name} → `, h('select', { aria: { label: `${card.name} goes to` }, onchange: (e: Event) => { ui.zones[card.id] = (e.target as HTMLSelectElement).value as Zone; } } as Partial<HTMLSelectElement>,
           ...(['discard', 'lost', 'active'] as Zone[]).map(z => { const o = new Option(z, z); o.selected = zoneFor(card) === z; return o; }))))),
@@ -1048,6 +1188,7 @@ scene.onPick = (pick: Pick) => {
     const hits = pending.options.filter(o => (pick.hex && o.hex && hexKey(o.hex) === hexKey(pick.hex)) || (pick.figure && o.ids?.includes(pick.figure)));
     if (hits.length === 1) { submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: hits[0].value } }); return; }
   }
+  if (heroPicked(v, pick)) return;
   if (pick.figure) {
     const f = figureById(v, pick.figure)!;
     const actor = figureById(v, ui.actor);

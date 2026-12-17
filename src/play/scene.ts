@@ -20,7 +20,8 @@ const hintGeometry = new T.CircleGeometry(.8, 6);
 // The engine's monster plan: its route, where it may end, and whom it may attack.
 const routeMaterial = new T.MeshBasicMaterial({ color: '#c9a24d', transparent: true, opacity: .32, depthWrite: false });
 const destinationMaterial = new T.MeshBasicMaterial({ color: '#f0cf6e', transparent: true, opacity: .62, depthWrite: false });
-export type PlanMarks = { route: Hex[]; destinations: Hex[]; targets: string[] };
+export type PlanMarks = { route: Hex[]; destinations: Hex[]; targets: string[]; /** Hexes of an area being placed, and figures picked as targets. */ area?: Hex[] };
+const areaMaterial = new T.MeshBasicMaterial({ color: '#d94f63', transparent: true, opacity: .42, depthWrite: false });
 
 function plateKey(f: FigureView, selected: boolean) {
   return `${f.kind}|${f.name}|${f.standee}|${f.elite}|${f.hp}/${f.maxHp}|${f.conditions.join(',')}|${selected}`;
@@ -259,6 +260,7 @@ export class PlayScene {
     };
     for (const hex of marks.plan?.route ?? []) flat(hintGeometry, routeMaterial, hex, .014);
     for (const hex of marks.plan?.destinations ?? []) flat(hintGeometry, destinationMaterial, hex, .02);
+    for (const hex of marks.plan?.area ?? []) flat(hintGeometry, areaMaterial, hex, .024);
     for (const id of marks.plan?.targets ?? []) {
       const f = view.figures.find(x => x.id === id);
       if (f) flat(markGeometry, targetMark, f.hex, .03);

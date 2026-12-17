@@ -1392,3 +1392,17 @@ body.play .gm-tools input[type=number] { width: 56px; }
 }
 .monster-feed li { padding: 1px 4px; }
 .monster-feed li:last-child { color: var(--ink-primary); }
+
+/* Character card in play: the half's actions, what the table asks now, skip with a reason. */
+.hero-step { display: flex; flex-direction: column; gap: 6px; padding: 7px 9px; background: rgba(78, 201, 143, 0.08); border: 1px solid #4ec98f; border-radius: 4px; }
+.hero-step-title { font-size: 12px; font-weight: 600; color: var(--ink-primary); }
+.hero-steps { margin: 0; padding: 0; list-style: none; font-size: 11px; font-family: var(--font-mono); color: var(--ink-secondary); }
+.hero-steps li.now { color: var(--ink-primary); font-weight: 600; }
+.hero-steps li.done, .hero-steps li.skipped { opacity: .6; }
+.hero-prompt { font-size: 11px; color: var(--ink-primary); }
+.hero-prompt.manual { color: var(--brass-end); }
+.hero-pay { display: flex; flex-wrap: wrap; gap: 4px; }
+.hero-pay button { font-size: 11px; padding: 4px 8px; text-align: left; }
+.hero-step .row { display: flex; gap: 5px; flex-wrap: wrap; }
+.hero-skip input { flex: 1 1 90px; min-width: 0; font-size: 11px; padding: 3px 6px; }
+.hero-bonuses { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
