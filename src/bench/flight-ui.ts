@@ -62,7 +62,7 @@ function run(root: HTMLElement, rec: FlightRecorder) {
     rec.stop();
     let vote: Vote | null = null;
     let tag: Tag | null = null;
-    const note = el('textarea', { rows: 2, placeholder: 'Anything to add? (optional)', ariaLabel: 'Note' });
+    const note = el('input', { type: 'text', class: 'flight-note', placeholder: 'Anything to add? (optional)', ariaLabel: 'Note' });
     const next = el('button', { type: 'button', class: 'bench-primary', textContent: i + 1 === total ? 'Finish' : 'Next state', disabled: true, onclick: () => {
       rec.vote(vote!, tag, note.value);
       run(root, rec);
@@ -73,11 +73,10 @@ function run(root: HTMLElement, rec: FlightRecorder) {
       onclick: () => { tag = tag === t ? null : t; for (const b of tagButtons) b.setAttribute('aria-pressed', String(b.textContent === tag)); } }));
     for (const b of [...voteButtons, ...tagButtons]) b.setAttribute('aria-pressed', 'false');
     const prompt = el('div', { class: 'flight-vote', role: 'dialog', ariaLabel: 'Vote' },
-      el('p', { class: 'flight-question', textContent: entry.question }),
-      el('div', { class: 'flight-row' }, ...voteButtons),
-      el('div', { class: 'flight-row' }, el('span', { textContent: 'Tag:' }), ...tagButtons),
-      note, el('div', { class: 'flight-row' }, next, el('span', { class: 'flight-timer', textContent: `${clock(entry.seconds)} here${entry.bookmarks.length ? `, ${entry.bookmarks.length} bookmarked` : ''}` })));
-    root.append(prompt);
+      el('div', { class: 'flight-row' }, el('span', { class: 'flight-step', textContent: `${i + 1} / ${total}` }), ...voteButtons,
+        el('span', { class: 'flight-sep' }), ...tagButtons),
+      el('div', { class: 'flight-row' }, note, el('span', { class: 'flight-timer', textContent: `${clock(entry.seconds)} here${entry.bookmarks.length ? `, ${entry.bookmarks.length} bookmarked` : ''}` }), next));
+    dock.replaceWith(prompt);
     const first = voteButtons[0];
     first.focus();
   }

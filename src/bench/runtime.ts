@@ -78,7 +78,7 @@ export async function openBench(id: string): Promise<OpenBench> {
     }
     case 'missing-import': return done({ kind: 'lobby', fault: 'import' });
     case 'wrong-code': return done({ kind: 'guest', invite: 'this-is-not-an-invitation' });
-    case 'guest-joins': case 'expired-invite': case 'host-drops': case 'seat-reopened': {
+    case 'guest-joins': case 'expired-invite': case 'host-drops': case 'host-silent': case 'seat-reopened': {
       const code = tableCode(true);
       const host = backgroundHost(code, journal!);
       closers.push(() => host.close());

@@ -87,7 +87,7 @@ export interface NetEvent { at: number; mode: NetMode }
 
 /** Which of the page's session scenarios this state plays. */
 export type SessionScenario =
-  | 'host-invite' | 'guest-joins' | 'wrong-code' | 'expired-invite' | 'host-drops' | 'seat-reopened'
+  | 'host-invite' | 'guest-joins' | 'wrong-code' | 'expired-invite' | 'host-drops' | 'host-silent' | 'seat-reopened'
   | 'saved-table' | 'old-save' | 'unreplayable-save' | 'missing-import';
 export interface BenchSession extends BenchBase {
   kind: 'session';

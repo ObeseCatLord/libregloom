@@ -95,6 +95,7 @@ let isHost = false;
 let hostCode = '';
 let hostEdition = edition;
 let hostIdentity = '';
+let awaySeats: number[] = [];
 // Local, per-seat interface state; never shared.
 const ui = {
   /** Card choices per character (a seat may play several), and the character whose hand and panel show. */
@@ -278,7 +279,8 @@ async function bootHost(code: string) {
   }
   hosted = { content, history, rules };
   const table = hostTable(code, { seats: journal.setup.fixture ? history[0].players : journal.setup.members.length, apply: rules.apply, view: rules.view }, history, journal, render,
-    identity => { hostIdentity = identity; if (view) show(view); });
+    identity => { hostIdentity = identity; if (view) show(view); },
+    away => { awaySeats = away; if (view) show(view); });
   submit = action => { table.submit(action); };
   hostSubmit = action => table.submit(action);
   hostError = table.error;
@@ -703,6 +705,7 @@ function showSeats(v: PlayView) {
       const invite = seatInvite(hostCode, i, online ? hostIdentity : undefined);
       const ready = !online || hostIdentity;
       const href = `${location.pathname}?edition=${currentEdition()}#seat=${invite}`;
+      if (ready && awaySeats.includes(i)) return h('span', { className: 'seat-away' }, h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }), ' (away)');
       return ready ? h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }) : h('span', { textContent: `Seat ${i + 1}: waiting…` });
     });
     parts.push(h('div', { className: 'invites' }, 'Seats: ', ...links));

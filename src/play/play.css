@@ -1459,3 +1459,4 @@ body.play .gm-tools input[type=number] { width: 56px; }
 .bench-help, .bench-stats { font-size: 11px; margin: 4px 0 0; }
 .bench-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .bench-link { margin-left: auto; color: var(--ink-primary); }
+.seat-away { color: var(--ink-muted); }

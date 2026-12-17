@@ -19,8 +19,11 @@ export interface Game<A, S, V> {
 type Command<A> = { id: string; revision: number; seat: number; action: A };
 export interface StoredJournal<A> { seed: number; commands: Command<A>[] }
 
-type GuestPacket<A> = { type: 'join'; token: string; instance: string } | { type: 'command'; id: string; revision: number; action: A };
-type HostPacket<V> = { type: 'snapshot'; view: V; seat: number; ack?: string; error?: string } | { type: 'superseded' } | { type: 'refused' };
+/** Liveness: the host pings each seat, the seat answers; either side marks the other away after `lostMs` of silence. */
+export const heartbeat = { pingMs: 2000, lostMs: 6500 };
+
+type GuestPacket<A> = { type: 'join'; token: string; instance: string } | { type: 'pong' } | { type: 'command'; id: string; revision: number; action: A };
+type HostPacket<V> = { type: 'snapshot'; view: V; seat: number; ack?: string; error?: string } | { type: 'superseded' } | { type: 'refused' } | { type: 'ping' };
 export type Render<V> = (view: V | null, message?: string) => void;
 
 const MAX_GUESTS = 3;
@@ -41,7 +44,7 @@ export function seatInvite(code: string, seat: number, hostIdentity?: string) {
 
 export function hostTable<A, S, V>(
   code: string, game: Game<A, S, V>, history: S[], journal: StoredJournal<A>,
-  render: Render<V>, onHostIdentity?: (identity: string) => void,
+  render: Render<V>, onHostIdentity?: (identity: string) => void, onPresence?: (away: number[]) => void,
 ) {
   const parts = code.split('.');
   const room = parts[0];
@@ -50,6 +53,8 @@ export function hostTable<A, S, V>(
   const guests = new Map<number, Link>();
   const owners = new Map<number, string>();
   const retired = new Set<string>();
+  const heard = new Map<number, number>();
+  const away = new Set<number>();
   let stop = () => {};
   let release = () => {};
   let ready = false;
@@ -87,6 +92,11 @@ export function hostTable<A, S, V>(
     return {
       receive(packet) {
         const input = packet as GuestPacket<A>;
+        if (seat !== undefined && guests.get(seat) === link) {
+          heard.set(seat, Date.now());
+          if (away.delete(seat)) onPresence?.([...away]);
+          if (input?.type === 'pong') return;
+        }
         if (input?.type === 'join' && seat === undefined) {
           for (let candidate = 1; candidate < game.seats; candidate++) {
             if (input.token === seatInvite(code, candidate)) seat = candidate;
@@ -102,6 +112,8 @@ export function hostTable<A, S, V>(
           const owner = owners.get(seat);
           owners.set(seat, input.instance);
           guests.set(seat, link);
+          heard.set(seat, Date.now());
+          if (away.delete(seat)) onPresence?.([...away]);
           if (owner !== undefined && owner !== input.instance) { retired.add(owner); if (previous) supersede(previous); }
           else previous?.close();
           publish(seat);
@@ -110,9 +122,18 @@ export function hostTable<A, S, V>(
           if (input?.type === 'command') accept({ id: input.id, revision: input.revision, action: input.action, seat });
         }
       },
-      closed() { if (seat !== undefined && guests.get(seat) === link) guests.delete(seat); },
+      closed() { if (seat !== undefined && guests.get(seat) === link) { guests.delete(seat); heard.delete(seat); if (away.delete(seat)) onPresence?.([...away]); } },
     };
   };
+  const beat = setInterval(() => {
+    const now = Date.now();
+    let changed = false;
+    for (const [seat, link] of guests) {
+      link.send({ type: 'ping' } satisfies HostPacket<V>);
+      if (!away.has(seat) && now - (heard.get(seat) ?? now) > heartbeat.lostMs) { away.add(seat); changed = true; }
+    }
+    if (changed) onPresence?.([...away]);
+  }, heartbeat.pingMs);
 
   void navigator.locks.request(key, { ifAvailable: true }, async lock => {
     if (closed) return;
@@ -130,7 +151,9 @@ export function hostTable<A, S, V>(
     submit(action: A) { return ready && accept({ id: crypto.randomUUID(), seat: 0, revision: history.length - 1, action }); },
     error: () => lastError,
     connected: () => [...guests.keys()],
-    close() { closed = true; stop(); release(); },
+    /** Seats that are joined but have been silent past the heartbeat window. */
+    away: () => [...away],
+    close() { closed = true; clearInterval(beat); stop(); release(); },
   };
 }
 
@@ -153,6 +176,8 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
   let pending: GuestPacket<A> | undefined;
   let joinRetry: ReturnType<typeof setInterval> | undefined;
   // Nobody answering is not an error the transports report: say so after a while.
+  let lastHeard = Date.now();
+  let lost = false;
   const silence = setTimeout(() => { if (!view) render(null, 'No answer from the host yet. If this goes on, check the invitation or ask the host for a new link.'); }, 8000);
   const connect: Connect = link => {
     active = link;
@@ -163,6 +188,12 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
     return {
       receive(packet) {
         const next = packet as HostPacket<V>;
+        lastHeard = Date.now();
+        if (next?.type === 'ping') {
+          link.send({ type: 'pong' } satisfies GuestPacket<A>);
+          if (lost) { lost = false; requestSeat(); }
+          return;
+        }
         if (next?.type === 'superseded') {
           active = undefined; view = null; pending = undefined;
           clearInterval(joinRetry); clearTimeout(silence); stop();
@@ -178,6 +209,7 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
         if (next?.type !== 'snapshot' || next.seat !== seat) return;
         clearInterval(joinRetry); clearTimeout(silence);
         const reconnect = view === null;
+        lost = false;
         view = next.view;
         if (pending?.type === 'command' && next.ack === pending.id) pending = undefined;
         if (reconnect && pending) link.send(pending);
@@ -196,6 +228,11 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
     : transport.local(room, false, connect);
   // A command the host has not acknowledged goes out again; the host drops
   // duplicates by id, so a lost packet cannot wedge the seat.
+  const watch = setInterval(() => {
+    if (!view || lost || Date.now() - lastHeard <= heartbeat.lostMs) return;
+    lost = true;
+    render(view, 'Lost the host — reconnecting…');
+  }, 1000);
   const resend = setInterval(() => { if (pending) active?.send(pending); }, 3000);
   return {
     seat,
@@ -205,6 +242,7 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
       active?.send(pending);
       return true;
     },
-    close() { clearInterval(joinRetry); clearInterval(resend); clearTimeout(silence); stop(); },
+    lost: () => lost,
+    close() { clearInterval(joinRetry); clearInterval(resend); clearInterval(watch); clearTimeout(silence); stop(); },
   };
 }

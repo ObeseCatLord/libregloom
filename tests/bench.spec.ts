@@ -34,6 +34,7 @@ const settle: Record<string, (page: Page) => Promise<void>> = {
   'wrong-code': async page => expect(page.locator('#message')).toContainText('Invalid seat invitation'),
   'expired-invite': async page => expect(page.locator('#message')).toContainText('no longer valid', { timeout: 10_000 }),
   'host-drops': async page => expect(page.locator('#you h2')).toBeVisible(),
+  'host-silent': async page => expect(page.locator('#you h2')).toBeVisible(),
   'seat-reopened': async page => expect(page.locator('#you h2')).toBeVisible(),
   'saved-table': async page => expect(page.locator('#round')).toContainText('Round 1'),
   'old-save': async page => expect(page.locator('#round')).toContainText('Round 1'),
@@ -63,6 +64,16 @@ test('the host drops, the guest says so, and the table comes back without a clic
   await ready(page);
   await expect(page.locator('#message')).toHaveText(/Reconnecting…|refused/, { timeout: 10_000 });
   if (shots) await page.screenshot({ path: `${shots}/bench-host-drops-reconnecting.png` });
+  await expect(page.locator('#message')).toHaveText('', { timeout: 20_000 });
+  expect((await viewOf(page))!.seat).toBe(1);
+});
+
+test('a host that goes silent is reported as lost within seconds, and the seat recovers', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto('/play.html#bench=host-silent');
+  await ready(page);
+  await expect(page.locator('#message')).toContainText('Lost the host', { timeout: 15_000 });
+  if (shots) await page.screenshot({ path: `${shots}/bench-host-silent.png` });
   await expect(page.locator('#message')).toHaveText('', { timeout: 20_000 });
   expect((await viewOf(page))!.seat).toBe(1);
 });
@@ -125,6 +136,7 @@ test('a live table saves as a bench state, downloads it, and the state opens fro
 
 test('a flight runs a state, asks for a vote, records it and downloads the results at the end', async ({ page }) => {
   test.setTimeout(90_000);
+  if (shots) await page.setViewportSize({ width: 1440, height: 900 });
   const errors = watch(page);
   await page.goto('/bench.html');
   await page.evaluate(() => localStorage.clear());
@@ -141,7 +153,7 @@ test('a flight runs a state, asks for a vote, records it and downloads the resul
   await expect(page.getByRole('dialog', { name: 'Vote' })).toBeVisible();
   const next = page.getByRole('button', { name: 'Next state' });
   await expect(next).toBeDisabled();
-  if (shots) await page.screenshot({ path: `${shots}/flight-vote.png` });
+  if (shots) { await page.waitForTimeout(1500); await page.screenshot({ path: `${shots}/flight-vote.png` }); }
   await page.getByRole('button', { name: 'Meh' }).click();
   await page.getByRole('button', { name: 'confusing' }).click();
   await page.getByLabel('Note').fill('whose hand?');

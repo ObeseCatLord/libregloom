@@ -64,6 +64,40 @@ the engine runs, per edition and class; the zoo's "Character turns" tables show 
 Every command is a log entry. The host can restore any earlier revision (later
 entries stay in the log as an undone branch); other seats propose one.
 
+## Playing a whole table alone
+
+A seat controls a set of characters. With nobody else joined, the host runs every character from one tab:
+**Play all heroes myself** (one click, any time) hands every character to the host, each with its own hand under a
+tab, and the action panel follows whoever is acting. The host can reassign any character to any seat at any time
+(logged as a ruling), and a guest can pick up an extra character with **Also play X**. Seats see the hands of every
+character they control. Journals from before this replay unchanged.
+
+## State bench and flights
+
+Open [bench.html](./bench.html) to jump straight into an awkward moment instead of playing up to it. Each state is
+built on the real engine and opens the real table (`play.html#bench=<id>`): table states (choosing cards for three
+heroes, a half-played move, area placement, a push choice, a monster turn on a tie or mid-turn, an exhausted hero,
+a long rest, a door reveal, victory and defeat, a "resolve by hand" step) and session states (hosting with an invite,
+a guest joining, a wrong or expired invite, the host dropping or going quiet, a seat reopened elsewhere, loading a
+saved table, an older or unreplayable save, a missing private import). Session states run the real host and guest
+code over a fake transport; the **Bench** button on the toolbar switches it live between normal, slow, drop,
+refuse and vanish, and shows what reached the wire. Bundled states use only zoo content.
+
+**Save this moment as a bench state** (Log drawer, or the Bench popover) turns any live table into a state in the same
+JSON format: download it, or load a file back on the bench page; it is also kept in this browser. States over a
+private import stay local; do not commit them.
+
+A flight is a JSON manifest of bench states, each with a question (`flights/first-flight.json`, about 12 states and
+10 to 15 minutes). Run it from `bench.html#flight=first-flight`. After each state you vote good, meh or bad, may add a
+tag (confusing, slow, ugly, great) and a note, and can bookmark a moment at any time. The run is kept in this browser
+until the end, when one results JSON downloads (vote, tag, note, time spent, bookmarks, state id and engine version
+per state). Merge result files into a short Markdown summary per state with
+`npm run flight-summary -- results-a.json results-b.json`.
+
+Seats send a heartbeat: a guest that hears nothing from the host for a few seconds shows "Lost the host —
+reconnecting…" and recovers by itself when the host returns, and the host marks a silent seat as away. This is
+transport only; journals are untouched.
+
 ## The Salt Vault
 
 [Play The Salt Vault](./play.html?fixture=salt-vault) hosts the original

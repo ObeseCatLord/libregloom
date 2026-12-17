@@ -18,6 +18,9 @@ export const SESSION_GROUPS = ['Hosting and joining', 'When the network misbehav
 /** A table on a short network script: the guest's connection drops at 4 s and returns at 9 s. */
 const hostDrops: NetEvent[] = [{ at: 4000, mode: 'refuse' }, { at: 9000, mode: 'normal' }];
 
+/** The host goes quiet without closing anything at 3 s, and is heard again at 14 s. */
+const hostSilent: NetEvent[] = [{ at: 3000, mode: 'vanish' }, { at: 14000, mode: 'normal' }];
+
 /** A table already two characters into a round, for the session states that need a table to talk about. */
 const midRound = { source: { fixture: 'zoo/monster-round' }, steps: [{ choose: 'first' as const }, { endTurnsUntil: 'scribe' as const }] satisfies Step[], monsters: 'run' as const };
 
@@ -88,6 +91,9 @@ export const benchStates: BenchState[] = [
   }),
   session('host-drops', 'When the network misbehaves', 'The host drops and the guest reconnects', 'Four seconds in the host disappears for five seconds, then comes back.', {
     scenario: 'host-drops', table: midRound, net: { mode: 'normal', script: hostDrops },
+  }),
+  session('host-silent', 'When the network misbehaves', 'The host goes quiet without closing', 'Three seconds in the host stops answering; the guest should say so within seconds, then recover at fourteen.', {
+    scenario: 'host-silent', table: midRound, net: { mode: 'normal', script: hostSilent },
   }),
   session('seat-reopened', 'When the network misbehaves', 'A seat reopened while the old tab lingers', 'Three seconds in a second tab takes the same seat; the first is told.', {
     scenario: 'seat-reopened', table: midRound, net: { mode: 'normal' },
