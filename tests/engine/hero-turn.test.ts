@@ -18,7 +18,7 @@ const hex = (col: number, row: number) => offsetToHex(col, row);
 const NEAR: Hex[] = [{ q: 1, r: 0 }, { q: 1, r: -1 }, { q: 0, r: -1 }, { q: -1, r: 0 }, { q: -1, r: 1 }, { q: 0, r: 1 }];
 
 /** An independent walk of the fixture's own map: what a move of `budget` may reach, by the rulebook, for cross-checking the engine. */
-function oracle(t: ReturnType<typeof table>, hero: string, budget: number, mode: 'walk' | 'jump' | 'fly') {
+function oracle(t: ReturnType<typeof table>, hero: string, budget: number, mode: 'walk' | 'jump' | 'fly', jumpDifficult = true) {
   const tiles = new Map(parseMap(t.fixture.map).filter(x => !(t.fixture.hidden ?? []).includes(x.room)).map(x => [hexKey(x), x]));
   const s = t.state();
   const me = s.figures.find(f => f.id === hero)!;
@@ -39,7 +39,8 @@ function oracle(t: ReturnType<typeof table>, hero: string, budget: number, mode:
     }
     frontier = next;
   }
-  return new Set([...best.keys()].filter(k => k !== hexKey(me.hex) && !occupied.has(k) && tiles.get(k)!.terrain !== 'obstacle'));
+  return new Set([...best.keys()].filter(k => k !== hexKey(me.hex) && !occupied.has(k) && tiles.get(k)!.terrain !== 'obstacle'
+    && !(mode === 'jump' && jumpDifficult && tiles.get(k)!.terrain === 'difficult' && best.get(k)! + 1 > budget)));
 }
 
 test('move: the table offers exactly the hexes a walk can reach, around enemies and through allies', () => {
@@ -59,10 +60,11 @@ test('move: the table offers exactly the hexes a walk can reach, around enemies 
 
 test('move: a jump and a fly ignore enemies and rock, a walk cannot', () => {
   const jump = onHeroTurn(table('hero-moves'), 'rope', ['hero-stride', 'hero-vault']);
+  jump.content.ruleset = 'fh'; // landing on difficult ground costs nothing here; the edition rule has its own tests
   jump.act({ type: 'use', card: cardId(jump, 'hero-vault'), half: 'bottom' });
   const j = choice(jump, 'move');
   assert.equal(j.mode, 'jump');
-  assert.deepEqual([...keys(j.hexes.map(x => x.hex))].sort(), [...oracle(jump, 'rope', 3, 'jump')].sort());
+  assert.deepEqual([...keys(j.hexes.map(x => x.hex))].sort(), [...oracle(jump, 'rope', 3, 'jump', false)].sort());
   const fly = onHeroTurn(table('hero-moves'), 'rope', ['hero-stride', 'hero-glide']);
   fly.act({ type: 'use', card: cardId(fly, 'hero-glide'), half: 'bottom' });
   const f = choice(fly, 'move');
@@ -73,6 +75,23 @@ test('move: a jump and a fly ignore enemies and rock, a walk cannot', () => {
   const w = oracle(walk, 'rope', 3, 'walk');
   assert.ok([...keys(j.hexes.map(x => x.hex))].some(k => !w.has(k)), 'a jump of 3 reaches what a walk of 3 cannot');
 });
+
+/** A jump follows the monster AI's edition flag: gh and Digital pay for difficult landing ground, the later editions do not. */
+for (const [ruleset, counts] of [['gh', true], ['jotl', false], ['gh2e', false], ['fh', false]] as const) {
+  test(`move: a jump of 3 ${counts ? 'pays for' : 'ignores'} difficult landing ground in ${ruleset}`, () => {
+    const t = onHeroTurn(table('hero-moves'), 'rope', ['hero-stride', 'hero-vault']);
+    t.content.ruleset = ruleset;
+    t.act({ type: 'use', card: cardId(t, 'hero-vault'), half: 'bottom' });
+    const c = choice(t, 'move');
+    assert.equal(c.mode, 'jump');
+    const got = keys(c.hexes.map(x => x.hex));
+    assert.deepEqual([...got].sort(), [...oracle(t, 'rope', 3, 'jump', counts)].sort());
+    const strict = oracle(t, 'rope', 3, 'jump', true);
+    const gap = [...oracle(t, 'rope', 3, 'jump', false)].filter(k => !strict.has(k));
+    assert.ok(gap.length > 0, 'the fixture has difficult ground at the edge of a jump');
+    for (const k of gap) assert.equal(got.has(k), !counts, `difficult hex ${k}`);
+  });
+}
 
 test('move: picking a hex moves the figure along the shown path, an unreachable hex is refused, and the half closes', () => {
   const t = onHeroTurn(table('hero-moves'), 'rope', ['hero-vault', 'hero-stride']);

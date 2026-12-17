@@ -139,7 +139,7 @@ export function trailTargets(board: Board, me: string, trail: Hex[]): string[] {
   return board.figures.filter(f => enemies(f, m) && hexes.some(h => distance(h, f.hex) === 1)).map(f => f.id);
 }
 
-export function moveHexes(board: Board, me: string, value: number, mode: 'walk' | 'jump' | 'fly' | 'teleport'): MoveOpt[] {
+export function moveHexes(board: Board, me: string, value: number, mode: 'walk' | 'jump' | 'fly' | 'teleport', jumpCountsDifficult = false): MoveOpt[] {
   const m = figure(board, me);
   if (!m || value <= 0) return [];
   if (mode === 'teleport') {
@@ -148,7 +148,7 @@ export function moveHexes(board: Board, me: string, value: number, mode: 'walk' 
       && !board.figures.some(f => hexKey(f.hex) === hexKey(t)))
       .map(t => ({ hex: { q: t.q, r: t.r }, path: [m.hex, { q: t.q, r: t.r }], cost: distance(m.hex, t), notes: t.terrain === 'trap' ? ['springs the trap here'] : [] }));
   }
-  const reach: Map<string, Reach> = reachable(board, me, value, mode === 'walk' ? 'move' : mode);
+  const reach: Map<string, Reach> = reachable(board, me, value, mode === 'walk' ? 'move' : mode, jumpCountsDifficult);
   return [...reach.values()].map(r => ({ hex: r.path.at(-1)!, path: r.path, cost: r.cost, notes: r.notes }));
 }
 
@@ -164,7 +164,7 @@ export function choiceFor(content: Content, s: PlayState, ht: HeroTurn): Choice 
   switch (a.kind) {
     case 'move': {
       const value = ht.left ?? a.value;
-      return { kind: 'move', mode: a.mode, value, hexes: moveHexes(board, ht.hero, value, a.mode) };
+      return { kind: 'move', mode: a.mode, value, hexes: moveHexes(board, ht.hero, value, a.mode, monsterRules[aiRulesFor(content)].jumpCountsDifficult) };
     }
     case 'attack': {
       const sight = los();

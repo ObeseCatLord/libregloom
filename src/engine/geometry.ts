@@ -62,7 +62,7 @@ export function seatOf(s: Board, f: Figure | undefined): number | undefined {
 export type Reach = { path: Hex[]; cost: number; notes: string[] };
 
 /** Destinations for a move of `budget` points, by movement type. */
-export function reachable(s: Board, id: string, budget: number, mode: 'move' | 'jump' | 'fly'): Map<string, Reach> {
+export function reachable(s: Board, id: string, budget: number, mode: 'move' | 'jump' | 'fly', jumpCountsDifficult = false): Map<string, Reach> {
   const mover = figure(s, id);
   const result = new Map<string, Reach>();
   if (!mover) return result;
@@ -100,6 +100,8 @@ export function reachable(s: Board, id: string, budget: number, mode: 'move' | '
     const end = reach.path.at(-1)!;
     const tile = tiles.get(key)!;
     if (reach.cost === 0 || at(s, end) || tile.terrain === 'obstacle') continue;
+    // First-edition rules: a jump pays for the difficult terrain it lands on.
+    if (mode === 'jump' && !flying && jumpCountsDifficult && tile.terrain === 'difficult' && reach.cost + 1 > budget) continue;
     const notes = [...new Set(reach.notes)];
     if (mode === 'jump' && !flying) {
       if (tile.terrain === 'trap') notes.push(`lands on the trap at (${end.q}, ${end.r})`);
