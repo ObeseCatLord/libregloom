@@ -9,7 +9,10 @@ import { test } from 'node:test';
 import type { Fixture } from '../../src/engine/fixture';
 import { hexToOffset } from '../../src/engine/fixture';
 import { nextMonsterAction, readCard, runMonsters } from '../../src/engine/monster-turn';
-import { createRules, type Action } from '../../src/play/rules';
+import { loadContent, type ScenarioIndexEntry } from '../../src/play/content';
+import { createRules, type Action, type Journal, type PlayState, type SeatMember } from '../../src/play/rules';
+import type { ImportedCard, ImportedClass, ImportedParty } from '../../src/import/digital';
+import { nodeFetch } from '../../tools/lib/node-fetch';
 import { onMonsterTurn, table } from './helpers';
 
 const figure = (id: string, kind: 'hero' | 'monster', at: [number, number], extra: Record<string, unknown> = {}) =>
@@ -210,3 +213,132 @@ test('a card with effects the engine does not run is handed to the table, with t
   t.act({ type: 'end-turn' });
   assert.equal(t.state().monsterTurn, undefined);
 });
+
+// The Monster Mover scenarios again, this time through the whole table: the engine plans from the
+// play board, walks the route and attacks, and must end where the oracle says (or stop on a tie).
+const aiDir = join(import.meta.dirname, 'monster-ai');
+const corpus = readdirSync(aiDir).filter(f => /^aa-.*\.json$/.test(f)).sort().map(f => JSON.parse(readFileSync(join(aiDir, f), 'utf8')) as Fixture);
+test('the engine ends each oracle scenario where the Monster Mover says, whichever way a tie is picked', () => {
+  let ran = 0, paused = 0, unplayable = 0, branches = 0;
+  const wrong: string[] = [];
+  const key = (col: number, row: number, attacks: string[]) => `${col},${row}${attacks.length ? ` -> ${[...attacks].sort().join('+')}` : ''}`;
+  for (const c of corpus) {
+    const want = c.ai?.expect?.gh;
+    // A table seats four characters; the few scenarios with more are covered by the planner's own suite.
+    if (!want || c.ai?.skipped?.length || c.figures.filter(f => f.kind === 'hero').length > 4) continue;
+    // The play table has no thin walls, wall hexes or ice (a wall hex is no floor, ice is plain floor), so those cases cannot be played on it.
+    if (c.walls?.length || c.map.some(row => /(^|\s)[A-Z]?[=*]/.test(row))) { unplayable++; continue; }
+    const expected = new Set(want.map(w => key(w.move[0], w.move[1], w.attacks)));
+    // Heroes' initiatives go to the turn order, not the fixture (the table wants 1 to 99).
+    const initiatives = Object.fromEntries(c.figures.filter(f => f.kind === 'hero' && f.initiative !== undefined).map(f => [f.id, f.initiative!]));
+    const play = (picks: number[]) => {
+      const t = table({ ...c, figures: c.figures.map(f => (f.kind === 'hero' ? { ...f, initiative: undefined } : f)) }, 3);
+      onMonsterTurn(t, t.fig(c.ai!.figure).classId, 'run', initiatives);
+      let options = 0;
+      for (let guard = 0; guard < 8; guard++) {
+        run(t);
+        const pending = t.rules.view(t.history, 0).monsters.turn?.pending;
+        if (!pending) break;
+        options = options || pending.options.length;
+        t.act({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: pending.options[Math.min(picks[guard] ?? 0, pending.options.length - 1)].value } });
+      }
+      const [col, row] = hexToOffset(t.fig(c.ai!.figure).hex);
+      const attacked = t.journal.commands.flatMap(x => (x.action.type === 'monster' && x.action.step.kind === 'attack' ? [x.action.step.target] : []));
+      return { got: key(col, row, attacked), options, state: t.state() };
+    };
+    ran++;
+    const first = play([]);
+    if (first.options) {
+      paused++;
+      if (expected.size < 2 && !c.ai!.expect!.gh!.length) wrong.push(`${c.id}: paused but the oracle has no answer`);
+      for (let k = 0; k < first.options; k++) { branches++; const r = play([k]); if (!expected.has(r.got)) wrong.push(`${c.id} pick ${k}: ended ${r.got}; want ${[...expected].join(' | ')}`); }
+    } else if (!expected.has(first.got)) wrong.push(`${c.id}: ended ${first.got}; want ${[...expected].join(' | ')}`);
+  }
+  console.log(`engine on the oracle scenarios: ${ran} run, ${paused} paused on a tie (${branches} branches), ${unplayable} need walls or ice the table lacks, ${wrong.length} differ`);
+  assert.deepEqual(wrong, []);
+  assert.ok(ran >= 80 && paused > 0);
+});
+
+// Imported scenarios, per edition: a few rounds with the monsters run by the engine. The imports are
+// private and live outside the repository; an edition without one is skipped, visibly.
+const cache = process.env.LIBREGLOOM_CACHE ?? join(homedir(), '.cache/libregloom');
+async function party(dir: string): Promise<SeatMember[]> {
+  const get = nodeFetch(dir);
+  const imported = await get<ImportedParty>('party.json').catch(() => null);
+  if (imported?.members.length) return imported.members.slice(0, 3) as SeatMember[];
+  const [classes, cards] = await Promise.all([get<ImportedClass[]>('classes.json'), get<ImportedCard[]>('cards.json')]);
+  return classes.filter(c => !c.locked).slice(0, 3).map(c => {
+    const own = cards.filter(x => x.classId === c.id && (x.level === 1 || x.level === 'X' || x.level === '1'));
+    return { classId: c.id, name: c.name, level: 1, xp: 0, gold: 0, ownedCards: own.map(x => x.id), handCards: own.slice(0, c.handSize).map(x => x.id), perks: [], items: [], maxHp: c.health[0] };
+  });
+}
+for (const edition of ['digital', 'gh', 'jotl', 'gh2e', 'fh']) {
+  test(`monster turns run on imported ${edition} scenarios`, async t => {
+    const dir = join(cache, edition);
+    if (!existsSync(join(dir, 'manifest.json'))) {
+      const how = edition === 'digital' ? 'npm run import-digital' : `npm run import-ghs -- --edition ${edition}`;
+      t.diagnostic(`SKIPPED: no private ${edition} import at ${dir} (create it with: ${how})`);
+      t.skip(`no private ${edition} import at ${dir}; run ${how}`);
+      return;
+    }
+    const get = nodeFetch(dir);
+    const index = await get<ScenarioIndexEntry[]>('scenarios/index.json');
+    const members = await party(dir);
+    const picks = [...index.slice(0, 5), ...index.filter(s => /Hidden Tumor|Black Barrow/.test(s.title))];
+    const totals = { scenarios: 0, plans: 0, moves: 0, attacks: 0, manual: 0, choices: 0, refused: [] as string[] };
+    for (const entry of picks) {
+      const content = await loadContent(get, entry.id);
+      const rules = createRules(content);
+      const journal: Journal = { seed: 4242, setup: { scenario: entry.id, members, edition, monsters: 'run' }, commands: [] };
+      const history: PlayState[] = rules.replay(journal);
+      const submit = (action: Action, seat = 0) => {
+        try { history.push(rules.apply(history, { id: `i${history.length}`, revision: history.length - 1, seat, action })); journal.commands.push({ id: `i${history.length}`, revision: history.length - 2, seat, action }); return true; }
+        catch (e) { totals.refused.push(`${entry.id}: ${action.type}: ${(e as Error).message}`); return false; }
+      };
+      const engine = () => {
+        for (let guard = 0; guard < 400; guard++) {
+          const next = nextMonsterAction(content, rules, history.at(-1)!);
+          if (next) { if (!submit(next)) return; continue; }
+          const pending = rules.view(history, 0).monsters.turn?.pending;
+          if (!pending) return;
+          totals.choices++;
+          if (!submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: pending.options[0].value } }, 1)) return;
+        }
+        totals.refused.push(`${entry.id}: the engine did not stop`);
+      };
+      for (let round = 0; round < 3 && !history.at(-1)!.result; round++) {
+        for (const h of history.at(-1)!.heroes) if (!h.exhausted) submit({ type: 'plan', plan: h.hand.length >= 2 ? { cards: [h.hand[0], h.hand[1]], lead: h.hand[0] } : { rest: true }, hero: h.id });
+        engine();
+        for (let guard = 0; guard < 30 && history.at(-1)!.phase === 'turns' && !history.at(-1)!.result; guard++) {
+          const s = history.at(-1)!;
+          const e = s.order[s.turn];
+          if (e.kind === 'hero') {
+            const h = s.heroes.find(x => x.id === e.id)!;
+            if (h.plan && 'cards' in h.plan) {
+              submit({ type: 'use', card: h.plan.lead, half: 'top' });
+              const foe = history.at(-1)!.figures.find(f => f.kind === 'monster' && f.alive && history.at(-1)!.revealed.includes(f.room));
+              if (foe) submit({ type: 'attack', attacker: h.id, target: foe.id, value: history.at(-1)!.pendingAttack?.value ?? 2 });
+            } else if (h.discard.length) submit({ type: 'long-rest', lose: h.discard[0] });
+            if (!submit({ type: 'end-turn' })) break;
+          } else {
+            // A monster turn the engine left to the table (a card it cannot run): the table ends it by hand.
+            if (!s.monsterTurn?.manual) { totals.refused.push(`${entry.id}: the engine stopped on a monster turn without saying why`); break; }
+            totals.manual++;
+            if (!submit({ type: 'end-turn' })) break;
+          }
+          engine();
+        }
+      }
+      totals.scenarios++;
+      for (const c of journal.commands) if (c.action.type === 'monster') {
+        const k = c.action.step.kind;
+        if (k === 'plan') totals.plans++; else if (k === 'move') totals.moves++; else if (k === 'attack') totals.attacks++;
+      }
+      assert.equal(JSON.stringify(rules.replay(journal)), JSON.stringify(history), `${entry.id}: the journal alone rebuilds every state`);
+      assert.ok(!history.some(h => /could not plan/.test(h.event ?? '')), `${entry.id}: a plan failed`);
+    }
+    console.log(`monster turns on ${edition}: ${JSON.stringify({ ...totals, refused: totals.refused.length })}`);
+    assert.deepEqual(totals.refused, []);
+    assert.ok(totals.plans > 0 && totals.moves + totals.attacks > 0, 'the engine played monster steps');
+  });
+}
