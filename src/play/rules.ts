@@ -2373,6 +2373,14 @@ export function createRules(content: Content) {
           : sm ? { move: sm.move, attack: sm.attack, range: sm.range, shield: 0, retaliate: 0, pierce: 0, conditions: [] as string[] } : null,
         controller: f.kind === 'monster' ? null : (heroOf(s, f.kind === 'hero' ? f.id : f.owner ?? '')?.seat ?? null) };
     });
+    // Who left the table in this very revision (killed, exhausted, removed by hand), so the board can play it out before the figure is gone.
+    const before = revision > 0 ? history[s.parentRevision ?? revision - 1] : undefined;
+    const fallen = before && before !== s ? s.figures.filter(f => !f.alive && before.figures.some(p => p.id === f.id && p.alive)).map(f => ({
+      id: f.id, kind: f.kind, hex: f.hex, removed: Boolean(f.removed),
+      /** A trap that fired on this hex in this revision. */
+      trap: before.props.some(p => p.kind === 'trap' && !p.gone && hexKey(p.hex) === hexKey(f.hex)) && s.props.some(p => p.kind === 'trap' && p.gone && hexKey(p.hex) === hexKey(f.hex)),
+      /** A coin it left behind. */
+      loot: s.props.some(p => p.kind === 'loot' && !p.gone && hexKey(p.hex) === hexKey(f.hex) && !before.props.some(q => q.id === p.id)) })) : [];
     const monsterClasses = Object.entries(s.monsterDecks)
       .filter(([classId]) => s.figures.some(f => f.kind === 'monster' && f.classId === classId && visible(s, f)))
       .map(([classId, deck]) => {
@@ -2432,7 +2440,7 @@ export function createRules(content: Content) {
         props: s.props.filter(p => !p.gone && (shown(s, p.room) || p.kind === 'door' || roomsAt(p.hex).some(r => shown(s, r)))),
         starts: s.round === 1 && s.phase === 'select' ? scenario.starts.slice(0, s.players) : [],
       },
-      figures, heroes, monsterClasses, hiddenMonsters,
+      figures, fallen, heroes, monsterClasses, hiddenMonsters,
       order: s.order.map((e, i) => ({ ...e, name: name(e), current: s.phase === 'turns' && i === s.turn, done: s.phase === 'turns' && i < s.turn })),
       current: entry ? { ...entry, name: name(entry) } : null,
       elements: s.elements,
