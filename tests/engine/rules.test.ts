@@ -124,3 +124,23 @@ test('the Salt Vault plays to victory on the play engine', () => {
   assert.equal(t.state().result, 'won');
   assert.match(t.state().event!, /All enemies are dead: scenario won/);
 });
+
+// ---- a character who falls on their own turn ------------------------------------------------------------------------
+
+test('a character exhausted on their own turn passes the turn on at once', () => {
+  const t = table('exhaustion');
+  t.act({ type: 'claim-all' }, 0);
+  t.act({ type: 'gm', edit: { kind: 'end-round' }, reason: 'the first round is played' } as never, 0);
+  const v0 = t.rules.view(t.history, 0);
+  for (const h of v0.heroes.filter(x => !x.exhausted)) {
+    t.act({ type: 'plan', plan: { cards: [h.hand![0].id, h.hand![1].id], lead: h.hand![0].id }, hero: h.id, own: true } as never, 0);
+  }
+  // Walk to the Ropewright's turn (1 HP) and let the hound's hit land on it.
+  for (let i = 0; i < 4 && t.rules.view(t.history, 0).current?.kind === 'hero' && (t.rules.view(t.history, 0).current as { id: string }).id !== 'rope'; i++) t.act({ type: 'end-turn' }, 0);
+  assert.equal((t.rules.view(t.history, 0).current as { id: string }).id, 'rope');
+  t.act({ type: 'attack', attacker: 'hound-1', target: 'rope', value: 9 } as never, 0);
+  const v = t.rules.view(t.history, 0);
+  assert.equal(v.heroes.find(x => x.id === 'rope')!.exhausted, true);
+  assert.equal(v.current?.kind, 'monster', 'the exhausted hero is no longer the one on turn');
+  assert.match(t.state().event ?? '', /out of the round/);
+});

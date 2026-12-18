@@ -2253,6 +2253,12 @@ export function createRules(content: Content) {
     // unready character, say) may leave everyone standing ready.
     if (action.type !== 'plan') out.event = (out.event ?? '') + settleSelect(out) + checkResult(out);
     out.event = (out.event ?? '') + runRules(out, 'always');
+    // A character who falls on their own turn (a trap, retaliate) has no turn left to take: it passes on at once, not on an "End turn" click for cards that no longer exist.
+    const turnOf = current(out);
+    if (out.phase === 'turns' && !out.result && turnOf?.kind === 'hero' && heroOf(out, turnOf.id)?.exhausted) {
+      delete out.heroTurn;
+      out.event += ` ${heroOf(out, turnOf.id)!.member.name} is out of the round: the turn passes.` + finishTurn(out) + checkResult(out);
+    }
     return { ...out, parentRevision: revision };
   }
 
