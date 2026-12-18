@@ -6,6 +6,7 @@ import { EDITIONS, currentEdition, editionName, importCommand } from '../edition
 import { fetchImport } from '../campaign/data';
 import { importBase } from '../edition';
 import { tableCode } from '../play/net';
+import { newCampaignKind } from './new-campaign';
 import { campKey, newSession, type CampSave } from './state';
 import { h } from './ui';
 
@@ -14,6 +15,7 @@ const edition = currentEdition();
 const name = h('input', { type: 'text', maxLength: 24, value: localStorage.getItem('libregloom:name') ?? '', placeholder: 'Your name', 'aria-label': 'Your name' });
 const online = h('input', { type: 'checkbox', id: 'online' });
 const bundled = h('input', { type: 'checkbox', id: 'bundled', checked: new URLSearchParams(location.search).has('bundled') });
+const fresh = h('input', { type: 'checkbox', id: 'new-campaign', checked: new URLSearchParams(location.search).has('new') });
 const message = h('p', { class: 'err', role: 'alert' });
 const picker = h('select', { 'aria-label': 'Game', onchange: () => { const u = new URL(location.href); u.searchParams.set('edition', picker.value); location.href = u.href; } },
   ...EDITIONS.map(e => h('option', { value: e.id, selected: e.id === edition }, e.name)));
@@ -30,7 +32,7 @@ async function pitch() {
   }
   localStorage.setItem('libregloom:name', who);
   const code = tableCode(online.checked);
-  const save: CampSave = { version: 1, base: newSession(who), commands: [], meta: { edition, ...(bundled.checked ? { bundled: true } : {}) } };
+  const save: CampSave = { version: 1, base: newSession(who), commands: [], meta: { edition, ...(bundled.checked ? { bundled: true } : {}), ...(fresh.checked && !bundled.checked && newCampaignKind(edition) ? { newCampaign: true } : {}) } };
   localStorage.setItem(campKey(code.split('.')[0]), JSON.stringify(save));
   location.href = `./play.html?edition=${edition}#host=${code}&camp=1`;
 }
@@ -40,6 +42,7 @@ main.replaceChildren(h('form', { class: 'camp-card entry', onsubmit: (e: Event) 
   h('p', { class: 'muted' }, 'The camp is where your party gathers: pick who plays which character, choose the next scenario, and go to the table together.'),
   h('label', {}, 'Your name', name),
   h('label', {}, 'Game', picker),
+  ...(newCampaignKind(edition) ? [h('label', { class: 'check', 'data-testid': 'new-campaign-row' }, fresh, ` New campaign (an empty ${editionName(edition)} party; everyone makes a character, and scenario 1 is open)`)] : []),
   h('label', { class: 'check' }, bundled, ` Use the bundled demo party (no import needed; ${editionName(edition)} is ignored)`),
   h('label', { class: 'check' }, online, ' Online (friends on other networks)'),
   message,
