@@ -187,7 +187,12 @@ export type Action =
   | { type: 'section'; section: string; reason?: string }
   | { type: 'gm'; edit: GmEdit; reason?: string }
   /** Closes a GM batch: the host's hand edits since revision `from`, kept as one ruling (undo takes them all back). Changes nothing itself. */
-  | { type: 'gm-batch'; from: number; summary: string[]; note?: string };
+  | { type: 'gm-batch'; from: number; summary: string[]; note?: string }
+  /**
+   * The host's GM-mode session as ONE journal entry: the edits (moves, HP, conditions, spawns, removals...) it made while the table stayed
+   * as it was, applied in order and logged as a single moment with their plain-words summary. Undo takes them all back at once.
+   */
+  | { type: 'gm-commit'; actions: Action[]; summary: string[]; note?: string };
 
 /**
  * Game-master edits: anything the table may need to set by hand. Each is a
@@ -2256,6 +2261,22 @@ export function createRules(content: Content) {
       if (!history[action.to] || action.to >= revision || typeof action.text !== 'string' || action.text.length > 300) throw Error('Choose an earlier point in the game log.');
       return { ...state, proposal: { seat, to: action.to, text: action.text }, parentRevision: revision,
         event: `Seat ${seat + 1} proposes going back to revision ${action.to}${action.text ? `: ${action.text}` : ''}.` };
+    }
+    if (action.type === 'gm-commit') {
+      if (seat !== 0) throw Error('Only the host can commit GM changes.');
+      if (command.revision !== revision) throw Error('The table has advanced. Try again.');
+      if (!Array.isArray(action.actions) || action.actions.length < 1 || action.actions.length > 400) throw Error('A GM commit carries between 1 and 400 edits.');
+      if (!Array.isArray(action.summary) || action.summary.length > 200 || !action.summary.every(l => typeof l === 'string' && l.length < 300)) throw Error('Summarise the changes in short lines.');
+      if (action.note !== undefined && (typeof action.note !== 'string' || action.note.length >= 300)) throw Error('Keep the note short.');
+      // The edits run one after another on a scratch history; only the last state, under one revision, joins the real one.
+      const scratch = [...history];
+      for (const edit of action.actions) {
+        if (!edit || typeof edit !== 'object' || ['rollback', 'propose', 'gm-batch', 'gm-commit'].includes(edit.type)) throw Error('That cannot be part of a GM commit.');
+        scratch.push(apply(scratch, { id: command.id, revision: scratch.length - 1, seat, action: edit }));
+      }
+      const note = action.note?.trim();
+      return { ...scratch[scratch.length - 1], parentRevision: revision, batchFrom: revision,
+        event: `GM commit, ${action.summary.length} change${action.summary.length === 1 ? '' : 's'}${note ? ` (${note})` : ''}:\n${action.summary.map(l => `· ${l}`).join('\n')}` };
     }
     // Card choices are private and simultaneous, so they may answer an older
     // revision of the same selection phase. Everything else must be current.

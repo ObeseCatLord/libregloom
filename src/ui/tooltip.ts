@@ -1,0 +1,70 @@
+// One styled tooltip for every icon and keyword with an entry in ./glossary.ts: put `data-tip="<key>"` on any element and
+// hovering or focusing it shows the icon, the name and a line or two on the mechanic. Replaces the browser's own tooltip.
+import { glossOf } from './glossary';
+import { iconHtml } from './icons';
+import './icons/pack';
+
+let box: HTMLElement | null = null;
+let current: HTMLElement | null = null;
+
+const tipBox = () => {
+  if (box) return box;
+  box = document.createElement('div');
+  box.id = 'gloss-tip'; box.className = 'gloss-tip'; box.setAttribute('role', 'tooltip'); box.hidden = true;
+  document.body.append(box);
+  return box;
+};
+
+/** The tooltip's content for a key: icon, name, text. Exposed so tests and other views can build the same markup. */
+export function tipContent(key: string): DocumentFragment | null {
+  const g = glossOf(key);
+  if (!g) return null;
+  const frag = document.createDocumentFragment();
+  const icon = iconHtml(key);
+  if (icon) { const i = document.createElement('span'); i.className = 'gt-icon'; i.innerHTML = icon; frag.append(i); }
+  const body = document.createElement('div'); body.className = 'gt-body';
+  const name = document.createElement('strong'); name.className = 'gt-name'; name.textContent = g.name;
+  const text = document.createElement('p'); text.className = 'gt-text'; text.textContent = g.text;
+  body.append(name, text);
+  frag.append(body);
+  return frag;
+}
+
+function place(anchor: HTMLElement) {
+  const tip = tipBox();
+  const a = anchor.getBoundingClientRect();
+  const t = tip.getBoundingClientRect();
+  let left = a.left + a.width / 2 - t.width / 2;
+  left = Math.max(8, Math.min(left, innerWidth - t.width - 8));
+  let top = a.top - t.height - 8;
+  if (top < 8) top = Math.min(a.bottom + 8, innerHeight - t.height - 8);
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+
+function show(anchor: HTMLElement) {
+  const key = anchor.dataset.tip;
+  const content = key ? tipContent(key) : null;
+  if (!content) return;
+  const tip = tipBox();
+  current = anchor;
+  tip.replaceChildren(content);
+  tip.dataset.tip = key!;
+  tip.hidden = false;
+  place(anchor);
+}
+export function hideTip() { current = null; if (box) box.hidden = true; }
+
+/** Wires the page once: hover and keyboard focus on any `[data-tip]` element. */
+export function installTooltips() {
+  if (document.documentElement.dataset.glossTips) return;
+  document.documentElement.dataset.glossTips = '1';
+  const find = (e: Event) => (e.target as Element | null)?.closest?.<HTMLElement>('[data-tip]') ?? null;
+  document.addEventListener('mouseover', e => { const a = find(e); if (a && a !== current) show(a); else if (!a && current) hideTip(); });
+  document.addEventListener('focusin', e => { const a = find(e); if (a) show(a); });
+  document.addEventListener('focusout', () => hideTip());
+  document.addEventListener('scroll', () => hideTip(), true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTip(); });
+}
+/** Attributes that make an element show the tooltip for `key` (and read it for a screen reader). */
+export const tipData = (key: string) => ({ data: { tip: key } });

@@ -57,7 +57,13 @@ function run(root: HTMLElement, rec: FlightRecorder) {
   // Reload the state from scratch, as if it had just been opened. The clock keeps running; the reset is noted in the results.
   const reset = el('button', { type: 'button', class: 'flight-reset', textContent: 'Reset this moment', title: 'Reload this state from the start', onclick: () => {
     rec.reset(); counts();
-    frame.contentWindow?.location.reload();
+    // Back to the state's own page, even when the frame has since gone elsewhere (a dialog's "Host your own game" opens the camp).
+    const w = frame.contentWindow;
+    if (!w) return;
+    const start = new URL(frame.getAttribute('src') ?? '', location.href).href;
+    const samePage = new URL(w.location.href).pathname === new URL(start).pathname;
+    w.location.replace(start);
+    if (samePage) w.location.reload();
   } });
   const annotate = el('button', { type: 'button', class: 'flight-annotate', textContent: 'Annotate', ariaPressed: 'false', onclick: () => {
     if (redline) { redline.close(); return; }

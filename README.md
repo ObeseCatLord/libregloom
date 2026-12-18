@@ -391,7 +391,12 @@ scenario page shows. Solo scenarios have no maps for GH2E.
 
 Libregloom's code is released into the public domain under the
 [Unlicense](UNLICENSE). The bundled sample models are CC0 (see
-`public/models/audition/CREDITS.md`). The repository contains no content
-from Gloomhaven or Gloomhaven Digital. The optional importer reads a copy you
+`public/models/audition/CREDITS.md`). One folder is the exception:
+`src/ui/icons/gloomhaven/` holds the card, status and element icons, taken
+from the Gloomhaven creator files that the publisher shared under
+CC BY-NC-SA 4.0 (attribution and source in its `LICENSE.md`); those files are
+not Unlicense and are non-commercial only. Everything else stays Unlicense.
+Apart from those icons the repository contains no content from Gloomhaven or
+Gloomhaven Digital. The optional importer reads a copy you
 own from your own install into a private local cache. Never commit or
 share that cache.

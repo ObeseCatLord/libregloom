@@ -45,6 +45,7 @@ const moments: Record<string, (s: PlayState, v: ReturnType<ReturnType<typeof fix
   'committed-cards': (_s, v) => { assert.equal(v.current?.kind, 'hero'); assert.ok(v.heroes.find(h => h.id === 'rope')!.plan && 'cards' in v.heroes.find(h => h.id === 'rope')!.plan!); assert.equal(v.hero?.choice ?? null, null); },
   'card-faces': (_s, v) => { assert.equal(v.current?.kind, 'hero'); assert.equal(v.heroes.find(h => h.id === 'rope')!.used.length, 0); },
   'aoe-placement': (_s, v) => { const c = v.hero?.choice; assert.equal(c?.kind, 'attack'); assert.ok(c.kind === 'attack' && c.area); },
+  'condition-tooltips': s => { assert.deepEqual(s.figures.find(f => f.id === 'rope')!.conditions.sort(), ['poison', 'wound']); assert.ok(s.figures.find(f => f.id === 'hound-1')!.conditions.includes('stun')); },
   'push-choice': (_s, v) => assert.equal(v.hero?.choice?.kind, 'force'),
   'monster-tie': (_s, v) => { assert.equal(v.current?.kind, 'monster'); assert.equal(v.monsters.turn?.pending?.kind, 'destination'); },
   'monster-mid-turn': (s, v) => { assert.equal(s.monsterMode, 'step'); assert.ok(v.monsters.turn?.figure); },
