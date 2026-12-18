@@ -11,6 +11,7 @@ import { summarize } from '../../src/bench/flight-summary';
 import { benchId, importBenchFile, loadBenchState, removeBenchState, savedBenchStates } from '../../src/bench/store';
 import { buildJournal, buildTableState, journalOf, momentOf, splitLeadIn, validateBenchState, type BenchState, type BenchTable } from '../../src/bench/state';
 import { SESSION_GROUPS, TABLE_GROUPS, benchStates } from '../../src/bench/states';
+import { ago } from '../../src/play/clock';
 import type { Connect } from '../../src/link';
 import type { PlayState } from '../../src/play/rules';
 
@@ -414,4 +415,9 @@ test('the second flight re-asks the first flight\'s meh and bad moments over bun
     assert.ok(second.entries.some(e => e.state === id), `${id} is asked again`);
   }
   assert.equal(new Set(second.entries.map(e => e.state)).size, second.entries.length);
+});
+
+test('the lost-connection clock reads in seconds, then minutes', () => {
+  assert.equal(ago(0), '0 s'); assert.equal(ago(15_400), '15 s'); assert.equal(ago(59_600), '60 s'.replace('60 s', '1 min 00 s'));
+  assert.equal(ago(65_000), '1 min 05 s'); assert.equal(ago(-5), '0 s');
 });

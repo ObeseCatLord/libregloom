@@ -3,6 +3,7 @@
 // (host included) renders only that view and sends commands back.
 import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
+import { ago } from './clock';
 import { heartbeat, hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
 import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type FigureView, type Journal, type PlayView, type Rules, type SeatMember, type Zone } from './rules';
 import { nextMonsterAction } from '../engine/monster-turn';
@@ -141,7 +142,6 @@ function endFlow(title: string, text: string, actions: { label: string; run: () 
 const leaveAction = () => bench
   ? { label: 'Reset this moment', run: () => location.reload(), primary: true }
   : { label: 'Open the lobby', run: () => { location.href = location.pathname + location.search; }, primary: true };
-const ago = (ms: number) => { const sec = Math.max(0, Math.round(ms / 1000)); return sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)} min ${String(sec % 60).padStart(2, '0')} s`; };
 /** When a guest's connection went down (epoch ms), while the banner says so. */
 let connLost: number | null = null;
 let connText = '';

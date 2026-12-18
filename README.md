@@ -72,6 +72,24 @@ tab, and the action panel follows whoever is acting. The host can reassign any c
 (logged as a ruling), and a guest can pick up an extra character with **Also play X**. Seats see the hands of every
 character they control. Journals from before this replay unchanged.
 
+## Moving, selecting and editing at the table
+
+Choosing a hex for a move shows a see-through figure where it would end and the path to it (an arrow for a push or
+pull, with the see-through target); **Confirm** (or clicking the same hex again) commits it and the figure walks the
+path, about 200 ms a hex. A rollback snaps back without a walk. Monster routes preview, then the monster walks.
+This is presentation only: the engine and the journal are unchanged, and the suite runs with reduced motion so it
+does not wait on animation.
+
+**GM mode** (toolbar) holds the place-anywhere click and drag, the figure and door edit tools and the fixture round
+tools. It is off in normal play (a click on the board moves a figure only to a hex it can reach) and on by default
+on the rules-zoo fixtures. Two selections show at once: a solid ring and a filled tab for the character whose hand
+and turn are open, a thin outline and an outlined tab for the one whose stats show; a hero tab also brings the
+camera to that figure. A line the table cannot run shows the card's text, the exact line, what to do, **Done** or
+**Skip it** with a reason, and one click to GM mode. Errors that end a flow (a bad or expired invitation, a seat
+taken over, a table that will not open, a missing import) are a dialog in the middle of the page with the next step
+as a button; passing notices stay a toast. A door that opens raises the new room's tiles, eases the camera to take
+the room in and brings its monsters in after the floor.
+
 ## State bench and flights
 
 Open [bench.html](./bench.html) to jump straight into an awkward moment instead of playing up to it. Each state is
@@ -87,15 +105,29 @@ refuse and vanish, and shows what reached the wire. Bundled states use only zoo 
 JSON format: download it, or load a file back on the bench page; it is also kept in this browser. States over a
 private import stay local; do not commit them.
 
+A bench state may hold back its last few commands (`leadIn`): the page loads the moment just before them and plays
+them with their normal animations, so a door reveal or a monster's plan happens in front of you. **Reset** (the
+toolbar, or the flight's dock) reloads the state from scratch.
+
 A flight is a JSON manifest of bench states, each with a question (`flights/first-flight.json`, about 12 states and
-10 to 15 minutes). Run it from `bench.html#flight=first-flight`. After each state you vote good, meh or bad, may add a
-tag (confusing, slow, ugly, great) and a note, and can bookmark a moment at any time. The run is kept in this browser
-until the end, when one results JSON downloads (vote, tag, note, time spent, bookmarks, state id and engine version
-per state). Merge result files into a short Markdown summary per state with
-`npm run flight-summary -- results-a.json results-b.json`.
+10 to 15 minutes; `flights/second-flight.json` re-asks the moments that went badly). Run one from
+`bench.html#flight=<id>`. After each state you vote good, meh or bad, may add a tag (confusing, slow, ugly, great)
+and a note, and can bookmark a moment at any time. The question stays on screen while you vote, and **Back to the
+table** returns to the live state before you answer. **Reset this moment** reloads the state (recorded in the
+results). **Annotate** puts a red drawing layer over the whole page (pen, arrow, text label, undo, clear); saving
+keeps the strokes as fractions of the viewport plus a small WebP picture (under about 150 KB) of the 3D canvas and
+the page's panels with the strokes on top, several per state. The panels are painted by a small built-in painter
+(`src/bench/dom-paint.ts`: boxes, borders and text, no gradients or shadows), not a browser screenshot.
+
+The run is kept in this browser until the end, when one results JSON (schema 2: vote, tag, note, time spent,
+bookmarks, resets, annotations, state id and engine version per state) downloads. Version 1 files still read. Merge
+result files into a short Markdown summary per state with
+`npm run flight-summary -- --out summary.md results-a.json results-b.json`; the pictures are written next to the
+summary in `summary-images/` and linked from it (without `--out` the summary goes to stdout and only counts them).
 
 Seats send a heartbeat: a guest that hears nothing from the host for a few seconds shows "Lost the host —
-reconnecting…" and recovers by itself when the host returns, and the host marks a silent seat as away. This is
+reconnecting…" with "connection lost 15 s ago" counting up, and recovers by itself when the host returns; the host
+marks a silent seat "away 15 s". This is
 transport only; journals are untouched.
 
 ## The Salt Vault

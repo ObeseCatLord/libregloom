@@ -95,7 +95,7 @@ test('reopening a seat while the former tab lingers gives it one stable owner', 
   const replacement = await context.newPage();
   await replacement.goto(url);
   await ready(replacement);
-  await expect(former.locator('#message')).toContainText('This seat was opened in another tab.');
+  await expect(former.locator('#flow-end')).toContainText('opened in another tab');
   await choose(replacement);
   await expect.poll(async () => (await viewOf(page))!.heroes.find(h => h.seat === 1)!.ready).toBe(true);
 });
