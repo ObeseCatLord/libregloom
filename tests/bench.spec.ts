@@ -41,7 +41,20 @@ const settle: Record<string, (page: Page) => Promise<void>> = {
   'unreplayable-save': async page => expect(page.locator('#flow-end')).toContainText('does not replay'),
   'missing-import': async page => expect(page.locator('#flow-end')).toContainText('No private import'),
 };
-const noBoard = new Set(['wrong-code', 'expired-invite', 'unreplayable-save', 'missing-import']);
+const camp = (text: string | RegExp) => async (page: Page) => expect(page.getByTestId('camp')).toContainText(text, { timeout: 15_000 });
+Object.assign(settle, {
+  'camp-host-three-peers': camp('Sorrel'),
+  'camp-guest-name': async (page: Page) => expect(page.locator('.name-card')).toBeVisible(),
+  'camp-guest-joined': camp('Fennick'),
+  'camp-character-modal': async (page: Page) => expect(page.locator('dialog.char-modal[open]')).toContainText('Mirelle Dunmore', { timeout: 15_000 }),
+  'camp-edit-perks-items': async (page: Page) => expect(page.locator('dialog.char-modal[open]')).toContainText('Vessa Thornwick', { timeout: 15_000 }),
+  'camp-everyone-ready': async (page: Page) => expect(page.getByTestId('start')).toHaveText('Start', { timeout: 15_000 }),
+  'camp-start-anyway': async (page: Page) => expect(page.getByTestId('start')).toHaveText('Start anyway', { timeout: 15_000 }),
+  'camp-return-after-win': async (page: Page) => expect(page.getByTestId('camp-result')).toContainText('won', { timeout: 15_000 }),
+  'camp-reconnect-camp': camp('Fennick'),
+  'camp-reconnect-table': async (page: Page) => expect(page.locator('#round')).toContainText('Round 1', { timeout: 20_000 }),
+});
+const noBoard = new Set(['wrong-code', 'expired-invite', 'unreplayable-save', 'missing-import', ...benchStates.filter(s => s.id.startsWith('camp-') && s.id !== 'camp-reconnect-table').map(s => s.id)]);
 
 for (const state of benchStates) {
   test(`bench state ${state.id} opens without errors`, async ({ page }) => {
