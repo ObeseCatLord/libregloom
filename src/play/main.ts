@@ -9,7 +9,8 @@ import { conditionNames, createRules, elementNames, type Action, type CardFace, 
 import { nextMonsterAction } from '../engine/monster-turn';
 import { placeArea } from '../engine/hero-turn';
 import type { MonsterMode } from './monster-state';
-import { PlayScene, type PlanMarks, type Pick } from './scene';
+import { PlayScene, type Pick } from './scene';
+import { planMarks, type PlanMarks } from './plan-marks';
 import { loadParty } from '../campaign/api';
 import { savePlayResult, successXp } from '../campaign/handoff';
 import { EDITIONS, currentEdition, editionName, importBase, importCommand } from '../edition';
@@ -22,27 +23,9 @@ import { saveMoment } from '../bench/moment';
 import type { OpenBench } from '../bench/runtime';
 import type { Content } from './content';
 import type { PlayState } from './rules';
+import { $, button, h, nodes, svgBox, type Child } from './dom';
 import '../style.css';
 import './play.css';
-
-const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!;
-type Child = Node | string | null | undefined | false;
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { aria?: Record<string, string>; data?: Record<string, string> } = {}, ...children: (Child | Child[])[]) {
-  const el = document.createElement(tag);
-  const { aria, data, ...rest } = props;
-  Object.assign(el, rest);
-  for (const [k, v] of Object.entries(aria ?? {})) el.setAttribute(`aria-${k}`, v);
-  for (const [k, v] of Object.entries(data ?? {})) el.dataset[k] = v;
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c);
-  return el;
-}
-const nodes = (...list: Child[]) => list.filter((c): c is Node | string => c !== null && c !== undefined && c !== false);
-const button = (text: string, onclick: () => void, props: Partial<HTMLButtonElement> & { aria?: Record<string, string> } = {}) => h('button', { type: 'button', textContent: text, onclick, ...props });
-const svgBox = (html: string, className: string) => {
-  const wrap = h('span', { className });
-  wrap.innerHTML = html;
-  return wrap;
-};
 
 const edition = currentEdition();
 let get = browserFetch(importBase(edition));
@@ -796,19 +779,6 @@ function clearRect() {
     right: (inspect?.left ?? innerWidth) - margin,
     bottom: (tray && tray.height > 0 ? tray.top : innerHeight) - margin,
   };
-}
-
-/** What the board shows of the engine's plan: its route, the hexes a tie leaves open, and whom it may attack. */
-function planMarks(v: PlayView): PlanMarks | undefined {
-  const mt = v.monsters.turn;
-  if (!mt?.figure) return undefined;
-  if (mt.pending) {
-    const p = mt.pending;
-    return { route: [], destinations: p.kind === 'destination' || p.kind === 'effect' ? p.options.flatMap(o => (o.hex ? [o.hex] : [])) : mt.options.map(o => o.destination), targets: p.options.flatMap(o => o.ids ?? []) };
-  }
-  if (!mt.chosen) return undefined;
-  return { route: mt.chosen.moved ? [] : mt.chosen.path.slice(1, -1), destinations: mt.chosen.moved ? [] : [mt.chosen.destination], targets: mt.chosen.attacks.filter(id => !mt.chosen!.attacked.includes(id)),
-    ...(!mt.chosen.moved && mt.chosen.path.length > 1 ? { line: { path: mt.chosen.path } } : {}) };
 }
 
 function showElements(v: PlayView) {

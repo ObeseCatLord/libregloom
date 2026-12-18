@@ -6,8 +6,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { hexKey, hexToWorld, type Hex } from '../hex';
 import { heroRecipe, monsterRecipe } from '../art/kit';
 import { Torchlight } from '../art/torchlight';
+import { FLOOR_TOP } from '../art/floor';
 import { drawBoard, frameBoard, ring, standFigure, tileGeometry, type Pickable } from '../art/scenario-board';
 import type { FigureView, PlayView } from './rules';
+import type { Ghost, PlanMarks } from './plan-marks';
 
 type Figures = PlayView['figures'];
 export type Pick = { figure?: string; hex?: Hex; prop?: string };
@@ -26,11 +28,7 @@ const hintGeometry = new T.CircleGeometry(.8, 6);
 // The engine's monster plan: its route, where it may end, and whom it may attack.
 const routeMaterial = new T.MeshBasicMaterial({ color: '#c9a24d', transparent: true, opacity: .32, depthWrite: false });
 const destinationMaterial = new T.MeshBasicMaterial({ color: '#f0cf6e', transparent: true, opacity: .62, depthWrite: false });
-/** A translucent copy of a figure standing where a proposed move would leave it (or a forced move would leave its target). */
-export type Ghost = { figure: string; hex: Hex };
-/** A path drawn over the board: hex centres in order; `arrow` ends it in an arrowhead (a push or pull). */
-export type PathLine = { path: Hex[]; arrow?: boolean; color?: string };
-export type PlanMarks = { route: Hex[]; destinations: Hex[]; targets: string[]; /** Hexes of an area being placed, and figures picked as targets. */ area?: Hex[]; ghost?: Ghost; line?: PathLine };
+export type { Ghost, PathLine, PlanMarks } from './plan-marks';
 /** What the page wants marked on the board besides the plan. */
 export type Marks = {
   /** The figure whose turn it is / who acts (gold ring). */ actor?: string;
@@ -338,7 +336,7 @@ export class PlayScene {
       const m = new T.Mesh(hintGeometry, hintMaterial);
       const { x, z } = hexToWorld(hex);
       m.rotation.x = -Math.PI / 2; m.rotation.z = Math.PI / 6;
-      m.position.set(x, .012, z);
+      m.position.set(x, FLOOR_TOP + .004, z);
       this.hints.add(m);
     }
     this.planMarks.clear();
@@ -349,12 +347,12 @@ export class PlayScene {
       m.position.set(x, y, z);
       this.planMarks.add(m);
     };
-    for (const hex of marks.plan?.route ?? []) flat(hintGeometry, routeMaterial, hex, .014);
-    for (const hex of marks.plan?.destinations ?? []) flat(hintGeometry, destinationMaterial, hex, .02);
-    for (const hex of marks.plan?.area ?? []) flat(hintGeometry, areaMaterial, hex, .024);
+    for (const hex of marks.plan?.route ?? []) flat(hintGeometry, routeMaterial, hex, FLOOR_TOP + .008);
+    for (const hex of marks.plan?.destinations ?? []) flat(hintGeometry, destinationMaterial, hex, FLOOR_TOP + .014);
+    for (const hex of marks.plan?.area ?? []) flat(hintGeometry, areaMaterial, hex, FLOOR_TOP + .02);
     for (const id of marks.plan?.targets ?? []) {
       const f = view.figures.find(x => x.id === id);
-      if (f) flat(markGeometry, targetMark, f.hex, .03);
+      if (f) flat(markGeometry, targetMark, f.hex, FLOOR_TOP + .026);
     }
     const line = marks.plan?.line;
     if (line && line.path.length > 1) this.planMarks.add(this.ribbon(line.path, line.color ?? '#f0cf6e', line.arrow ? .2 : .13, Boolean(line.arrow)));
