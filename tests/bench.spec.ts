@@ -31,15 +31,15 @@ const settle: Record<string, (page: Page) => Promise<void>> = {
   'scenario-lost': async page => expect(page.locator('#result')).toHaveText('Scenario lost'),
   'host-invite': async page => expect(page.getByRole('link', { name: 'Open seat 2' })).toBeVisible({ timeout: 10_000 }),
   'guest-joins': async page => expect(page.locator('#you h2')).toBeVisible({ timeout: 15_000 }),
-  'wrong-code': async page => expect(page.locator('#message')).toContainText('Invalid seat invitation'),
-  'expired-invite': async page => expect(page.locator('#message')).toContainText('no longer valid', { timeout: 10_000 }),
+  'wrong-code': async page => expect(page.locator('#flow-end')).toContainText('Invalid seat invitation'),
+  'expired-invite': async page => expect(page.locator('#flow-end')).toContainText('no longer valid', { timeout: 10_000 }),
   'host-drops': async page => expect(page.locator('#you h2')).toBeVisible(),
   'host-silent': async page => expect(page.locator('#you h2')).toBeVisible(),
   'seat-reopened': async page => expect(page.locator('#you h2')).toBeVisible(),
   'saved-table': async page => expect(page.locator('#round')).toContainText('Round 1'),
   'old-save': async page => expect(page.locator('#round')).toContainText('Round 1'),
-  'unreplayable-save': async page => expect(page.locator('#message')).toContainText('does not replay'),
-  'missing-import': async page => expect(page.locator('#lobby')).toContainText('No private import'),
+  'unreplayable-save': async page => expect(page.locator('#flow-end')).toContainText('does not replay'),
+  'missing-import': async page => expect(page.locator('#flow-end')).toContainText('No private import'),
 };
 const noBoard = new Set(['wrong-code', 'expired-invite', 'unreplayable-save', 'missing-import']);
 
@@ -82,7 +82,7 @@ test('a seat reopened in another tab tells the first tab', async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto('/play.html#bench=seat-reopened');
   await ready(page);
-  await expect(page.locator('#message')).toContainText('opened in another tab', { timeout: 15_000 });
+  await expect(page.locator('#flow-end')).toContainText('opened in another tab', { timeout: 15_000 });
 });
 
 test('the overlay switches the fake network live and reports what it did to the wire', async ({ page }) => {

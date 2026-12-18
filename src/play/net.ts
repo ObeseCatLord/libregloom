@@ -24,7 +24,8 @@ export const heartbeat = { pingMs: 2000, lostMs: 6500 };
 
 type GuestPacket<A> = { type: 'join'; token: string; instance: string } | { type: 'pong' } | { type: 'command'; id: string; revision: number; action: A };
 type HostPacket<V> = { type: 'snapshot'; view: V; seat: number; ack?: string; error?: string } | { type: 'superseded' } | { type: 'refused' } | { type: 'ping' };
-export type Render<V> = (view: V | null, message?: string) => void;
+/** `ended` marks a message that ends the flow (a refused invitation, a seat taken over): the page shows it as a dialog, not a passing notice. */
+export type Render<V> = (view: V | null, message?: string, ended?: boolean) => void;
 
 const MAX_GUESTS = 3;
 export const playKey = (room: string) => `libregloom-play:${room}`;
@@ -137,7 +138,7 @@ export function hostTable<A, S, V>(
 
   void navigator.locks.request(key, { ifAvailable: true }, async lock => {
     if (closed) return;
-    if (!lock) { render(null, 'This table is already hosted in another tab.'); return; }
+    if (!lock) { render(null, 'This table is already hosted in another tab.', true); return; }
     localStorage.setItem(key, JSON.stringify(journal));
     stop = password
       ? transport.remote({ room, password, onHostIdentity, onError: message => publish(0, undefined, message) }, connect)
@@ -178,6 +179,8 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
   // Nobody answering is not an error the transports report: say so after a while.
   let lastHeard = Date.now();
   let lost = false;
+  /** When the host was last heard, from the moment the link went quiet or closed until a table comes back. */
+  let lostAt: number | null = null;
   const silence = setTimeout(() => { if (!view) render(null, 'No answer from the host yet. If this goes on, check the invitation or ask the host for a new link.'); }, 8000);
   const connect: Connect = link => {
     active = link;
@@ -197,19 +200,19 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
         if (next?.type === 'superseded') {
           active = undefined; view = null; pending = undefined;
           clearInterval(joinRetry); clearTimeout(silence); stop();
-          render(null, 'This seat was opened in another tab.');
+          render(null, 'This seat was opened in another tab.', true);
           return;
         }
         if (next?.type === 'refused') {
           active = undefined; view = null; pending = undefined;
           clearInterval(joinRetry); clearTimeout(silence); stop();
-          render(null, 'This invitation is no longer valid. Ask the host for a new link.');
+          render(null, 'This invitation is no longer valid. Ask the host for a new link.', true);
           return;
         }
         if (next?.type !== 'snapshot' || next.seat !== seat) return;
         clearInterval(joinRetry); clearTimeout(silence);
         const reconnect = view === null;
-        lost = false;
+        lost = false; lostAt = null;
         view = next.view;
         if (pending?.type === 'command' && next.ack === pending.id) pending = undefined;
         if (reconnect && pending) link.send(pending);
@@ -219,6 +222,7 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
         if (active !== link) return;
         clearInterval(joinRetry);
         view = null; active = undefined;
+        lostAt ??= lastHeard;
         render(null, 'Reconnecting…');
       },
     };
@@ -230,7 +234,7 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
   // duplicates by id, so a lost packet cannot wedge the seat.
   const watch = setInterval(() => {
     if (!view || lost || Date.now() - lastHeard <= heartbeat.lostMs) return;
-    lost = true;
+    lost = true; lostAt = lastHeard;
     render(view, 'Lost the host — reconnecting…');
   }, 1000);
   const resend = setInterval(() => { if (pending) active?.send(pending); }, 3000);
@@ -243,6 +247,8 @@ export function joinTable<A, V extends { revision: number }>(invite: string, ren
       return true;
     },
     lost: () => lost,
+    /** Epoch milliseconds when the host was last heard, while the connection is down; null otherwise. */
+    lostSince: () => lostAt,
     close() { clearInterval(joinRetry); clearInterval(resend); clearInterval(watch); clearTimeout(silence); stop(); },
   };
 }

@@ -10,6 +10,8 @@ export default defineConfig({
   workers: 1,
   use: {
     viewport: { width: 1440, height: 900 },
+    // Walks, reveals and camera moves happen at once, so the suite does not wait on animation. Specs about motion opt back in.
+    reducedMotion: 'reduce',
     baseURL: url,
     launchOptions: { executablePath: process.env.CHROMIUM_PATH, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
   },

@@ -58,7 +58,7 @@ test('a move: the table lights the legal hexes, shows the path of the one picked
   await expect(panel).toContainText(`Path of ${far.path.length - 1}`);
   await page.waitForFunction(() => document.querySelector('#stage')?.getAttribute('data-ready') === 'ready');
   await shot(page, 'hero-move-choice');
-  await page.getByRole('button', { name: 'Go', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm move', exact: true }).click();
   await expect(page.locator('#game-log')).toContainText(`Ropewright moves ${far.path.length - 1} hex`);
   await expect(page.locator('.hero-step')).toHaveCount(0);
   expect((await viewOf(page))!.figures.find(f => f.id === 'rope')!.hex).toEqual(far.hex);

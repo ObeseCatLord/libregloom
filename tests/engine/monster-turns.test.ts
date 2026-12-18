@@ -206,7 +206,7 @@ test('the engine declines cards it cannot run and says so', () => {
 test('a card with effects the engine does not run is handed to the table, with the lines to resolve', () => {
   const t = onMonsterTurn(table(fx('manual', board(['. . . . .']), [figure('rope', 'hero', [4, 0]), figure('pack-1', 'monster', [0, 0], { move: 2, attack: 1 })])), 'pack');
   t.act({ type: 'monster', step: { kind: 'manual', lines: ['Heal 2, Range 3', 'Consume fire: Attack +1'] } });
-  assert.match(log(t).at(-1)!, /^Pack: resolve by hand: Heal 2, Range 3; Consume fire: Attack \+1\. Play the figures/);
+  assert.match(log(t).at(-1)!, /^Pack: resolve by hand: Heal 2, Range 3; Consume fire: Attack \+1\. The table cannot run this/);
   assert.equal(nextMonsterAction(t.content, t.rules, t.state()), null, 'the engine does not act on a hand-resolved turn');
   assert.deepEqual(t.rules.view(t.history, 0).monsters.turn!.manual, ['Heal 2, Range 3', 'Consume fire: Attack +1']);
   // The players use the ordinary controls, then end the turn.

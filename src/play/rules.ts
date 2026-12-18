@@ -1470,7 +1470,7 @@ export function createRules(content: Content) {
         mt = mt ?? fresh();
         mt.manual = step.lines.slice(0, 20);
         s.monsterTurn = mt; delete s.monsterHold;
-        s.event = `${monsterName(classId)}: resolve by hand: ${mt.manual.join('; ')}. Play the figures with the controls, then end the turn.`;
+        s.event = `${monsterName(classId)}: resolve by hand: ${mt.manual.join('; ')}. The table cannot run this: apply it yourself (GM mode if needed), then press Done.`;
         return s;
       }
       case 'resume':

@@ -3,7 +3,7 @@
 // (host included) renders only that view and sends commands back.
 import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
-import { hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
+import { heartbeat, hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
 import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type FigureView, type Journal, type PlayView, type Rules, type SeatMember, type Zone } from './rules';
 import { nextMonsterAction } from '../engine/monster-turn';
 import { placeArea } from '../engine/hero-turn';
@@ -108,7 +108,54 @@ const ui = {
   heroPick: [] as string[], heroHex: null as Hex | null, area: null as { anchor: Hex; orient: number } | null, heroKey: '', skipReason: '',
   /** The figure the camera was last kept clear of the panels for. */
   framed: '',
+  /** GM mode: place figures anywhere and edit the table by hand. Off in normal play; on by default on a rules-zoo fixture. */
+  gm: false, gmInit: false,
 };
+const gmToggle = $<HTMLButtonElement>('#gm-toggle');
+/** Turns GM mode on or off (the toolbar button, or the one-click offer on a hand-resolved line). */
+function setGm(on: boolean, redraw = true) {
+  ui.gm = on;
+  gmToggle.setAttribute('aria-pressed', String(on));
+  document.body.classList.toggle('gm-mode', on);
+  if (redraw && view) show(view);
+}
+gmToggle.onclick = () => setGm(!ui.gm);
+
+// ---- flows that end, and the clocks of a lost connection ------------------------------------------------------
+
+/** A flow that cannot go on (a refused invitation, a table that will not open): a dialog in the middle of the page with the next step as a button. Passing notices stay in the toast. */
+function endFlow(title: string, text: string, actions: { label: string; run: () => void; primary?: boolean }[]) {
+  document.querySelector('#flow-end')?.remove();
+  const dialog = h('dialog', { id: 'flow-end', className: 'flow-end', aria: { labelledby: 'flow-end-title', describedby: 'flow-end-text' } },
+    h('h2', { id: 'flow-end-title', textContent: title }),
+    h('p', { id: 'flow-end-text', textContent: text }),
+    h('div', { className: 'row' }, ...actions.map(a => button(a.label, a.run, a.primary ? { className: 'primary' } : {}))));
+  // Escape does not close it: the flow is over, and the buttons say what comes next.
+  dialog.addEventListener('cancel', e => e.preventDefault());
+  document.body.append(dialog);
+  dialog.showModal();
+  dialog.querySelector<HTMLButtonElement>('button.primary, button')?.focus();
+  $('#message').textContent = '';
+}
+/** The way out of a dead end: back to the lobby, or (on the bench) back to the start of the state. */
+const leaveAction = () => bench
+  ? { label: 'Reset this moment', run: () => location.reload(), primary: true }
+  : { label: 'Open the lobby', run: () => { location.href = location.pathname + location.search; }, primary: true };
+const ago = (ms: number) => { const sec = Math.max(0, Math.round(ms / 1000)); return sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)} min ${String(sec % 60).padStart(2, '0')} s`; };
+/** When a guest's connection went down (epoch ms), while the banner says so. */
+let connLost: number | null = null;
+let connText = '';
+/** The guest's link, for the time the host was last heard. */
+let guestLink: { lostSince(): number | null } | null = null;
+/** When each of the host's seats went away (epoch ms). */
+const awaySince = new Map<number, number>();
+function paintBanner() {
+  $('#message').textContent = connLost !== null ? `${connText}\nconnection lost ${ago(Date.now() - connLost)} ago` : connText;
+}
+setInterval(() => {
+  if (connLost !== null) paintBanner();
+  for (const span of Array.from(document.querySelectorAll<HTMLElement>('[data-away-since]'))) span.textContent = `away ${ago(Date.now() - Number(span.dataset.awaySince))}`;
+}, 1000);
 
 // ---- boot ---------------------------------------------------------------------
 
@@ -128,7 +175,10 @@ else void lobby();
 /** The open bench state: its fake network, and the flags to apply once the table has drawn. */
 let bench: OpenBench | null = null;
 let benchUiPending = false;
+/** True while a state's lead-in plays: the engine waits so it does not play the same steps twice. */
+let leadActive = false;
 const benchHooks = {
+  gm: (on: boolean) => setGm(on, false),
   drawer: (id: string) => { if (openDrawer !== id) setDrawer(id); },
   inspect: (id: string) => { ui.inspect = id; },
   actor: (id: string) => { ui.actor = id; },
@@ -153,7 +203,7 @@ async function bootBench(id: string) {
     } else $('#message').textContent = boot.text;
   } catch (error) {
     console.error(error);
-    $('#message').textContent = (error as Error).message;
+    endFlow('That state did not open', (error as Error).message, [{ label: 'Open the bench', run: () => { location.href = './bench.html'; }, primary: true }]);
   }
 }
 
@@ -166,7 +216,22 @@ function applyBenchUi(v: PlayView) {
   if (flags.inspect && figureById(v, flags.inspect)) benchHooks.inspect(flags.inspect);
   if (flags.actor && figureById(v, flags.actor)) benchHooks.actor(flags.actor);
   if (flags.topView !== undefined) benchHooks.topView(flags.topView);
+  if (flags.gm !== undefined) benchHooks.gm(flags.gm);
   show(v);
+  if (bench.lead.length && hostSubmit) playLeadIn([...bench.lead]);
+}
+
+/** Plays the commands a bench state held back, one by one with a pause, so their animations run in front of the player. */
+function playLeadIn(actions: Action[]) {
+  leadActive = true;
+  const next = () => {
+    const action = actions.shift();
+    if (!action || !hostSubmit) { leadActive = false; if (view) tickMonsters(); return; }
+    hostSubmit(action);
+    setTimeout(next, 1100);
+  };
+  // A beat on the starting position first.
+  setTimeout(next, 1200);
 }
 
 /** A fixture (the rules zoo, the Salt Vault or one saved in this browser) hosted on this table. */
@@ -251,9 +316,12 @@ async function lobby() {
     console.error(error);
     const picker = h('select', { onchange: () => { const u = new URL(location.href); u.searchParams.set('edition', picker.value); location.href = u.href; } }, ...EDITIONS.map(e => new Option(e.name, e.id)));
     picker.value = edition;
-    panel.replaceChildren(h('label', {}, 'Game', picker),
-      h('p', { textContent: `No private import of ${editionName(edition)} found. Run "${importCommand(edition)}", then reload.` }));
+    panel.hidden = true;
     stage.dataset.ready = 'missing';
+    endFlow(`No private import of ${editionName(edition)} found`, `The table needs the game files you import yourself. Run "${importCommand(edition)}", then reload. Or pick another game.`, [
+      { label: 'Reload', run: () => location.reload(), primary: true },
+      { label: 'Copy the command', run: () => { void navigator.clipboard?.writeText(importCommand(edition)); } }]);
+    document.querySelector('#flow-end .row')?.append(picker);
   }
 }
 
@@ -261,7 +329,7 @@ async function bootHost(code: string) {
   isHost = true;
   hostCode = code;
   const raw = localStorage.getItem(playKey(roomOf(code)));
-  if (!raw) { $('#message').textContent = 'This table is not stored in this browser.'; return; }
+  if (!raw) { endFlow('This table is not stored in this browser', 'The link points to a table that was saved on another machine, or has since been removed.', [leaveAction()]); return; }
   const journal = JSON.parse(raw) as Journal;
   // The table keeps the edition it was set up with, whatever the lobby shows now.
   if (journal.setup.edition) get = browserFetch(importBase(journal.setup.edition));
@@ -274,13 +342,18 @@ async function bootHost(code: string) {
     console.error(error);
     stage.dataset.ready = 'broken';
     $('#title').textContent = journal.setup.fixture?.title ?? 'A saved table';
-    $('#message').textContent = `This saved table does not replay on this version (${(error as Error).message}). It is left as it was in this browser.`;
+    endFlow('This saved table cannot be opened', `It does not replay on this version (${(error as Error).message}). It has been left exactly as it was in this browser.`, [leaveAction()]);
     return;
   }
   hosted = { content, history, rules };
   const table = hostTable(code, { seats: journal.setup.fixture ? history[0].players : journal.setup.members.length, apply: rules.apply, view: rules.view }, history, journal, render,
     identity => { hostIdentity = identity; if (view) show(view); },
-    away => { awaySeats = away; if (view) show(view); });
+    away => {
+      // The host marks a seat away after a stretch of silence, so it has been gone at least that long.
+      for (const seat of away) if (!awaySince.has(seat)) awaySince.set(seat, Date.now() - heartbeat.lostMs);
+      for (const seat of [...awaySince.keys()]) if (!away.includes(seat)) awaySince.delete(seat);
+      awaySeats = away; if (view) show(view);
+    });
   submit = action => { table.submit(action); };
   hostSubmit = action => table.submit(action);
   hostError = table.error;
@@ -291,20 +364,32 @@ async function bootHost(code: string) {
 function bootGuest(invite: string) {
   try {
     const guest = joinTable<Action, PlayView>(invite, render);
+    guestLink = guest;
     submit = action => { if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
     $('#message').textContent = 'Connecting to the host…';
   } catch (error) {
-    $('#message').textContent = `${(error as Error).message} Ask the host for a new link.`;
+    endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link.`, [leaveAction()]);
   }
 }
 
-function render(next: PlayView | null, message?: string) {
-  $('#message').textContent = message ?? (next ? '' : 'Reconnecting…');
+function render(next: PlayView | null, message?: string, ended?: boolean) {
+  if (ended) { flowEnded(message ?? ''); return; }
+  connText = message ?? (next ? '' : 'Reconnecting…');
+  connLost = /^(Lost the host|Reconnecting)/.test(connText) ? (connLost ?? guestLink?.lostSince() ?? Date.now()) : null;
+  paintBanner();
   if (!next) return;
   view = next;
   show(next);
   applyBenchUi(next);
   tickMonsters();
+}
+
+/** The messages the network layer marks as the end of a flow, each with what comes next. */
+function flowEnded(message: string) {
+  if (/no longer valid/.test(message)) endFlow('This invitation is no longer valid', 'The table it pointed to has been replaced or closed. Ask the host for a new link.', [leaveAction()]);
+  else if (/another tab\.$/.test(message) && /seat was opened/.test(message)) endFlow('This seat was taken over', 'The seat was opened in another tab, so this one has stopped. Close this tab, or take the seat back here.', [{ label: 'Take the seat back', run: () => location.reload(), primary: true }]);
+  else if (/already hosted/.test(message)) endFlow('This table is open in another tab', 'Only one tab can host a table at a time. Close the other tab, then try again.', [{ label: 'Try again', run: () => location.reload(), primary: true }]);
+  else endFlow('This table has stopped', message, [leaveAction()]);
 }
 
 /**
@@ -313,7 +398,7 @@ function render(next: PlayView | null, message?: string) {
  */
 function tickMonsters() {
   clearTimeout(monsterTimer);
-  if (!isHost || !hosted || !hostSubmit) return;
+  if (!isHost || !hosted || !hostSubmit || leadActive) return;
   const { content, rules, history } = hosted;
   const state = history.at(-1)!;
   let next: Action | null = null;
@@ -367,9 +452,14 @@ function monsterControls(v: PlayView): HTMLElement {
   const parts: Child[] = [mode];
   if ((eng.mode ?? 'off') !== 'off') {
     if (mt?.figure) parts.push(h('p', { className: 'monster-plan', textContent: `${mt.figureLabel}${mt.text ? ` · ${mt.text}` : ''}${mt.focus ? ` · focus ${mt.focus.picked ?? mt.focus.ids.join(' or ')}` : ''}` }));
-    if (mt?.manual) parts.push(h('div', { className: 'monster-manual', role: 'status' },
-      h('strong', { textContent: 'Resolve by hand' }), h('ul', {}, ...mt.manual.map(l => h('li', { textContent: l }))),
-      h('p', { textContent: 'Play the figures with the controls below, then end the turn.' })));
+    if (mt?.manual) {
+      const cur = v.current?.kind === 'monster' ? v.current : null;
+      const card = cur ? v.monsterClasses.find(m => m.classId === cur.classId)?.card?.lines ?? [] : [];
+      const block = manualBlock({ lines: mt.manual, card: card.filter(l => l !== '(no card data)'), subject: cur?.name ?? '',
+        done: () => { ui.actor = undefined; submit({ type: 'end-turn' }); },
+        skip: reason => { if (isHost && reason) submit({ type: 'note', text: `Skipped by hand: ${reason}` }); ui.actor = undefined; submit({ type: 'end-turn' }); } });
+      parts.push(h('div', { className: 'monster-manual', role: 'status' }, block));
+    }
     if (mt?.pending) {
       const pending = mt.pending;
       parts.push(h('div', { className: 'monster-choice', role: 'group', aria: { label: 'The table chooses' } },
@@ -468,10 +558,16 @@ function heroBoard(v: PlayView): { reach: Hex[]; plan: PlanMarks } | null {
   if (!hv?.choice || !heroActs(v)) return null;
   const c = hv.choice;
   const legal: Hex[] = []; const targets: string[] = []; let route: Hex[] = []; const dest: Hex[] = []; let area: Hex[] = [];
+  let ghost: PlanMarks['ghost']; let line: PlanMarks['line'];
   if (c.kind === 'move' || c.kind === 'force') {
     for (const o of c.hexes) legal.push(o.hex);
     const picked = ui.heroHex ? c.hexes.find(o => hexKey(o.hex) === hexKey(ui.heroHex!)) : undefined;
-    if (picked) { route = picked.path.slice(1, -1); dest.push(picked.hex); }
+    if (picked) {
+      route = picked.path.slice(1, -1); dest.push(picked.hex);
+      // The proposal: a see-through figure where it would end, and the way it gets there.
+      ghost = { figure: c.kind === 'move' ? hv.figure : c.target, hex: picked.hex };
+      line = { path: picked.path, arrow: c.kind === 'force', color: c.kind === 'force' ? '#ff8a3d' : '#f0cf6e' };
+    }
     if (c.kind === 'force') targets.push(c.target);
   } else if (c.kind === 'summon') legal.push(...c.hexes);
   else if (c.kind === 'targets') targets.push(...c.targets.filter(id => !ui.heroPick.includes(id)));
@@ -481,7 +577,15 @@ function heroBoard(v: PlayView): { reach: Hex[]; plan: PlanMarks } | null {
     else targets.push(...c.targets.filter(id => !ui.heroPick.includes(id)));
   }
   for (const id of ui.heroPick) { const f = figureById(v, id); if (f) area.push(f.hex); }
-  return { reach: legal, plan: { route, destinations: dest, targets, area } };
+  return { reach: legal, plan: { route, destinations: dest, targets, area, ...(ghost ? { ghost } : {}), ...(line ? { line } : {}) } };
+}
+
+/** Confirms the proposed move or forced move: the table commits it, and the figure then walks the path shown. */
+function confirmStep(v: PlayView, kind: 'move' | 'force', o: { hex: Hex; path: Hex[] }) {
+  const hv = v.hero!;
+  const who = kind === 'move' ? hv.figure : (hv.choice as Extract<HeroChoiceView, { kind: 'force' }>).target;
+  scene.hintPath(who, o.path);
+  submit({ type: 'hero', step: { kind, hex: o.hex } });
 }
 
 /** A click on the board while a card action waits. Returns whether it was taken. */
@@ -494,7 +598,7 @@ function heroPicked(v: PlayView, pick: Pick): boolean {
   if (c.kind === 'move' || c.kind === 'force') {
     const o = hex ? c.hexes.find(x => hexKey(x.hex) === hexKey(hex)) : undefined;
     if (!o) return false;
-    if (ui.heroHex && hexKey(ui.heroHex) === hexKey(o.hex)) submit({ type: 'hero', step: { kind: c.kind, hex: o.hex } });
+    if (ui.heroHex && hexKey(ui.heroHex) === hexKey(o.hex)) confirmStep(v, c.kind, o);
     else { ui.heroHex = o.hex; show(v); }
     return true;
   }
@@ -524,6 +628,37 @@ function heroPicked(v: PlayView, pick: Pick): boolean {
   return false;
 }
 
+/** The rows of the card half in progress, for the hand-resolve block. */
+function heroHalfRows(v: PlayView): string[] {
+  const x = turnHero(v);
+  const used = x?.used.at(-1);
+  if (!x?.plan || !('cards' in x.plan) || !used || used.card === 'basic') return [];
+  const half = x.plan.cards.find(card => card.id === used.card)?.[used.half as 'top' | 'bottom'];
+  return half?.rows ?? [];
+}
+
+/**
+ * What the table shows when it cannot run a line: the card's own text with the unresolved line marked, what to do,
+ * and Done or Skip (with a reason). GM mode is one click away because applying the line usually needs it.
+ */
+function manualBlock(o: { lines: string[]; card: string[]; subject: string; done: () => void; skip: (reason: string) => void }) {
+  const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const open = new Set(o.lines.map(norm));
+  const hit = (row: string) => [...open].some(l => l && (norm(row) === l || norm(row).includes(l) || l.includes(norm(row))));
+  const reason = h('input', { placeholder: 'Why skip it? (optional)', value: ui.skipReason, aria: { label: 'Reason for skipping' }, oninput: () => { ui.skipReason = reason.value; } } as Partial<HTMLInputElement>);
+  return h('div', { className: 'manual-block', role: 'group', aria: { label: 'Resolve by hand' } },
+    h('strong', { className: 'manual-title', textContent: 'Resolve by hand' }),
+    o.card.length ? h('div', { className: 'manual-card' }, h('div', { className: 'section-micro-label', textContent: o.subject ? `The card · ${o.subject}` : 'The card' }),
+      h('ul', { className: 'card-lines' }, ...o.card.map(row => h('li', { className: hit(row) ? 'unresolved' : '' }, formatAbilityRow(row))))) : null,
+    h('div', { className: 'manual-lines' }, h('div', { className: 'section-micro-label', textContent: o.lines.length === 1 ? 'The line the table cannot run' : 'The lines the table cannot run' }),
+      h('ul', {}, ...o.lines.map(l => h('li', { className: 'unresolved', textContent: l })))),
+    h('p', { className: 'manual-do', textContent: "The table can't run this line. Apply it yourself, using GM mode if needed, then press Done." }),
+    h('div', { className: 'row' },
+      button(ui.gm ? 'GM mode is on' : 'Open GM mode', () => setGm(true), { disabled: ui.gm, className: 'manual-gm' }),
+      button('Done', o.done, { className: 'primary' })),
+    h('div', { className: 'row hero-skip' }, reason, button('Skip it', () => o.skip(ui.skipReason.trim()), { aria: { label: 'Skip this line' } })));
+}
+
 /** The stepper: the half in progress as a list of actions, what the table asks now, and the way to skip or rule. */
 function heroPanel(v: PlayView): Node | null {
   const hv = v.hero;
@@ -539,12 +674,12 @@ function heroPanel(v: PlayView): Node | null {
     parts.push(h('div', { className: 'hero-pay' },
       ...o.elements.map(e => button(`Consume ${e}: ${o.bonus || 'its bonus'}`, () => submit({ type: 'hero', step: { kind: 'pay', option: o.index, element: e as never } }), { className: 'element-pay', aria: { label: `Consume ${e}` } }))));
   }
-  const stepOf = (kind: 'move' | 'force') => () => ui.heroHex && submit({ type: 'hero', step: { kind, hex: ui.heroHex } });
+  const stepOf = (kind: 'move' | 'force', o: { hex: Hex; path: Hex[] }) => () => confirmStep(v, kind, o);
   if (c?.kind === 'move' || c?.kind === 'force') {
     const o = ui.heroHex ? c.hexes.find(x => hexKey(x.hex) === hexKey(ui.heroHex!)) : undefined;
     const head = c.kind === 'move' ? `${c.mode === 'walk' ? 'Move' : c.mode === 'jump' ? 'Jump' : c.mode === 'fly' ? 'Fly' : 'Teleport'} ${c.value}` : `${c.how === 'push' ? 'Push' : 'Pull'} ${v.figures.find(f => f.id === c.target)?.label ?? ''} ${c.amount}`;
-    parts.push(h('p', { className: 'hero-prompt', textContent: c.hexes.length ? `${head}: click a green hex${o ? '' : '.'}${o ? `, then Go (or click it again). Path of ${o.path.length - 1}${'cost' in o ? `, cost ${o.cost}` : ''}${o.notes.length ? `: ${o.notes.join('; ')}` : ''}.` : ''}` : `${head}: nowhere to go.` }));
-    parts.push(h('div', { className: 'row' }, o ? button('Go', stepOf(c.kind), { className: 'primary' }) : null, c.kind === 'move' && hv.left ? button('Stop here', () => submit({ type: 'hero', step: { kind: 'done' } })) : null));
+    parts.push(h('p', { className: 'hero-prompt', textContent: c.hexes.length ? `${head}: ${o ? `the ghost shows where you would end up. Confirm to walk it, or click another green hex. Path of ${o.path.length - 1}${'cost' in o ? `, cost ${o.cost}` : ''}${o.notes.length ? `: ${o.notes.join('; ')}` : ''}.` : 'click a green hex to see where you would end up.'}` : `${head}: nowhere to go.` }));
+    parts.push(h('div', { className: 'row' }, o ? button(c.kind === 'move' ? 'Confirm move' : `Confirm ${c.how}`, stepOf(c.kind, o), { className: 'primary' }) : null, c.kind === 'move' && hv.left ? button('Stop here', () => submit({ type: 'hero', step: { kind: 'done' } })) : null));
   } else if (c?.kind === 'attack') {
     defaultArea(c);
     const need = c.area ? (c.area.melee ? 'Turn the area to face your targets' : 'Click a green hex to place the area') : c.every ? `Attack ${c.targets.length} target${c.targets.length === 1 ? '' : 's'}` : `Pick ${c.count === 'all' ? 'targets' : `up to ${c.count} target${c.count === 1 ? '' : 's'}`} on the board`;
@@ -564,9 +699,10 @@ function heroPanel(v: PlayView): Node | null {
   } else if (c?.kind === 'summon') {
     parts.push(h('p', { className: 'hero-prompt', textContent: c.hexes.length ? 'Click a green hex next to you to place the summon.' : 'No empty hex beside you.' }));
   } else if (c?.kind === 'manual') {
-    parts.push(h('p', { className: 'hero-prompt manual', textContent: `Resolve by hand: ${c.text}` }), h('div', { className: 'row' }, button('Done by hand', () => submit({ type: 'hero', step: { kind: 'done', reason: ui.skipReason || undefined } }), { className: 'primary' })));
+    parts.push(manualBlock({ lines: [c.text], card: heroHalfRows(v), subject: hv.source,
+      done: () => submit({ type: 'hero', step: { kind: 'done', reason: ui.skipReason || undefined } }), skip: reason => submit({ type: 'hero', step: { kind: 'skip', reason: reason || undefined } }) }));
   }
-  if (c) {
+  if (c && c.kind !== 'manual') {
     const reason = h('input', { placeholder: 'Reason (optional)', value: ui.skipReason, aria: { label: 'Reason for skipping' }, oninput: () => { ui.skipReason = reason.value; } } as Partial<HTMLInputElement>);
     parts.push(h('div', { className: 'row hero-skip' }, reason, button(c.kind === 'force' ? 'Do not move it' : 'Skip this action', () => submit({ type: 'hero', step: { kind: 'skip', reason: ui.skipReason || undefined } }), { aria: { label: 'Skip this action' } })));
   }
@@ -576,6 +712,7 @@ function heroPanel(v: PlayView): Node | null {
 // ---- rendering -----------------------------------------------------------------
 
 function show(v: PlayView) {
+  if (!ui.gmInit) { ui.gmInit = true; setGm(Boolean(v.fixture) && !bench, false); }
   if (ui.actor && !figureById(v, ui.actor)) ui.actor = undefined;
   if (ui.inspect && !figureById(v, ui.inspect)) ui.inspect = undefined;
   const turnFig = v.current?.kind === 'hero' ? figureById(v, v.current.id) : undefined;
@@ -585,6 +722,9 @@ function show(v: PlayView) {
   if (v.phase === 'select') ui.zones = {};
   const stepKey = v.hero ? JSON.stringify([v.hero.source, v.hero.steps.map(s => s.state), v.hero.choice?.kind, v.hero.forces, v.hero.left]) : '';
   if (stepKey !== ui.heroKey) { ui.heroKey = stepKey; ui.heroPick = []; ui.heroHex = null; ui.area = null; ui.skipReason = ''; }
+  // A push or pull with one place to end shows its arrow at once; the table only has to confirm.
+  const lone = v.hero?.choice;
+  if (lone?.kind === 'force' && lone.hexes.length === 1 && !ui.heroHex && heroActs(v)) ui.heroHex = lone.hexes[0].hex;
 
   document.title = `Libregloom · ${v.title}`;
   $('#title').textContent = v.title;
@@ -619,13 +759,16 @@ function show(v: PlayView) {
   const actor = figureById(v, ui.actor);
   const budget = actor && onTurn(v, actor) ? moveBudget(v, actor) : 0;
   const engineActs = (v.monsters.mode ?? 'off') !== 'off' && (Boolean(v.monsters.turn?.figure) || actor?.kind === 'monster');
-  $('#hint').textContent = actor && !engineActs && !v.hero && v.phase === 'turns' && onTurn(v, actor) ? `${actor.label}${budget ? ` · move ${budget}` : ''} · click a hex to move, click an enemy to attack` : '';
+  $('#hint').textContent = actor && !engineActs && !v.hero && v.phase === 'turns' && onTurn(v, actor) ? `${actor.label}${budget ? ` · move ${budget}` : ''} · click a green hex to move, click an enemy to attack${ui.gm ? ' · GM mode: any hex' : ''}` : '';
 
   stage.dataset.ready = 'loading';
   const engine = v.monsters.turn;
   const engineRuns = (v.monsters.mode ?? 'off') !== 'off' && Boolean(engine?.figure);
   const heroMarks = heroBoard(v);
-  void scene.show(v, { actor: ui.actor, target: ui.inspect !== ui.actor ? ui.inspect : undefined, reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v) })
+  // The engine's route for the figure that is about to move, so its walk follows the path the table showed.
+  const chosen = v.monsters.turn?.chosen;
+  if (engineRuns && chosen && !chosen.moved && v.monsters.turn?.figure) scene.hintPath(v.monsters.turn.figure, chosen.path);
+  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: /^Host restored revision/.test(v.log.at(-1)?.text ?? ''), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v) })
     .then(() => {
       if (view !== v) return;
       // The figure whose turn it is must not sit behind a panel: pan once when the acting figure changes.
@@ -659,7 +802,8 @@ function planMarks(v: PlayView): PlanMarks | undefined {
     return { route: [], destinations: p.kind === 'destination' || p.kind === 'effect' ? p.options.flatMap(o => (o.hex ? [o.hex] : [])) : mt.options.map(o => o.destination), targets: p.options.flatMap(o => o.ids ?? []) };
   }
   if (!mt.chosen) return undefined;
-  return { route: mt.chosen.moved ? [] : mt.chosen.path.slice(1, -1), destinations: mt.chosen.moved ? [] : [mt.chosen.destination], targets: mt.chosen.attacks.filter(id => !mt.chosen!.attacked.includes(id)) };
+  return { route: mt.chosen.moved ? [] : mt.chosen.path.slice(1, -1), destinations: mt.chosen.moved ? [] : [mt.chosen.destination], targets: mt.chosen.attacks.filter(id => !mt.chosen!.attacked.includes(id)),
+    ...(!mt.chosen.moved && mt.chosen.path.length > 1 ? { line: { path: mt.chosen.path } } : {}) };
 }
 
 function showElements(v: PlayView) {
@@ -705,7 +849,8 @@ function showSeats(v: PlayView) {
       const invite = seatInvite(hostCode, i, online ? hostIdentity : undefined);
       const ready = !online || hostIdentity;
       const href = `${location.pathname}?edition=${currentEdition()}#seat=${invite}`;
-      if (ready && awaySeats.includes(i)) return h('span', { className: 'seat-away' }, h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }), ' (away)');
+      if (ready && awaySeats.includes(i)) return h('span', { className: 'seat-away' }, h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }), ' (',
+        h('span', { data: { awaySince: String(awaySince.get(i) ?? Date.now()) }, textContent: `away ${ago(Date.now() - (awaySince.get(i) ?? Date.now()))}` }), ')');
       return ready ? h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }) : h('span', { textContent: `Seat ${i + 1}: waiting…` });
     });
     parts.push(h('div', { className: 'invites' }, 'Seats: ', ...links));
@@ -840,10 +985,10 @@ function showTurn(v: PlayView) {
     const byHand = !running || Boolean(eng.turn?.manual);
     parts.push(h('h2', { textContent: `${c.name} · ${c.initiative}` }),
       monsterControls(v),
-      cls?.card && !cls.card.lines.every(l => l === '(no card data)') ? h('ul', { className: 'card-lines' }, ...cls.card.lines.map(l => h('li', { textContent: l }))) : null,
+      cls?.card && !eng.turn?.manual && !cls.card.lines.every(l => l === '(no card data)') ? h('ul', { className: 'card-lines' }, ...cls.card.lines.map(l => h('li', { textContent: l }))) : null,
       byHand ? h('div', { className: 'standees' }, ...standees.map(f => button(`${f.elite ? '★ ' : ''}${f.label} · ${f.hp}/${f.maxHp}`, () => { ui.actor = f.id; ui.inspect = f.id; show(v); }, {
         className: ui.actor === f.id ? 'chosen' : '', aria: { label: `Act with ${f.label}` } }))) : null,
-      button(`End ${c.name} turn`, () => { ui.actor = undefined; submit({ type: 'end-turn' }); }, { className: byHand ? 'primary' : '' }));
+      eng.turn?.manual ? null : button(`End ${c.name} turn`, () => { ui.actor = undefined; submit({ type: 'end-turn' }); }, { className: byHand ? 'primary' : '' }));
   } else if (c?.kind === 'hero') {
     const x = turnHero(v)!;
     parts.push(h('h2', { textContent: `${x.name}'s turn · ${c.initiative}` }));
@@ -910,10 +1055,10 @@ function showInspect(v: PlayView) {
       prop.kind === 'door' && !prop.open ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' }), { className: 'primary' }) : null,
       prop.kind === 'trap' && figureById(v, ui.actor) ? button(`Spring trap on ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'trap', figure: ui.actor!, prop: prop.id }), { className: 'primary' }) : null,
       (prop.kind === 'loot' || prop.kind === 'chest') && figureById(v, ui.actor)?.kind === 'hero' ? button(`Loot with ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'loot', figure: ui.actor!, prop: prop.id, reason: 'looted by hand' }), { className: 'primary' }) : null,
-      h('div', { className: 'gm-tools' }, h('div', { className: 'section-micro-label', textContent: 'GM' }),
+      ui.gm ? h('div', { className: 'gm-tools' }, h('div', { className: 'section-micro-label', textContent: 'GM' }),
         ['obstacle', 'trap', 'hazard', 'difficult'].includes(prop.kind) ? button(`Remove ${prop.kind}`, () => submit({ type: 'gm', edit: { kind: 'terrain', hex: prop.hex, terrain: null } })) : null,
         prop.kind === 'door' && prop.open ? button('Close door', () => submit({ type: 'gm', edit: { kind: 'door', hex: prop.hex, open: false } })) : null,
-        prop.kind === 'loot' ? button('Remove coins', () => submit({ type: 'gm', edit: { kind: 'coins', hex: prop.hex, coins: 0 } })) : null),
+        prop.kind === 'loot' ? button('Remove coins', () => submit({ type: 'gm', edit: { kind: 'coins', hex: prop.hex, coins: 0 } })) : null) : null,
     ));
     return;
   }
@@ -1142,9 +1287,10 @@ function heroTabs(v: PlayView, current: SeatHero) {
   if (mine.length < 2) return null;
   const turnId = v.phase === 'turns' && v.current?.kind === 'hero' ? (v.current as { id: string }).id : undefined;
   return h('div', { className: 'hero-tabs', role: 'tablist', aria: { label: 'Your characters' } }, ...mine.map(x => h('button', {
-    type: 'button', role: 'tab', className: `hero-tab${x.id === current.id ? ' on' : ''}${x.id === turnId ? ' turn' : ''}`,
+    type: 'button', role: 'tab', className: `hero-tab${x.id === current.id ? ' on' : ''}${x.id === turnId ? ' turn' : ''}${x.id === ui.inspect ? ' inspected' : ''}`,
+    title: `${x.id === current.id ? 'Hand and turn: this character. ' : ''}${x.id === ui.inspect ? 'Stats shown: this character.' : ''}`.trim() || `Show ${x.name}'s hand`,
     aria: { selected: String(x.id === current.id) }, textContent: `${x.name}${x.exhausted ? ' · exhausted' : v.phase === 'select' ? (x.ready ? ' · ready' : '') : x.id === turnId ? ' · turn' : ''}`,
-    onclick: () => { ui.focus = x.id; show(v); },
+    onclick: () => { ui.focus = x.id; const f = figureById(v, x.id); if (f) scene.focusOn(f.hex); show(v); },
   } as Partial<HTMLButtonElement>)));
 }
 
@@ -1247,6 +1393,7 @@ function mountMomentTools() {
 
 /** GM edits for a figure: set HP, toggle elite, take it off the board. Each is a logged ruling. */
 function gmFigure(v: PlayView, f: FigureView) {
+  if (!ui.gm) return null;
   const hp = h('input', { type: 'number', min: '0', value: String(f.hp), aria: { label: `${f.label} HP` } } as Partial<HTMLInputElement>);
   return h('details', { className: 'gm-tools', open: Boolean(v.fixture) }, h('summary', { textContent: 'GM' }),
     h('div', { className: 'row' }, hp,
@@ -1277,7 +1424,7 @@ function showFixture(v: PlayView) {
     if (p.tool === 'push' || p.tool === 'pull') {
       lines.push(h('p', { textContent: `${p.tool === 'push' ? 'Push' : 'Pull'} ${p.amount} on ${p.target ? figureById(v, p.target)?.label ?? p.target : 'a target'}: ${p.options.length} possible end${p.options.length === 1 ? '' : 's'}.` }),
         ...p.options.map(o => button(`${p.tool === 'push' ? 'Push' : 'Pull'} to ${at(o.hex)}${o.notes.length ? ` · ${o.notes.join('; ')}` : ''}`,
-          () => submit({ type: 'move', figure: p.target!, hex: o.hex, forced: p.tool as 'push' | 'pull', path: o.path, by: p.figure, amount: p.amount, reason: `${p.tool} ${p.amount} by ${figureById(v, p.figure)?.label ?? p.figure}` }),
+          () => { scene.hintPath(p.target!, o.path); submit({ type: 'move', figure: p.target!, hex: o.hex, forced: p.tool as 'push' | 'pull', path: o.path, by: p.figure, amount: p.amount, reason: `${p.tool} ${p.amount} by ${figureById(v, p.figure)?.label ?? p.figure}` }); },
           { className: 'preview-option', aria: { label: `Confirm ${p.tool} to ${at(o.hex)}` } })));
     } else if (p.tool === 'move' || p.tool === 'jump' || p.tool === 'fly') {
       lines.push(h('p', { textContent: `${p.tool === 'move' ? 'Move' : p.tool === 'jump' ? 'Jump' : 'Fly'} ${p.budget}: ${p.options.length} destination${p.options.length === 1 ? '' : 's'}.` }),
@@ -1310,8 +1457,8 @@ function showFixture(v: PlayView) {
     preview,
     ...v.counters.map(c => h('p', { className: 'counter', textContent: `${c.label}: ${c.progress}/${c.target}` },
       button('+1', () => submit({ type: 'gm', edit: { kind: 'counter', id: c.id, progress: c.progress + 1 } }), { aria: { label: `${c.label} +1` } }))),
-    h('details', { className: 'gm-tools' }, h('summary', { textContent: 'GM: round' }),
-      button('End round', () => submit({ type: 'gm', edit: { kind: 'end-round' } }))),
+    ui.gm ? h('details', { className: 'gm-tools' }, h('summary', { textContent: 'GM: round' }),
+      button('End round', () => submit({ type: 'gm', edit: { kind: 'end-round' } }))) : null,
     save,
   ));
   panel.replaceChildren(body);
@@ -1342,7 +1489,10 @@ scene.onPick = (pick: Pick) => {
   const prop = v.board.props.find(p => p.id === pick.prop);
   const actor = figureById(v, ui.actor);
   if (pick.hex && actor && canControl(v, actor) && (!prop || prop.kind !== 'obstacle')) {
-    submit({ type: 'move', figure: actor.id, hex: pick.hex });
+    // Placing a figure anywhere is a GM move. Normal play moves it only to a hex it can reach (the green ones).
+    const reachable = onTurn(v, actor) && reach(v, actor, moveBudget(v, actor)).some(x => hexKey(x) === hexKey(pick.hex!));
+    if (ui.gm || reachable) { submit({ type: 'move', figure: actor.id, hex: pick.hex }); return; }
+    if (!v.hero) $('#message').textContent = 'That hex is out of reach. Turn on GM mode to place a figure anywhere.';
     return;
   }
   ui.prop = prop?.id;
@@ -1352,7 +1502,7 @@ scene.onPick = (pick: Pick) => {
 scene.onDrag = (figure, hex) => {
   if (!view) return;
   const f = figureById(view, figure);
-  if (f && canControl(view, f)) submit({ type: 'move', figure, hex });
+  if (f && canControl(view, f) && ui.gm) submit({ type: 'move', figure, hex });
 };
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && view) {

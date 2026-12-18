@@ -15,12 +15,65 @@ export type Pick = { figure?: string; hex?: Hex; prop?: string };
 const markGeometry = new T.RingGeometry(.66, .8, 40);
 const actorMark = new T.MeshBasicMaterial({ color: '#c9a24d', side: T.DoubleSide, transparent: true, opacity: .95 });
 const targetMark = new T.MeshBasicMaterial({ color: '#d94f63', side: T.DoubleSide, transparent: true, opacity: .95 });
+// Two selections, two looks: a thick solid ring for the figure whose hand and turn show, a thin cool outline for the one whose stats show.
+const activeGeometry = new T.RingGeometry(.64, .9, 48);
+const activeMark = new T.MeshBasicMaterial({ color: '#f0cf6e', side: T.DoubleSide, transparent: true, opacity: 1 });
+const inspectGeometry = new T.RingGeometry(.97, 1.03, 64);
+const inspectMark = new T.MeshBasicMaterial({ color: '#7fd4ff', side: T.DoubleSide, transparent: true, opacity: .95 });
+const lineMaterial = (color: string) => new T.MeshBasicMaterial({ color, transparent: true, opacity: .85, depthWrite: false });
 const hintMaterial = new T.MeshBasicMaterial({ color: '#4ec98f', transparent: true, opacity: .28, depthWrite: false });
 const hintGeometry = new T.CircleGeometry(.8, 6);
 // The engine's monster plan: its route, where it may end, and whom it may attack.
 const routeMaterial = new T.MeshBasicMaterial({ color: '#c9a24d', transparent: true, opacity: .32, depthWrite: false });
 const destinationMaterial = new T.MeshBasicMaterial({ color: '#f0cf6e', transparent: true, opacity: .62, depthWrite: false });
-export type PlanMarks = { route: Hex[]; destinations: Hex[]; targets: string[]; /** Hexes of an area being placed, and figures picked as targets. */ area?: Hex[] };
+/** A translucent copy of a figure standing where a proposed move would leave it (or a forced move would leave its target). */
+export type Ghost = { figure: string; hex: Hex };
+/** A path drawn over the board: hex centres in order; `arrow` ends it in an arrowhead (a push or pull). */
+export type PathLine = { path: Hex[]; arrow?: boolean; color?: string };
+export type PlanMarks = { route: Hex[]; destinations: Hex[]; targets: string[]; /** Hexes of an area being placed, and figures picked as targets. */ area?: Hex[]; ghost?: Ghost; line?: PathLine };
+/** What the page wants marked on the board besides the plan. */
+export type Marks = {
+  /** The figure whose turn it is / who acts (gold ring). */ actor?: string;
+  /** The figure whose hand and turn controls are showing (thick solid ring). */ active?: string;
+  /** The figure whose stats are inspected (thin outline). */ target?: string;
+  reach?: Hex[]; plan?: PlanMarks;
+  /** A rollback: figures jump to where they were, no tween. */ snap?: boolean;
+};
+/** Milliseconds a figure takes per hex when it walks. */
+export const TWEEN_MS_PER_HEX = 200;
+/** Whether the player has asked for less motion; walking, reveals and camera moves then happen at once. */
+const calm = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ease = (t: number) => (t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const cubeRound = (q: number, r: number): Hex => {
+  let rq = Math.round(q), rr = Math.round(r); const rs = Math.round(-q - r);
+  const dq = Math.abs(rq - q), dr = Math.abs(rr - r), ds = Math.abs(rs + q + r);
+  if (dq > dr && dq > ds) rq = -rr - rs; else if (dr > ds) rr = -rq - rs;
+  return { q: rq || 0, r: rr || 0 };
+};
+const NEIGHBOURS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+const hexDistance = (a: Hex, b: Hex) => (Math.abs(a.q - b.q) + Math.abs(a.q + a.r - b.q - b.r) + Math.abs(a.r - b.r)) / 2;
+/** A walk from one hex to another over known floor (breadth first), or a straight line when the floor does not say. */
+export function walkPath(from: Hex, to: Hex, floor: Set<string>): Hex[] {
+  if (hexKey(from) === hexKey(to)) return [from];
+  const prev = new Map<string, Hex | null>([[hexKey(from), null]]);
+  let frontier = [from];
+  for (let d = 0; d < 24 && frontier.length && !prev.has(hexKey(to)); d++) {
+    const next: Hex[] = [];
+    for (const h of frontier) for (const [dq, dr] of NEIGHBOURS) {
+      const n = { q: h.q + dq, r: h.r + dr }, k = hexKey(n);
+      if (prev.has(k) || !(floor.has(k) || k === hexKey(to))) continue;
+      prev.set(k, h); next.push(n);
+    }
+    frontier = next;
+  }
+  if (prev.has(hexKey(to))) {
+    const out: Hex[] = [];
+    for (let at: Hex | null | undefined = to; at; at = prev.get(hexKey(at))) out.unshift(at);
+    return out;
+  }
+  const n = hexDistance(from, to);
+  return Array.from({ length: n + 1 }, (_, i) => cubeRound(from.q + (to.q - from.q) * i / n, from.r + (to.r - from.r) * i / n));
+}
 const areaMaterial = new T.MeshBasicMaterial({ color: '#d94f63', transparent: true, opacity: .42, depthWrite: false });
 
 function plateKey(f: FigureView, selected: boolean) {
@@ -173,7 +226,6 @@ export class PlayScene {
   private readonly moon = new T.DirectionalLight('#a8bce6', .9);
   private readonly board = new T.Group();
   private readonly pieces = new T.Group();
-  private readonly hints = new T.Group();
   private readonly planMarks = new T.Group();
   private readonly torches = new Torchlight();
   private readonly mixers = new Map<string, T.AnimationMixer>();
@@ -182,9 +234,31 @@ export class PlayScene {
   private boardKey = '';
   private drawing = 0;
   private framed = false;
+  /** False until the first view has been laid out: what is there at the start is not animated in. */
+  private shownOnce = false;
   private top = false;
   private readonly actor = new T.Mesh(markGeometry, actorMark);
-  private readonly target = new T.Mesh(markGeometry, targetMark);
+  private readonly target = new T.Mesh(inspectGeometry, inspectMark);
+  private readonly active = new T.Mesh(activeGeometry, activeMark);
+  private readonly ghosts = new T.Group();
+  private ghost: { look: string; group: T.Group } | null = null;
+  /** Figures walking: world points to pass through, when it began and how long each hex takes. */
+  private readonly walks = new Map<string, { points: T.Vector3[]; start: number; perHex: number }>();
+  /** Anything else in motion (a reveal, a figure appearing, the camera): called with the time, returns true when finished. */
+  private readonly anims = new Set<(now: number) => boolean>();
+  private readonly hints = new T.Group();
+  /** Paths the page knows a figure will take, so its walk follows the real route. */
+  private readonly pathHints = new Map<string, Hex[]>();
+  /** Ring marks and the figure each one sits under, so a ring walks with its figure. */
+  private readonly following = new Map<T.Mesh, string>();
+  private floor = new Set<string>();
+  private revealed = new Set<string>();
+  private lastRevision = -1;
+  private snapNext = false;
+  /** Milliseconds per hex of a walk (tests and screenshots slow it down). */
+  tweenMs = TWEEN_MS_PER_HEX;
+  /** How long a door reveal takes. */
+  revealMs = 750;
   onPick: (pick: Pick) => void = () => {};
   onDrag: (figure: string, hex: Hex) => void = () => {};
 
@@ -205,13 +279,14 @@ export class PlayScene {
     this.moon.castShadow = true;
     this.moon.shadow.mapSize.set(2048, 2048);
     this.moon.shadow.bias = -.0015;
-    scene.add(this.moon, this.moon.target, this.board, this.pieces, this.hints, this.planMarks, this.torches.group);
-    for (const m of [this.actor, this.target]) { m.rotation.x = -Math.PI / 2; m.position.y = .13; m.visible = false; scene.add(m); }
+    scene.add(this.moon, this.moon.target, this.board, this.pieces, this.hints, this.planMarks, this.ghosts, this.torches.group);
+    for (const m of [this.actor, this.target, this.active]) { m.rotation.x = -Math.PI / 2; m.position.y = .13; m.visible = false; scene.add(m); }
     const clock = new T.Clock();
     renderer.setAnimationLoop(() => {
       const dt = Math.min(clock.getDelta(), .1);
       for (const m of this.mixers.values()) m.update(dt);
       this.torches.update(clock.elapsedTime);
+      this.step(performance.now());
       renderer.render(scene, camera);
     });
     new ResizeObserver(() => {
@@ -224,14 +299,27 @@ export class PlayScene {
   }
 
   /** Brings the 3D table in line with a seat view. Resolves when models have loaded. */
-  async show(view: PlayView, marks: { actor?: string; target?: string; reach?: Hex[]; plan?: PlanMarks }) {
+  async show(view: PlayView, marks: Marks) {
     const key = JSON.stringify([view.board.rooms.map(r => r.revealed), view.board.props.map(p => [p.id, p.open]), view.board.starts]);
     const loads: Promise<unknown>[] = [];
+    // Floor a figure can walk over, and which tiles are new since the last draw.
+    const floor = new Set(view.board.rooms.filter(r => r.revealed).flatMap(r => r.tiles.map(hexKey)));
+    for (const p of view.board.props) if (p.kind === 'door' && p.open) floor.add(hexKey(p.hex));
+    const fresh = this.boardKey === '' ? new Set<string>() : new Set([...floor].filter(k => !this.revealed.has(k)));
+    this.floor = floor;
+    const snap = marks.snap || (this.lastRevision >= 0 && view.revision < this.lastRevision);
+    this.lastRevision = view.revision;
+    this.snapNext = snap;
+    const reveal = fresh.size > 0 && !snap && !calm() && this.shownOnce;
     if (key !== this.boardKey) {
       this.boardKey = key;
       const request = ++this.drawing;
       const picks: Pickable[] = [];
-      loads.push(drawBoard(this.board, this.torches, { title: view.title, ...view.board }, picks, () => request !== this.drawing).then(() => {
+      const drawn = drawBoard(this.board, this.torches, { title: view.title, ...view.board }, picks, () => request !== this.drawing);
+      // The tiles are laid down synchronously; the new room's rise from below the table.
+      if (reveal) this.riseIn(picks, fresh, view);
+      this.revealed = new Set(floor);
+      loads.push(drawn.then(() => {
         if (request !== this.drawing) return;
         this.pickables = [...picks, ...this.pickables.filter(p => p.kind === 'figure')];
         if (this.top) this.setTopView(true);
@@ -239,9 +327,12 @@ export class PlayScene {
       this.pickables = [...picks, ...this.pickables.filter(p => p.kind === 'figure')];
       if (!this.framed) { frameBoard(this.board, this.camera, this.orbit.target, this.moon); this.orbit.update(); this.framed = true; }
     }
-    loads.push(...this.placeFigures(view.figures, marks.target ?? marks.actor));
-    this.mark(this.actor, view.figures.find(f => f.id === marks.actor));
+    loads.push(...this.placeFigures(view.figures, marks.target ?? marks.actor, reveal ? this.revealMs * .7 : 0));
+    this.mark(this.actor, view.figures.find(f => f.id === marks.actor && f.id !== marks.active));
     this.mark(this.target, view.figures.find(f => f.id === marks.target));
+    this.mark(this.active, view.figures.find(f => f.id === marks.active));
+    this.updateGhost(view, marks.plan?.ghost);
+    this.shownOnce = true;
     this.hints.clear();
     for (const hex of marks.reach ?? []) {
       const m = new T.Mesh(hintGeometry, hintMaterial);
@@ -265,15 +356,207 @@ export class PlayScene {
       const f = view.figures.find(x => x.id === id);
       if (f) flat(markGeometry, targetMark, f.hex, .03);
     }
+    const line = marks.plan?.line;
+    if (line && line.path.length > 1) this.planMarks.add(this.ribbon(line.path, line.color ?? '#f0cf6e', line.arrow ? .2 : .13, Boolean(line.arrow)));
     await Promise.all(loads);
+  }
+
+  /** Tells the scene a figure is about to walk this path (its first hex is where it stands now), so the walk follows it. */
+  hintPath(id: string, path: Hex[]) { if (path.length > 1) this.pathHints.set(id, path); }
+  /** Whether any figure is walking or anything is rising in (for tests). */
+  moving() { return this.walks.size > 0 || this.anims.size > 0; }
+
+  private step(now: number) {
+    for (const [id, w] of this.walks) {
+      const entry = this.figures.get(id);
+      const hops = w.points.length - 1;
+      const t = Math.min(1, (now - w.start) / (w.perHex * hops));
+      if (!entry) { this.walks.delete(id); continue; }
+      const at = t * hops, i = Math.min(hops - 1, Math.floor(at)), f = at - i;
+      const a = w.points[i], b = w.points[i + 1];
+      entry.group.position.set(a.x + (b.x - a.x) * f, Math.sin(Math.PI * f) * .12, a.z + (b.z - a.z) * f);
+      if (t >= 1) { const end = w.points[hops]; entry.group.position.set(end.x, 0, end.z); this.walks.delete(id); }
+    }
+    for (const [mesh, id] of this.following) {
+      const entry = this.figures.get(id);
+      if (entry) { mesh.position.x = entry.group.position.x; mesh.position.z = entry.group.position.z; }
+    }
+    for (const a of [...this.anims]) if (a(now)) this.anims.delete(a);
+  }
+
+  private walk(id: string, group: T.Group, from: Hex, to: Hex) {
+    const hint = this.pathHints.get(id);
+    this.pathHints.delete(id);
+    let path = hint && hexKey(hint[0]) === hexKey(from) && hexKey(hint.at(-1)!) === hexKey(to) ? hint : walkPath(from, to, this.floor);
+    if (path.length > 14) path = [from, to];
+    const points = path.map(h => { const { x, z } = hexToWorld(h); return new T.Vector3(x, 0, z); });
+    // Keep the figure where it is drawn now (mid-walk, a new order starts from there).
+    this.walks.set(id, { points: [group.position.clone().setY(0), ...points.slice(1)], start: performance.now(), perHex: this.tweenMs });
+  }
+
+  /** A figure that was not on the table before: it rises out of the floor (after `delay` ms) and pops to size. */
+  private appear(group: T.Group, delay: number) {
+    const start = performance.now() + delay;
+    group.visible = false;
+    this.anims.add(now => {
+      if (now < start) return false;
+      group.visible = true;
+      const t = Math.min(1, (now - start) / 420);
+      const e = 1 - Math.pow(1 - t, 3);
+      group.scale.setScalar(.2 + .8 * e);
+      group.position.y = (1 - e) * -.9;
+      if (t >= 1) { group.scale.setScalar(1); group.position.y = 0; return true; }
+      return false;
+    });
+  }
+
+  /** The tiles (and walls and doors) of a room that just opened come up from below the table, nearest the door first, then the camera makes room. */
+  private riseIn(picks: Pickable[], fresh: Set<string>, view: PlayView) {
+    const newHex = picks.filter(p => p.hex && fresh.has(hexKey(p.hex)) && (p.kind === 'tile' || p.kind === 'wall'));
+    const door = view.board.props.find(p => p.kind === 'door' && p.open && !this.revealed.has(hexKey(p.hex)));
+    const centre = door?.hex ?? [...fresh].map(k => { const [q, r] = k.split(',').map(Number); return { q, r }; })[0];
+    const start = performance.now();
+    const ms = this.revealMs;
+    const items = newHex.map(p => {
+      const base = p.object.position.y;
+      const d = Math.min(hexDistance(p.hex!, centre), 8);
+      p.object.position.y = base - 1.6; p.object.scale.setScalar(.6);
+      return { object: p.object, base, delay: d * (ms * .3 / 8) };
+    });
+    this.anims.add(now => {
+      let live = false;
+      for (const it of items) {
+        const t = Math.min(1, Math.max(0, (now - start - it.delay) / (ms * .6)));
+        const e = 1 - Math.pow(1 - t, 3);
+        it.object.position.y = it.base - 1.6 * (1 - e);
+        it.object.scale.setScalar(.6 + .4 * e);
+        if (t < 1) live = true;
+      }
+      return !live;
+    });
+    this.easeCameraTo([...fresh].map(k => { const [q, r] = k.split(',').map(Number); return { q, r }; }), ms * .25, ms);
+  }
+
+  /** Eases the camera (pan, then back off if needed) until every hex in the list is comfortably on screen. Does nothing when they already are. */
+  easeCameraTo(hexes: Hex[], delay = 0, duration = 800) {
+    if (!hexes.length || !this.stage.clientHeight || calm()) return;
+    const world = hexes.map(h => { const { x, z } = hexToWorld(h); return new T.Vector3(x, 0, z); });
+    const probe = this.camera.clone();
+    probe.aspect = this.stage.clientWidth / this.stage.clientHeight; probe.updateProjectionMatrix(); probe.updateMatrixWorld(true);
+    const inside = (cam: T.PerspectiveCamera) => world.every(p => { const v = p.clone().project(cam); return Math.abs(v.x) < .8 && v.y > -.55 && v.y < .72; });
+    if (inside(probe)) return;
+    const target0 = this.orbit.target.clone(), pos0 = this.camera.position.clone();
+    const box = new T.Box3().setFromPoints(world);
+    const centre = box.getCenter(new T.Vector3());
+    const offset = pos0.clone().sub(target0);
+    const target1 = target0.clone().lerp(centre, .6);
+    let scale = 1, pos1 = target1.clone().add(offset);
+    for (let i = 0; i < 14; i++) {
+      probe.position.copy(pos1); probe.lookAt(target1); probe.updateMatrixWorld(true);
+      if (inside(probe)) break;
+      scale *= 1.1; pos1 = target1.clone().add(offset.clone().multiplyScalar(scale));
+    }
+    const start = performance.now() + delay;
+    this.orbit.enabled = false;
+    this.anims.add(now => {
+      if (now < start) return false;
+      const t = Math.min(1, (now - start) / duration), e = ease(t);
+      this.orbit.target.lerpVectors(target0, target1, e);
+      this.camera.position.lerpVectors(pos0, pos1, e);
+      this.orbit.update();
+      if (t >= 1) { this.orbit.enabled = true; return true; }
+      return false;
+    });
+  }
+
+  /** Slides the view so a hex is at the centre of the table (a hero tab was clicked). */
+  focusOn(hex: Hex) {
+    const { x, z } = hexToWorld(hex);
+    const target0 = this.orbit.target.clone(), pos0 = this.camera.position.clone();
+    const pan = new T.Vector3(x - target0.x, 0, z - target0.z);
+    if (pan.length() < .05) return;
+    if (calm()) { this.orbit.target.add(pan); this.camera.position.add(pan); this.orbit.update(); return; }
+    const start = performance.now();
+    this.anims.add(now => {
+      const t = Math.min(1, (now - start) / 420), e = ease(t);
+      this.orbit.target.copy(target0).addScaledVector(pan, e);
+      this.camera.position.copy(pos0).addScaledVector(pan, e);
+      this.orbit.update();
+      return t >= 1;
+    });
+  }
+
+  /** The proposed figure, see-through, where it would stand. */
+  private updateGhost(view: PlayView, g?: Ghost) {
+    const f = g ? view.figures.find(x => x.id === g.figure) : undefined;
+    if (!g || !f) { if (this.ghost) this.ghost.group.visible = false; return; }
+    const look = `${f.kind}:${f.classId}:${f.elite}`;
+    if (!this.ghost || this.ghost.look !== look) {
+      this.ghost?.group.removeFromParent();
+      const foe = f.kind === 'monster' || (f.kind === 'objective' && !f.ally);
+      const plate = foe ? ring[f.elite ? 'elite' : 'normal'] : ring.hero;
+      const recipe = foe ? monsterRecipe(f.classId) : heroRecipe(f.classId, f.controller ?? 0);
+      const { figure, loaded } = standFigure(g.hex, plate, recipe, f.kind === 'monster' ? 1.25 : 1.35);
+      figure.name = `ghost:${f.id}`;
+      const fade = (root: T.Object3D) => root.traverse(o => {
+        const m = o as T.Mesh;
+        if (!m.isMesh || m.userData.ghosted) return;
+        m.userData.ghosted = true;
+        m.castShadow = false;
+        const fadeOne = (mat: T.Material) => { const c = mat.clone(); c.transparent = true; c.opacity = Math.min(c.opacity, .42); c.depthWrite = false; return c; };
+        m.material = Array.isArray(m.material) ? m.material.map(fadeOne) : fadeOne(m.material);
+      });
+      fade(figure);
+      void loaded.then(() => fade(figure));
+      this.ghosts.add(figure);
+      this.ghost = { look, group: figure };
+    }
+    const { x, z } = hexToWorld(g.hex);
+    this.ghost.group.position.set(x, 0, z);
+    this.ghost.group.visible = true;
+  }
+
+  /** A flat ribbon over the hex centres, with an arrowhead if asked. */
+  private ribbon(path: Hex[], color: string, width: number, arrow: boolean) {
+    const group = new T.Group();
+    const mat = lineMaterial(color);
+    const pts = path.map(h => { const { x, z } = hexToWorld(h); return new T.Vector3(x, .06, z); });
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const head = arrow && i === pts.length - 2 ? .5 : 0;
+      const len = a.distanceTo(b) - head;
+      if (len <= 0) continue;
+      const seg = new T.Mesh(new T.BoxGeometry(len + width * .5, .03, width), mat);
+      const dir = b.clone().sub(a).normalize();
+      seg.position.copy(a).addScaledVector(dir, len / 2);
+      seg.rotation.y = -Math.atan2(dir.z, dir.x);
+      group.add(seg);
+    }
+    for (const p of pts.slice(0, -1)) { const dot = new T.Mesh(new T.CylinderGeometry(width * .75, width * .75, .03, 14), mat); dot.position.copy(p); group.add(dot); }
+    if (arrow && pts.length > 1) {
+      const a = pts.at(-2)!, b = pts.at(-1)!;
+      const dir = b.clone().sub(a).normalize();
+      const cone = new T.Mesh(new T.ConeGeometry(.3, .6, 16), mat);
+      cone.rotation.set(0, 0, -Math.PI / 2);
+      const holder = new T.Group();
+      holder.add(cone);
+      holder.position.copy(b).addScaledVector(dir, -.3);
+      holder.rotation.y = -Math.atan2(dir.z, dir.x);
+      group.add(holder);
+    }
+    return group;
   }
 
   private mark(mesh: T.Mesh, f?: Figures[number]) {
     mesh.visible = Boolean(f);
-    if (f) { const { x, z } = hexToWorld(f.hex); mesh.position.x = x; mesh.position.z = z; }
+    this.following.delete(mesh);
+    if (!f) return;
+    const { x, z } = hexToWorld(f.hex);
+    mesh.position.x = x; mesh.position.z = z;
+    this.following.set(mesh, f.id);
   }
 
-  private placeFigures(list: Figures, selectedId?: string) {
+  private placeFigures(list: Figures, selectedId?: string, appearAfter = 0) {
     const loads: Promise<unknown>[] = [];
     const seen = new Set<string>();
     for (const f of list) {
@@ -296,6 +579,8 @@ export class PlayScene {
         figure.add(label);
         this.pieces.add(figure);
         entry = { group: figure, label, key: look, hex: '' };
+        // A figure that turns up on a table already drawn (a reveal, a spawn) rises into place, after the tiles.
+        if (this.shownOnce && !this.snapNext && !calm()) this.appear(figure, appearAfter);
         this.figures.set(f.id, entry);
         this.pickables.push({ object: figure, kind: 'figure', id: f.id, hex: f.hex, text: f.label });
         loads.push(loaded.then(built => { if (built.mixer) this.mixers.set(f.id, built.mixer); if (built.light) built.light.intensity *= .5; }));
@@ -310,7 +595,9 @@ export class PlayScene {
       }
       if (entry.hex !== hexKey(f.hex)) {
         const { x, z } = hexToWorld(f.hex);
-        entry.group.position.set(x, 0, z);
+        const from = entry.hex ? entry.hex.split(',').map(Number) : null;
+        if (from && !this.snapNext && !calm() && this.tweenMs > 0) this.walk(f.id, entry.group, { q: from[0], r: from[1] }, f.hex);
+        else { this.walks.delete(f.id); entry.group.position.set(x, 0, z); }
         entry.hex = hexKey(f.hex);
         const pick = this.pickables.find(p => p.kind === 'figure' && p.id === f.id);
         if (pick) pick.hex = f.hex;
