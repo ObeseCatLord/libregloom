@@ -3,6 +3,7 @@
 // the element crossed out), a burn mark on halves that are lost, a persistent mark on halves that stay, and XP pips.
 // `list` is the compact row of the hand list; `full` is the card itself (hover, the committed cards, the monster's card).
 import { consumeHtml, iconHtml } from '../ui/icons';
+import '../ui/icons/pack';
 import { readRows, type Line, type Part } from '../ui/card-text';
 import { h, svgBox, type Child } from './dom';
 import type { CardFace } from './rules';
