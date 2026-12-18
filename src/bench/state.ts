@@ -23,6 +23,8 @@ export interface BenchUi {
   topView?: boolean;
   /** The fixture panel (what to look at) is collapsed unless the state asks for it. */
   fixturePanel?: 'open';
+  /** GM mode on or off at the start (off unless the state says so, even on a rules-zoo fixture). */
+  gm?: boolean;
 }
 
 /** Where a table state starts: a bundled fixture by name, a fixture carried inline, or a setup saved from a table over a private import. */
@@ -77,6 +79,11 @@ export interface BenchTable extends BenchBase {
   seed?: number;
   monsters?: MonsterMode;
   steps: Step[];
+  /**
+   * A short lead-in: the last N commands of the journal are held back and played with their normal animations
+   * once the page has drawn the moment before them, so a reveal or a monster's move happens in front of the player.
+   */
+  leadIn?: number;
   ui?: BenchUi;
 }
 
@@ -109,6 +116,7 @@ export function validateBenchState(raw: unknown): BenchState {
   if (raw.kind === 'table') {
     if (!isObject(raw.source) || !('fixture' in raw.source || 'fixtureInline' in raw.source || 'setup' in raw.source)) throw Error('A table state needs a source.');
     if (!Array.isArray(raw.steps)) throw Error('A table state needs steps.');
+    if (raw.leadIn !== undefined && !(Number.isInteger(raw.leadIn) && (raw.leadIn as number) >= 0 && (raw.leadIn as number) <= 12)) throw Error('A lead-in is a whole number of commands, 0 to 12.');
   } else if (raw.kind === 'session') {
     if (typeof raw.scenario !== 'string' || !isObject(raw.net) || !NET_MODES.includes(raw.net.mode as NetMode)) throw Error('A session state needs a scenario and a network mode.');
     for (const e of (raw.net.script as NetEvent[] | undefined) ?? []) if (!Number.isFinite(e.at) || !NET_MODES.includes(e.mode)) throw Error('A network script is a list of { at, mode }.');
@@ -225,3 +233,18 @@ export function journalOf(state: BenchTable): Journal {
   return built.journal;
 }
 
+
+/**
+ * Holds back the last `n` commands of a journal as a lead-in. Only the host's own commands (seat 0) can be played
+ * again by the page, so the lead-in stops short of any other seat's command. Returns the journal without them and
+ * the actions to play, in order.
+ */
+export function splitLeadIn(journal: Journal, n = 0): { journal: Journal; lead: Action[] } {
+  let take = Math.max(0, Math.min(n, journal.commands.length));
+  while (take > 0 && journal.commands.slice(-take).some(c => c.seat !== 0)) take--;
+  if (!take) return { journal, lead: [] };
+  return {
+    journal: { ...journal, commands: journal.commands.slice(0, journal.commands.length - take) },
+    lead: journal.commands.slice(-take).map(c => structuredClone(c.action)),
+  };
+}

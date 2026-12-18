@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "second-flight",
+  "title": "The second flight",
+  "intro": "Ten moments again, this time about what changed since the first flight. Poke at each, then press Done and say how it felt. New in the tool: Reset this moment reloads the state if you get stuck, Annotate lets you draw a red mark over the page (pen, arrow, text) and saves a picture with it, and the question stays on screen while you vote, with a way back to the table.",
+  "entries": [
+    { "state": "cards-three-heroes", "question": "Three heroes, one table. Two rings mark the hero whose hand is open (solid) and the one whose stats show (thin outline), and the tabs match. Can you tell which is which, and does clicking a tab take you to that figure?" },
+    { "state": "half-played-move", "question": "Click a green hex to see a see-through figure where you would end up and the path to it, then confirm and watch it walk. Does that feel like what you asked for? Is it clear that clicking the board does not move things anywhere unless GM mode is on?" },
+    { "state": "push-choice", "question": "The attack plays, then the hound can be pushed. Is the arrow and the see-through hound enough to choose and confirm, and does the push read well when it animates?" },
+    { "state": "monster-tie", "question": "A monster pauses on a tie right after it plans. Is it clear who may choose and what each option does? Try Reset this moment if you cancel by accident." },
+    { "state": "monster-mid-turn", "question": "The elite hound has planned its route and waits. Next figure plays it: do you see the route first and then the hound walking it?" },
+    { "state": "resolve-by-hand", "question": "The engine hands a line to you. Do the card text, the marked line and the instruction say what to do, and are Done, Skip and Open GM mode where you expect them?" },
+    { "state": "exhausted-hero", "question": "A hero is exhausted. Press Done here: is the question still on screen while you vote, and can you go back to the table before you answer?" },
+    { "state": "door-reveal", "question": "The room opens as you watch. Does the reveal feel like something happened, does the camera make room for it, and do the monsters arrive after the floor?" },
+    { "state": "expired-invite", "question": "This invitation is no good. Does it now read as the end of the road, with a clear next step, instead of a toast you could ignore?" },
+    { "state": "host-drops", "question": "The host drops out for a few seconds and comes back. Does the banner say how long the connection has been lost, counting up, and does the table recover on its own?" }
+  ]
+}

@@ -5,7 +5,15 @@ import { VOTES, validateResults, type EntryResult, type FlightResults } from './
 export interface SummaryOptions {
   /** Titles for state ids, when known (the bench's own states). */
   titles?: (state: string) => string | undefined;
+  /**
+   * Stores an annotation's picture and returns the link to write into the Markdown (a path relative to the summary).
+   * Without it the summary only counts the pictures.
+   */
+  saveImage?: (file: { name: string; type: string; base64: string }) => string;
 }
+
+const EXTENSION: Record<string, string> = { 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png' };
+const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'anonymous';
 
 const median = (xs: number[]) => {
   if (!xs.length) return 0;
@@ -49,6 +57,23 @@ export function summarize(files: unknown[], options: SummaryOptions = {}): strin
     if (notes.length) lines.push('', ...notes.map(r => `- ${r.run.player || 'anonymous'} (${r.entry.vote}${r.entry.tag ? `, ${r.entry.tag}` : ''}): ${oneLine(r.entry.note)}`));
     const marks = rows.flatMap(r => r.entry.bookmarks.map(b => `${r.run.player || 'anonymous'} at ${clock(b.at)}${b.note ? `: ${oneLine(b.note)}` : ''}`));
     if (marks.length) lines.push('', `Bookmarks: ${marks.join('; ')}.`);
+    const resets = rows.filter(r => r.entry.resets.length);
+    if (resets.length) lines.push('', `Resets: ${resets.map(r => `${r.run.player || 'anonymous'} x${r.entry.resets.length} (at ${r.entry.resets.map(x => clock(x.at)).join(', ')})`).join('; ')}.`);
+    const marked = rows.flatMap(r => r.entry.annotations.map((a, n) => ({ r, a, n })));
+    if (marked.length) {
+      lines.push('', 'Annotations:');
+      for (const { r, a, n } of marked) {
+        const labels = a.strokes.flatMap(k => (k.kind === 'text' ? [`"${oneLine(k.text)}"`] : []));
+        const kinds = ['pen', 'arrow', 'text'].map(k => [k, a.strokes.filter(x => x.kind === k).length] as const).filter(([, c]) => c).map(([k, c]) => `${c} ${k}`);
+        const who = r.run.player || 'anonymous';
+        let link = '';
+        if (a.image && options.saveImage) {
+          const name = `${slug(state)}-${slug(who)}-${r.run.run.slice(0, 6)}-${n + 1}.${EXTENSION[a.image.type] ?? 'img'}`;
+          link = ` ![${oneLine(state)} annotation](${options.saveImage({ name, type: a.image.type, base64: a.image.data })})`;
+        } else if (a.image) link = ' (picture not extracted)';
+        lines.push(`- ${who} at ${clock(a.at)}${a.note ? `: ${oneLine(a.note)}` : ''} (${kinds.join(', ') || 'no strokes'}${labels.length ? `; labels ${labels.join(', ')}` : ''}${a.image?.layers === 'canvas' ? '; picture shows the 3D canvas only' : ''})${link}`);
+      }
+    }
     lines.push('');
   }
   return lines.join('\n');

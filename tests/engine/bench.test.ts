@@ -6,10 +6,10 @@ import { test } from 'node:test';
 import { bundledFixture, zooDeck } from '../../src/content/zoo';
 import { fixtureTable } from '../../src/engine/table';
 import { FAKE_HOST_ID, fakeNet } from '../../src/bench/fake-net';
-import { FlightRecorder, bundledFlights, unfinishedRun, validateFlight, validateResults } from '../../src/bench/flight';
+import { FlightRecorder, RESULTS_SCHEMA, bundledFlights, unfinishedRun, validateFlight, validateResults, type Annotation } from '../../src/bench/flight';
 import { summarize } from '../../src/bench/flight-summary';
 import { benchId, importBenchFile, loadBenchState, removeBenchState, savedBenchStates } from '../../src/bench/store';
-import { buildJournal, buildTableState, journalOf, momentOf, validateBenchState, type BenchState, type BenchTable } from '../../src/bench/state';
+import { buildJournal, buildTableState, journalOf, momentOf, splitLeadIn, validateBenchState, type BenchState, type BenchTable } from '../../src/bench/state';
 import { SESSION_GROUPS, TABLE_GROUPS, benchStates } from '../../src/bench/states';
 import type { Connect } from '../../src/link';
 import type { PlayState } from '../../src/play/rules';
@@ -282,4 +282,136 @@ test('the summary merges runs into one short section per state', () => {
   assert.match(md, /## A monster turn paused on a tie/);
   assert.match(md, /0 good, 2 meh, 0 bad/);
   assert.ok(md.length < 1500, 'short');
+});
+
+// ---- results version 2: resets and annotations ------------------------------------------------------------------------
+
+const redline = (over: Partial<Annotation> = {}): Omit<Annotation, 'at'> => ({
+  viewport: { w: 1440, h: 900 },
+  strokes: [{ kind: 'pen', points: [{ x: .1, y: .2 }, { x: .3, y: .25 }] }, { kind: 'arrow', from: { x: .5, y: .5 }, to: { x: .6, y: .4 } }, { kind: 'text', at: { x: .2, y: .7 }, text: 'wrong hex' }],
+  image: { type: 'image/webp', w: 1280, h: 800, data: Buffer.from('not-really-a-picture').toString('base64'), layers: 'page' },
+  ...over,
+});
+
+test('results are version 2: a reset and several annotations are kept on the entry they belong to', () => {
+  let t = 0;
+  const store = new MemoryStore();
+  const rec = new FlightRecorder(fixtureFlight(), { clock: () => t, store, run: 'v2' });
+  rec.begin(); t += 10_000; rec.reset(); t += 5_000; rec.annotate(redline()); t += 5_000; rec.annotate(redline({ strokes: [{ kind: 'text', at: { x: 0, y: 0 }, text: 'second' }], image: undefined }));
+  rec.bookmark('still works');
+  rec.vote('meh');
+  const parsed = validateResults(JSON.parse(rec.file()));
+  assert.equal(parsed.schema, RESULTS_SCHEMA);
+  assert.deepEqual(parsed.entries[0].resets, [{ at: 10 }]);
+  assert.deepEqual(parsed.entries[0].annotations.map(a => a.at), [15, 20]);
+  assert.equal(parsed.entries[0].annotations[0].viewport.w, 1440);
+  assert.equal(parsed.entries[0].annotations[1].image, undefined);
+  assert.equal(parsed.entries[0].bookmarks.length, 1);
+  assert.deepEqual(parsed.entries[1].annotations, []);
+  // The stored run carries the same.
+  assert.equal(JSON.parse(store.getItem('libregloom-flight-run:v2')!).entries[0].annotations.length, 2);
+});
+
+test('a malformed annotation is refused, and a full store does not stop the run', () => {
+  const rec = new FlightRecorder(fixtureFlight(), { run: 'v2b' });
+  rec.begin();
+  assert.throws(() => rec.annotate(redline({ strokes: [{ kind: 'pen', points: [{ x: 4, y: 0 }] }] })), /stroke/);
+  assert.throws(() => rec.annotate(redline({ viewport: { w: 0, h: 5 } })), /viewport/);
+  assert.throws(() => rec.annotate(redline({ image: { type: 'image/gif' as never, w: 1, h: 1, data: '', layers: 'page' } })), /picture/);
+  const full = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); }, removeItem() {}, key: () => null, length: 0 };
+  const rec2 = new FlightRecorder(fixtureFlight(), { run: 'v2c', store: full });
+  rec2.begin(); rec2.annotate(redline()); rec2.vote('good');
+  assert.equal(rec2.results.entries[0].annotations.length, 1);
+});
+
+test('going back to the live state before voting keeps the clock honest', () => {
+  let t = 0;
+  const rec = new FlightRecorder(fixtureFlight(), { clock: () => t, run: 'v2d' });
+  rec.begin(); t += 20_000; rec.stop(); t += 60_000;
+  rec.resume(); t += 5_000;
+  assert.equal(rec.elapsed(), 25);
+  rec.stop(); rec.vote('good');
+  assert.equal(rec.results.entries[0].seconds, 25);
+});
+
+test('a version 1 results file still reads (with empty resets and annotations) and merges with version 2', () => {
+  const v1 = {
+    schema: 1, flight: 'mini', run: 'old', engine: 'abc1234', player: 'Old', startedAt: '2026-12-17T10:00:00Z', finishedAt: '2026-12-17T10:05:00Z',
+    entries: [{ state: 'cards-three-heroes', question: 'Q1?', engine: 'abc1234', vote: 'meh', tag: null, note: 'older note', seconds: 60, bookmarks: [] },
+      { state: 'monster-tie', question: 'Q2?', engine: 'abc1234', vote: 'good', tag: null, note: '', seconds: 20, bookmarks: [] }],
+  };
+  const read = validateResults(v1);
+  assert.equal(read.schema, 2);
+  assert.deepEqual(read.entries.map(e => [e.resets.length, e.annotations.length]), [[0, 0], [0, 0]]);
+  assert.throws(() => validateResults({ ...v1, schema: 3 }), /schema/);
+  assert.throws(() => validateResults({ ...v1, schema: 2 }), /Resets/, 'a version 2 file must carry the new lists');
+
+  let t = 0;
+  const rec = new FlightRecorder(fixtureFlight(), { clock: () => t, player: 'New', run: 'new' });
+  rec.begin(); t += 40_000; rec.reset(); rec.annotate(redline({ strokes: [{ kind: 'text', at: { x: .5, y: .5 }, text: 'the ghost is wrong' }] }));
+  rec.vote('bad', null, 'newer note');
+  rec.begin(); rec.vote('good');
+  const saved: { name: string; type: string; base64: string }[] = [];
+  const md = summarize([v1, JSON.parse(rec.file())], { saveImage: f => { saved.push(f); return `imgs/${f.name}`; } });
+  assert.match(md, /2 runs \(Old, New\)/);
+  assert.match(md, /older note/); assert.match(md, /newer note/);
+  assert.match(md, /Resets: New x1 \(at 0:40\)/);
+  assert.match(md, /Annotations:\n- New at 0:40 \(1 text; labels "the ghost is wrong"\) !\[cards-three-heroes annotation\]\(imgs\/cards-three-heroes-new-new-1\.webp\)/);
+  assert.equal(saved.length, 1);
+  assert.equal(Buffer.from(saved[0].base64, 'base64').toString(), 'not-really-a-picture');
+  // Without a place to put pictures the summary says so rather than dropping them.
+  assert.match(summarize([JSON.parse(rec.file())]), /picture not extracted/);
+});
+
+// ---- lead-ins -------------------------------------------------------------------------------------------------------
+
+test('a lead-in holds back the last commands, and playing them again reaches exactly the same table', () => {
+  const lead = tables.filter(s => s.leadIn);
+  assert.deepEqual(lead.map(s => s.id).sort(), ['door-reveal', 'half-played-move', 'monster-mid-turn', 'monster-tie', 'push-choice', 'resolve-by-hand']);
+  for (const state of lead) {
+    const full = journalOf(state);
+    const { journal, lead: actions } = splitLeadIn(full, state.leadIn);
+    assert.equal(actions.length, state.leadIn, `${state.id} holds back its lead-in`);
+    assert.equal(journal.commands.length, full.commands.length - actions.length);
+    const { rules } = fixtureTable(('fixtureInline' in state.source ? state.source.fixtureInline : bundledFixture(state.source.fixture))!, zooDeck);
+    const history = rules.replay(journal);
+    for (const action of actions) history.push(rules.apply(history, { id: `lead${history.length}`, revision: history.length - 1, seat: 0, action }));
+    const reference = rules.replay(full);
+    // Command ids differ; the table the players see does not.
+    assert.deepEqual(rules.view(history, 0), rules.view(reference, 0), `${state.id}: the lead-in ends on the same table`);
+  }
+});
+
+test('the door reveal opens before the lead-in and the new room only appears when it plays', () => {
+  const state = tables.find(s => s.id === 'door-reveal')!;
+  const { journal, lead } = splitLeadIn(journalOf(state), state.leadIn);
+  assert.equal(lead.length, 1);
+  assert.equal(lead[0].type, 'move');
+  const { rules } = fixtureTable(bundledFixture('zoo/door-and-reveal')!, zooDeck);
+  const before = rules.view(rules.replay(journal), 0);
+  assert.equal(before.board.rooms.filter(r => r.revealed).length, 1);
+  assert.ok(!before.log.some(l => /Revealed Room B/.test(l.text)));
+});
+
+test('a lead-in stops short of another seat\'s command and is validated', () => {
+  const journal = { seed: 1, setup: {} as never, commands: [
+    { id: 'a', revision: 0, seat: 0, action: { type: 'end-turn' } as never }, { id: 'b', revision: 1, seat: 2, action: { type: 'end-turn' } as never }, { id: 'c', revision: 2, seat: 0, action: { type: 'end-turn' } as never }] };
+  assert.equal(splitLeadIn(journal, 2).lead.length, 1, 'seat 2 cannot be replayed by the host');
+  assert.equal(splitLeadIn(journal, 0).lead.length, 0);
+  const state = structuredClone(tables[0]);
+  assert.doesNotThrow(() => validateBenchState({ ...state, leadIn: 2 }));
+  assert.throws(() => validateBenchState({ ...state, leadIn: -1 }), /lead-in/);
+  assert.throws(() => validateBenchState({ ...state, leadIn: 40 }), /lead-in/);
+});
+
+// ---- the second flight --------------------------------------------------------------------------------------------
+
+test('the second flight re-asks the first flight\'s meh and bad moments over bundled states', () => {
+  const second = bundledFlights.find(f => f.id === 'second-flight')!;
+  assert.ok(second.entries.length >= 8 && second.entries.length <= 12);
+  for (const e of second.entries) assert.ok(benchStates.some(s => s.id === e.state), `${e.state} is a bundled state`);
+  for (const id of ['cards-three-heroes', 'half-played-move', 'push-choice', 'monster-tie', 'resolve-by-hand', 'door-reveal', 'expired-invite', 'host-drops']) {
+    assert.ok(second.entries.some(e => e.state === id), `${id} is asked again`);
+  }
+  assert.equal(new Set(second.entries.map(e => e.state)).size, second.entries.length);
 });

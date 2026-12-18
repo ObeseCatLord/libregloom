@@ -4,8 +4,8 @@
 import { zooDeck } from '../content/zoo';
 import { fixtureTable } from '../engine/table';
 import { hostTable, joinTable, playKey, roomOf, seatInvite, tableCode, useTransport } from '../play/net';
-import { createRules, type Journal } from '../play/rules';
-import { buildJournal, journalOf, NET_MODES, type BenchSession, type BenchState, type BenchUi, type NetMode } from './state';
+import { createRules, type Action, type Journal } from '../play/rules';
+import { buildJournal, journalOf, NET_MODES, splitLeadIn, type BenchSession, type BenchState, type BenchUi, type NetMode } from './state';
 import { benchState } from './states';
 import { FAKE_HOST_ID, fakeNet, type FakeNet } from './fake-net';
 import { loadBenchState } from './store';
@@ -22,6 +22,8 @@ export interface OpenBench {
   boot: BenchBoot;
   /** The interface flags to apply once the first view is drawn. */
   ui: BenchUi;
+  /** Commands held back from the journal, to be played after the first draw (see BenchTable.leadIn). */
+  lead: Action[];
   close(): void;
 }
 
@@ -58,9 +60,12 @@ export async function openBench(id: string): Promise<OpenBench> {
   useTransport({ local: net.local, remote: net.remote });
   const timers: ReturnType<typeof setTimeout>[] = [];
   const closers: (() => void)[] = [() => net.close()];
-  const done = (boot: BenchBoot): OpenBench => ({ state, net, boot, ui: state.ui ?? {}, close: () => { for (const t of timers) clearTimeout(t); for (const c of closers) c(); } });
+  const done = (boot: BenchBoot, lead: Action[] = []): OpenBench => ({ state, net, boot, ui: state.ui ?? {}, lead, close: () => { for (const t of timers) clearTimeout(t); for (const c of closers) c(); } });
 
-  if (state.kind === 'table') return done({ kind: 'host', code: storeTable(journalOf(state)) });
+  if (state.kind === 'table') {
+    const { journal, lead } = splitLeadIn(journalOf(state), state.leadIn);
+    return done({ kind: 'host', code: storeTable(journal) }, lead);
+  }
 
   for (const e of state.net.script ?? []) timers.push(setTimeout(() => net.setMode(e.mode), e.at));
   const journal = journalFor(state);
@@ -114,7 +119,20 @@ export function mountOverlay(open: OpenBench, actions: { save?: () => void }) {
   btn.type = 'button'; btn.className = 'tool-btn'; btn.textContent = 'Bench'; btn.id = 'bench-toggle';
   btn.setAttribute('aria-expanded', 'false');
   btn.onclick = () => { pop.hidden = !pop.hidden; btn.setAttribute('aria-expanded', String(!pop.hidden)); };
-  bar.prepend(btn);
+  // Not in the toolbar itself: the seats panel sits over its left end. The bench controls get their own place beside the elements.
+  const holder = document.createElement('div');
+  holder.id = 'bench-bar'; holder.className = 'bench-bar';
+  document.body.append(holder);
+  holder.append(btn);
+  // One click back to the start of this moment, on the plain bench (a flight has its own button under the table).
+  let quick: HTMLButtonElement | null = null;
+  if (!/flight=1/.test(location.hash)) {
+    quick = document.createElement('button');
+    quick.type = 'button'; quick.className = 'tool-btn'; quick.id = 'bench-reset'; quick.textContent = 'Reset';
+    quick.title = 'Reload this bench state from the start';
+    quick.onclick = () => location.reload();
+    holder.append(quick);
+  }
 
   const heading = document.createElement('h3');
   heading.textContent = open.state.title;
@@ -151,11 +169,11 @@ export function mountOverlay(open: OpenBench, actions: { save?: () => void }) {
   const make = (text: string, onclick: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = onclick; return b; };
   const back = document.createElement('a');
   back.href = './bench.html'; back.textContent = 'All states'; back.className = 'bench-link';
-  row.append(make('Start over', () => location.reload()), ...(actions.save ? [make('Save this moment', actions.save)] : []), ...(/flight=1/.test(location.hash) ? [] : [back]));
+  row.append(make('Reset this moment', () => location.reload()), ...(actions.save ? [make('Save this moment', actions.save)] : []), ...(/flight=1/.test(location.hash) ? [] : [back]));
   pop.append(heading, label, fieldset, row);
   document.body.append(pop);
   open.net.onMode(refresh);
   const poll = setInterval(refresh, 700);
   refresh();
-  return () => { clearInterval(poll); pop.remove(); btn.remove(); };
+  return () => { clearInterval(poll); pop.remove(); holder.remove(); };
 }

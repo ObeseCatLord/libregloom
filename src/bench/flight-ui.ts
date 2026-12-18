@@ -2,6 +2,7 @@
 // that holds the question, the bookmark button and the vote prompt.
 import { findBenchState } from './runtime';
 import { download } from './moment';
+import { startRedline, type Redline } from './redline';
 import { FlightRecorder, TAGS, VOTES, findFlight, missingStates, unfinishedRun, type Flight, type Tag, type Vote } from './flight';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
@@ -45,40 +46,68 @@ function run(root: HTMLElement, rec: FlightRecorder) {
   const frame = el('iframe', { class: 'flight-frame', src: `./play.html#bench=${encodeURIComponent(entry.state)}&flight=1`, title: entry.state });
   const timer = el('span', { class: 'flight-timer', textContent: '0:00' });
   const marks = el('span', { class: 'flight-marks' });
-  const tick = setInterval(() => { timer.textContent = clock(rec.elapsed()); }, 500);
-  const bookmark = el('button', { type: 'button', textContent: 'Bookmark this moment', accessKey: 'b', onclick: () => {
-    rec.bookmark();
-    marks.textContent = `${entry.bookmarks.length} bookmarked`;
+  const counts = () => {
+    const parts = [entry.bookmarks.length ? `${entry.bookmarks.length} bookmarked` : '', entry.annotations.length ? `${entry.annotations.length} annotated` : '', entry.resets.length ? `${entry.resets.length} reset` : ''].filter(Boolean);
+    marks.textContent = parts.join(' · ');
+  };
+  counts();
+  let tick = setInterval(() => { timer.textContent = clock(rec.elapsed()); }, 500);
+  let redline: Redline | null = null;
+  const bookmark = el('button', { type: 'button', textContent: 'Bookmark this moment', accessKey: 'b', onclick: () => { rec.bookmark(); counts(); } });
+  // Reload the state from scratch, as if it had just been opened. The clock keeps running; the reset is noted in the results.
+  const reset = el('button', { type: 'button', class: 'flight-reset', textContent: 'Reset this moment', title: 'Reload this state from the start', onclick: () => {
+    rec.reset(); counts();
+    frame.contentWindow?.location.reload();
+  } });
+  const annotate = el('button', { type: 'button', class: 'flight-annotate', textContent: 'Annotate', ariaPressed: 'false', onclick: () => {
+    if (redline) { redline.close(); return; }
+    annotate.setAttribute('aria-pressed', 'true');
+    redline = startRedline({
+      frame,
+      saved: () => entry.annotations.length,
+      onSave: a => { rec.annotate(a); counts(); },
+      onClose: () => { redline = null; annotate.setAttribute('aria-pressed', 'false'); },
+    });
   } });
   const done = el('button', { type: 'button', class: 'bench-primary', textContent: 'Done: how did it feel?', onclick: () => ask() });
   const dock = el('div', { class: 'flight-dock' },
-    el('div', { class: 'flight-step', textContent: `${i + 1} / ${total}` }),
-    el('p', { class: 'flight-question', textContent: entry.question }),
-    timer, marks, bookmark, done);
+    el('div', { class: 'flight-main' },
+      el('div', { class: 'flight-step', textContent: `${i + 1} / ${total}` }),
+      el('p', { class: 'flight-question', textContent: entry.question }),
+      timer, marks, reset, annotate, bookmark, done));
+  const vote = el('div', { class: 'flight-vote', role: 'dialog', ariaLabel: 'Vote', hidden: true });
+  dock.append(vote);
   root.replaceChildren(frame, dock);
 
   function ask() {
-    clearInterval(tick);
     rec.stop();
-    let vote: Vote | null = null;
+    clearInterval(tick);
+    done.hidden = true;
+    let pick: Vote | null = null;
     let tag: Tag | null = null;
     const note = el('input', { type: 'text', class: 'flight-note', placeholder: 'Anything to add? (optional)', ariaLabel: 'Note' });
     const next = el('button', { type: 'button', class: 'bench-primary', textContent: i + 1 === total ? 'Finish' : 'Next state', disabled: true, onclick: () => {
-      rec.vote(vote!, tag, note.value);
+      redline?.close();
+      rec.vote(pick!, tag, note.value);
       run(root, rec);
     } });
+    // Back to the live state: the question and the table stay as they were, and the clock goes on.
+    const back = el('button', { type: 'button', class: 'flight-back', textContent: 'Back to the table', onclick: () => {
+      rec.resume();
+      tick = setInterval(() => { timer.textContent = clock(rec.elapsed()); }, 500);
+      vote.hidden = true; done.hidden = false;
+      done.focus();
+    } });
     const voteButtons = VOTES.map(v => el('button', { type: 'button', class: `vote vote-${v}`, textContent: v === 'good' ? 'Good' : v === 'meh' ? 'Meh' : 'Bad', accessKey: String(VOTES.indexOf(v) + 1),
-      onclick: () => { vote = v; for (const b of voteButtons) b.setAttribute('aria-pressed', String(b === voteButtons[VOTES.indexOf(v)])); next.disabled = false; } }));
+      onclick: () => { pick = v; for (const b of voteButtons) b.setAttribute('aria-pressed', String(b === voteButtons[VOTES.indexOf(v)])); next.disabled = false; } }));
     const tagButtons = TAGS.map(t => el('button', { type: 'button', class: 'tag', textContent: t,
       onclick: () => { tag = tag === t ? null : t; for (const b of tagButtons) b.setAttribute('aria-pressed', String(b.textContent === tag)); } }));
     for (const b of [...voteButtons, ...tagButtons]) b.setAttribute('aria-pressed', 'false');
-    const prompt = el('div', { class: 'flight-vote', role: 'dialog', ariaLabel: 'Vote' },
-      el('div', { class: 'flight-row' }, el('span', { class: 'flight-step', textContent: `${i + 1} / ${total}` }), ...voteButtons,
-        el('span', { class: 'flight-sep' }), ...tagButtons),
-      el('div', { class: 'flight-row' }, note, el('span', { class: 'flight-timer', textContent: `${clock(entry.seconds)} here${entry.bookmarks.length ? `, ${entry.bookmarks.length} bookmarked` : ''}` }), next));
-    dock.replaceWith(prompt);
-    const first = voteButtons[0];
-    first.focus();
+    vote.replaceChildren(
+      el('div', { class: 'flight-row' }, ...voteButtons, el('span', { class: 'flight-sep' }), ...tagButtons),
+      el('div', { class: 'flight-row' }, note, el('span', { class: 'flight-timer', textContent: `${clock(entry.seconds)} here` }), back, next));
+    vote.hidden = false;
+    voteButtons[0].focus();
   }
 }
 

@@ -25,18 +25,18 @@
 body.flight-page main { max-width: none; padding: 0; height: calc(100vh - 54px); display: flex; flex-direction: column; }
 body.flight-page main > h1, body.flight-page main > p, body.flight-page main > div.bench-actions, body.flight-page main > ul { margin-left: clamp(16px, 3vw, 32px); margin-right: clamp(16px, 3vw, 32px); }
 .flight-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #080b10; }
-.flight-dock {
-  display: flex; align-items: center; gap: 14px; padding: 8px clamp(12px, 2vw, 24px);
-  background: var(--panel-face); border-top: 1px solid var(--border-panel); min-height: 52px;
-}
+.flight-dock { background: var(--panel-face); border-top: 1px solid var(--border-panel); }
+.flight-main { display: flex; align-items: center; gap: 12px; padding: 8px clamp(12px, 2vw, 24px); min-height: 52px; }
+.flight-main button[aria-pressed='true'] { background: #5a1f2a; border-color: #ff1f3d; }
 .flight-step { font-family: var(--font-mono); font-size: 11px; color: var(--brass-end); white-space: nowrap; }
 .flight-question { flex: 1; margin: 0; font-size: 13px; line-height: 1.35; color: var(--ink-primary); }
 .flight-timer { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
 .flight-marks { font-size: 11px; color: var(--brass-end); white-space: nowrap; }
 .flight-dock button, .flight-vote button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 4px; cursor: pointer; border: 1px solid var(--border-btn); background: var(--panel-solid); color: var(--ink-primary); }
 .flight-vote {
-  display: grid; gap: 8px; padding: 10px clamp(12px, 2vw, 24px); background: var(--panel-face); border-top: 1px solid var(--brass-outline);
+  display: grid; gap: 8px; padding: 8px clamp(12px, 2vw, 24px) 10px; border-top: 1px solid var(--brass-outline);
 }
+.flight-vote[hidden] { display: none; }
 .flight-note { flex: 1; min-width: 220px; }
 .flight-sep { width: 1px; align-self: stretch; background: var(--border-panel); margin: 0 4px; }
 .flight-vote input { font: inherit; font-size: 13px; padding: 8px; background: var(--panel-inset); color: var(--ink-primary); border: 1px solid var(--border-inset); border-radius: 4px; resize: vertical; }
@@ -48,3 +48,16 @@ body.flight-page main > h1, body.flight-page main > p, body.flight-page main > d
 .tag[aria-pressed='true'] { background: var(--brass-glow); border-color: var(--brass-accent); }
 .flight-list { list-style: none; padding: 0; line-height: 1.7; }
 b.vote-good { color: var(--jade-end); } b.vote-meh { color: var(--gold-end); } b.vote-bad { color: var(--crimson-end); }
+
+/* The redline layer over the whole flight page. */
+.redline { position: fixed; inset: 0; z-index: 2147483000; }
+.redline-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.redline-bar {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center;
+  padding: 8px 12px; max-width: min(94vw, 980px); background: rgba(10, 14, 20, .94); border: 2px solid #ff1f3d; border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, .6);
+}
+.redline-bar button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 4px; cursor: pointer; border: 1px solid var(--border-btn); background: var(--panel-solid); color: var(--ink-primary); }
+.redline-bar button[aria-pressed='true'] { background: #5a1f2a; border-color: #ff1f3d; }
+.redline-note { flex: 1; min-width: 200px; font: inherit; font-size: 13px; padding: 7px 8px; background: var(--panel-inset); color: var(--ink-primary); border: 1px solid var(--border-inset); border-radius: 4px; }
+.redline-status { font-size: 12px; color: var(--ink-secondary); min-width: 8ch; }
+.redline-text { position: absolute; font: 700 22px system-ui, sans-serif; color: #ff1f3d; background: rgba(255, 255, 255, .85); border: 2px solid #ff1f3d; border-radius: 3px; padding: 0 4px; min-width: 8ch; }
