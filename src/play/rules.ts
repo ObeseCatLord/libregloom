@@ -130,6 +130,8 @@ export type PlanView = { rest: true } | { cards: CardFace[]; lead: number };
 export type SeatMember = PartyMember & { maxHp?: number; modifiers?: string[]; enhancements?: Enhancement[]; /** The campaign character this seat plays, for handing results back. */ campaignId?: string };
 /** A table's setup: an imported scenario and its party, or a fixture (which brings its own figures). */
 export interface Setup { scenario: string; members: SeatMember[]; edition?: string; fixture?: Fixture; /** New tables run monster turns on their own; absent means by hand. */ monsters?: MonsterMode; /** New tables run character cards an action at a time; absent means by hand. */ heroes?: 'auto' }
+/** The most seats a table has: the host and three guests. */
+export const MAX_SEATS = 4;
 export interface Journal { seed: number; setup: Setup; commands: Command[] }
 export interface Command { id: string; revision: number; seat: number; action: Action }
 
@@ -1793,7 +1795,7 @@ export function createRules(content: Content) {
       case 'claim': {
         const target = heroOf(s, action.hero);
         const who = action.seat ?? seat;
-        need(target && who >= 0 && who < s.players, 'Choose a character.');
+        need(target && who >= 0 && who < Math.max(s.players, MAX_SEATS), 'Choose a character.');
         need(seat === 0 || (who === seat && (target!.seat === null || target!.seat === seat)), 'Only the host can reassign a taken character.');
         const taken = target!.seat !== null && target!.seat !== who;
         if (!action.keep) for (const h of s.heroes) if (h.seat === who) h.seat = null;
@@ -2225,7 +2227,8 @@ export function createRules(content: Content) {
     const revision = history.length - 1;
     const state = history[revision];
     const { action, seat } = command;
-    if (!Number.isInteger(seat) || seat < 0 || seat >= state.players) throw Error('Unknown seat.');
+    // A camp seats up to four people whatever the number of characters (`players` scales the scenario), so seats go past it.
+    if (!Number.isInteger(seat) || seat < 0 || seat >= Math.max(state.players, MAX_SEATS)) throw Error('Unknown seat.');
     if (action.type === 'rollback') {
       const prior = history[action.to];
       if (seat !== 0 || command.revision !== revision || !Number.isSafeInteger(action.to) || !prior || action.to >= revision) {

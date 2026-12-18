@@ -1,0 +1,84 @@
+// The camp as a seat sees it: the party from the campaign state with its card text, perks and items resolved against
+// the host's import, plus the session. The host builds it and sends it over the wire, so a guest needs no import of
+// its own to look at a character. No DOM.
+import type { CampaignRules } from '../campaign/data';
+import { cardLevel, equipProblems, maxHp, nextLevelXp, smallItemSlots } from '../campaign/rules';
+import type { CampaignState, Member } from '../campaign/state';
+import type { CampSession } from './state';
+
+export interface CardLine { id: number; name: string; level: number | string; initiative: number; top: string[]; bottom: string[]; inHand: boolean }
+export interface PerkLine { id: string; text: string; available: number; ticked: number }
+export interface ItemLine { id: string; name: string; slot: string; rows: string[]; equipped: boolean; known: boolean }
+export interface MemberView {
+  id: string; name: string; classId: string; className: string; level: number; xp: number; nextXp: number | null; gold: number; maxHp: number;
+  retired: boolean; checks: number; perkPoints: number; handSize: number; handCount: number;
+  cards: CardLine[]; perks: PerkLine[]; deck: { label: string; count: number }[]; deckProblems: string[];
+  items: ItemLine[]; itemProblems: string[]; smallSlots: number; problems: string[];
+  /** The class is known to the import; false shows ids only. */
+  known: boolean;
+}
+export interface ScenarioLine { id: string; title: string; status: string }
+export interface CampView {
+  /** Bumped on every change to the session or the party, so a seat can tell a stale view. */
+  revision: number;
+  campaign: string; ruleset: string; edition: string;
+  session: CampSession;
+  members: MemberView[];
+  scenarios: ScenarioLine[];
+  /** What this import cannot give the camp, said plainly. */
+  limits: string[];
+  /** The host's address for the next scenario list: a hook for a flowchart later. */
+  flowchart: boolean;
+}
+
+const plain = (row: string) => row.replace(/\s+/g, ' ').trim();
+
+export function memberView(m: Member, rules: CampaignRules): MemberView {
+  const cls = rules.classes.get(m.classId);
+  const deck = rules.deckFor(m.classId, m.perks);
+  const level = m.level;
+  const pool = m.ownedCards.map(id => rules.cards.get(id)).filter((c): c is NonNullable<typeof c> => !!c && cardLevel(c) <= level);
+  const handIds = new Set(m.hand);
+  const owned = new Map<string, number>();
+  for (const id of m.items) owned.set(id, (owned.get(id) ?? 0) + 1);
+  const items: ItemLine[] = [...owned.keys()].map(id => {
+    const it = rules.items.get(id);
+    return { id, name: it?.name ?? id, slot: it?.slot ?? '?', rows: (it?.rows ?? []).map(plain), equipped: m.equipped.includes(id), known: Boolean(it) };
+  });
+  const equipped = m.equipped.map(id => rules.items.get(id)).filter((i): i is NonNullable<typeof i> => !!i);
+  const problems = [...deck.problems];
+  if (cls && m.hand.length !== cls.handSize) problems.push(`${m.hand.length} of ${cls.handSize} cards in hand.`);
+  const perks: PerkLine[] = rules.classPerks(m.classId).map(p => ({ id: p.id, text: plain(p.text), available: p.available, ticked: m.perks[p.id] ?? 0 }));
+  // Perks the import ticked that the class sheet does not list stay visible as ids.
+  for (const [id, n] of Object.entries(m.perks)) if (!perks.some(p => p.id === id)) perks.push({ id, text: id, available: n, ticked: n });
+  const counts = new Map<string, number>();
+  for (const id of deck.cards) { const label = rules.modifiers.get(id)?.label ?? id; counts.set(label, (counts.get(label) ?? 0) + 1); }
+  return {
+    id: m.id, name: m.name, classId: m.classId, className: rules.className(m.classId), level, xp: m.xp, nextXp: nextLevelXp(level), gold: m.gold,
+    maxHp: cls ? maxHp(cls, level) : 0, retired: m.retired, checks: m.checks, perkPoints: m.perkPoints,
+    handSize: cls?.handSize ?? 0, handCount: m.hand.length,
+    cards: pool.map(c => ({ id: c.id, name: c.name, level: c.level, initiative: c.initiative, top: c.top.rows.map(plain), bottom: c.bottom.rows.map(plain), inHand: handIds.has(c.id) }))
+      .sort((a, b) => Number(b.inHand) - Number(a.inHand) || a.initiative - b.initiative),
+    perks, deck: [...counts].map(([label, count]) => ({ label, count })), deckProblems: deck.problems,
+    items, itemProblems: equipProblems(equipped, level), smallSlots: smallItemSlots(level), problems, known: Boolean(cls),
+  };
+}
+
+/** The scenarios a host can pick: the available ones, then any already completed (they can be replayed). */
+export function scenarioLines(state: CampaignState, rules: CampaignRules): ScenarioLine[] {
+  const all = [...rules.scenarios].map(([id, title]) => ({ id, title, status: state.scenarios[id] ?? 'locked' }));
+  const open = all.filter(s => s.status === 'available');
+  const done = all.filter(s => s.status === 'completed');
+  // A campaign that knows nothing of its map (a new one) offers everything.
+  return open.length || done.length ? [...open, ...done] : all;
+}
+
+export function campView(state: CampaignState, rules: CampaignRules, session: CampSession, revision: number, extra: { edition: string; limits?: string[] }): CampView {
+  return {
+    revision, campaign: state.name, ruleset: rules.ruleset, edition: extra.edition, session,
+    members: state.members.map(m => memberView(m, rules)),
+    scenarios: scenarioLines(state, rules),
+    limits: extra.limits ?? [],
+    flowchart: false,
+  };
+}
