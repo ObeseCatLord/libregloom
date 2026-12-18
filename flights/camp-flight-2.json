@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "id": "camp-flight-2",
+  "title": "The camp flight, round two",
+  "intro": "Six moments of the character screen and the party view after your notes: items you drag into slots, perks you drag onto a shelf, the modifier deck as pips in a fixed frame, cards you drag into a hand, a figure you can turn, and the +N after a scenario. Poke at each, then press Done and say how it felt.",
+  "entries": [
+    {
+      "state": "camp-host-three-peers",
+      "question": "The party view again, now with a small figure on each character card. Do the figures help you tell the characters apart at a glance, or are they noise? (They are stand-ins; the better models come later.)"
+    },
+    {
+      "state": "camp-character-modal",
+      "question": "The character screen again. Turn the figure by dragging it. Does the deck read as pips from null to x2 at a glance, and does anything move when you look from one panel to another?"
+    },
+    {
+      "state": "camp-edit-perks-items",
+      "question": "This character has a perk point. Drag a perk tile onto the shelf and back out again, or click it. Does the shelf feel more natural than 2/2 and 1/2, does the deck change show up (the new pips glow for a moment), and does the perk list stay where it is?"
+    },
+    {
+      "state": "camp-modal-items",
+      "question": "Items as an inventory: drag an item into a slot and back out, or click it. Try a wrong slot and a full one: does the hover say why, and does the two-handed item read as using both hands?"
+    },
+    {
+      "state": "camp-modal-hand",
+      "question": "The hand: drag a card from your cards into the hand and back, and rearrange the hand. Hover a card to see it full size. Do these cards now look like the ones at the table, and does the hand limit make sense when it is full?"
+    },
+    {
+      "state": "camp-return-after-win",
+      "question": "Back from a win: the characters show +N next to the XP and gold they gained (and a checkmark and an item for one). Is that where you look for it, and is it clear when it goes away (the next scenario, or Dismiss)?"
+    }
+  ]
+}

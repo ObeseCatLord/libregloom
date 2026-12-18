@@ -50,6 +50,8 @@ Object.assign(settle, {
   'camp-guest-joined': camp('Fennick'),
   'camp-character-modal': async (page: Page) => expect(page.locator('dialog.char-modal[open]')).toContainText('Mirelle Dunmore', { timeout: 15_000 }),
   'camp-edit-perks-items': async (page: Page) => expect(page.locator('dialog.char-modal[open]')).toContainText('Vessa Thornwick', { timeout: 15_000 }),
+  'camp-modal-items': async (page: Page) => expect(page.locator('dialog.char-modal[open]')).toContainText('Orrin Ashgrove', { timeout: 15_000 }),
+  'camp-modal-hand': async (page: Page) => expect(page.locator('dialog.char-modal[open]')).toContainText('Orrin Ashgrove', { timeout: 15_000 }),
   'camp-everyone-ready': async (page: Page) => expect(page.getByTestId('start')).toHaveText('Start', { timeout: 15_000 }),
   'camp-start-anyway': async (page: Page) => expect(page.getByTestId('start')).toHaveText('Start anyway', { timeout: 15_000 }),
   'camp-return-after-win': async (page: Page) => expect(page.getByTestId('camp-result')).toContainText('won', { timeout: 15_000 }),

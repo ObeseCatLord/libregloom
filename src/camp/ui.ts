@@ -5,8 +5,9 @@
 import type { CampaignAction } from '../campaign/state';
 import { ago } from '../play/clock';
 import type { ChatLine, PlayerInfo, SessionInfo } from '../play/net';
-import { heroCrestSvg } from '../ui/crests';
-import { formatAbilityRow } from '../ui-tokens';
+import { btn, crest, h } from './dom';
+import { figureStill } from './figure';
+import { createCharacterModal } from './modal';
 import { startCheck, type CampAction } from './state';
 import type { CampView, MemberView } from './view';
 import './camp.css';
@@ -19,24 +20,7 @@ export interface CampIO {
   invites?: () => { seat: number; url: string | null }[];
 }
 
-type Child = Node | string | null | undefined | false;
-export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: Child[]): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k === 'class') el.className = String(v);
-    else if (k === 'data') for (const [d, x] of Object.entries(v as Record<string, string>)) el.dataset[d] = x;
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v as EventListener);
-    else if (k in el) (el as unknown as Record<string, unknown>)[k] = v;
-    else el.setAttribute(k, v === true ? '' : String(v));
-  }
-  el.append(...kids.filter((c): c is Node | string => c !== null && c !== undefined && c !== false));
-  return el;
-}
-const btn = (text: string, onclick: () => void, cls = 'btn', extra: Record<string, unknown> = {}) => h('button', { type: 'button', class: cls, onclick, ...extra }, text);
-const crest = (classId: string) => { const d = h('span', { class: 'crest', 'aria-hidden': 'true' }); d.innerHTML = heroCrestSvg(classId); return d; };
-const row = (text: string) => h('span', { class: 'abil-row' }, ...formatAbilityRow(text));
-const SLOT: Record<string, string> = { Head: 'Head', Body: 'Body', Legs: 'Legs', OneHand: 'One hand', TwoHand: 'Two hands', SmallItem: 'Small', QuestItem: 'Quest' };
+export { h } from './dom';
 
 // ---- the name card: a guest asks for a name before joining -----------------------------------------------------------
 
@@ -104,7 +88,7 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
   let openMember: string | null = null;
   let showing = true;
   let chatSlot: HTMLElement | null = null;
-  const draft = { hand: null as Set<number> | null, member: '' };
+  const cm = createCharacterModal({ edit: action => io.edit(action) }, () => refreshModal());
 
   const view = () => info?.camp ?? null;
   const me = () => info?.you ?? 0;
@@ -144,10 +128,32 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
     return h('div', { class: 'card-menu-wrap' }, trigger, list);
   }
 
+  /** What the last scenario left on a character, until the next one starts or the party dismisses the banner. */
+  function gains(id: string) {
+    const last = view()?.session.last;
+    if (!last || dismissedFor === JSON.stringify(last)) return null;
+    const r = last.members.find(x => x.id === id);
+    return r ? { xp: r.xp, gold: r.gold, checks: r.checks ?? 0, items: r.treasures.length } : null;
+  }
+  const plus = (n: number | undefined, what: string) => (n ? h('b', { class: 'delta', 'data-testid': `delta-${what}`, title: 'Since the scenario' }, `+${n}`) : null);
+  const stills = new Map<string, string | null>();
+  /** A still of the class's figure; cards are rebuilt often, so what has been drawn is kept. */
+  function figureImg(classId: string) {
+    const img = h('img', { class: 'cc-figure', alt: '', draggable: false, data: { figure: classId } });
+    const have = stills.get(classId);
+    if (have) img.src = have;
+    else if (!stills.has(classId)) {
+      stills.set(classId, null);
+      void figureStill(classId, 72, 90).then(url => { stills.set(classId, url); if (url) root.querySelectorAll<HTMLImageElement>(`img.cc-figure[data-figure="${CSS.escape(classId)}"]`).forEach(i => { i.src = url; }); });
+    }
+    return img;
+  }
+
   function card(m: MemberView, compact = false) {
     const seat = owned(m);
     const xp = m.nextXp ? Math.min(100, Math.round((m.xp / m.nextXp) * 100)) : 100;
     const mine = seat === me();
+    const gain = gains(m.id);
     const draggable = !m.retired && view()!.session.phase === 'camp' && (isHost() || seat === null || mine);
     const el = h('article', {
       class: `char-card${m.retired ? ' retired' : ''}${mine && seat !== null ? ' mine' : ''}${compact ? ' compact' : ''}`, draggable, tabindex: 0, role: 'button',
@@ -162,11 +168,16 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
       ondragend: () => { dragging = null; el.classList.remove('dragging'); root.classList.remove('is-dragging'); root.querySelectorAll('.drop-ok').forEach(z => z.classList.remove('drop-ok')); if (deferred) { deferred = false; paint(); } },
     },
     h('div', { class: 'cc-top' }, crest(m.classId), h('div', { class: 'cc-id' }, h('b', { class: 'cc-name' }, m.name), h('span', { class: 'cc-class' }, `${m.className} · level ${m.level}`))),
-    h('div', { class: 'cc-xp', title: `${m.xp} XP${m.nextXp ? ` of ${m.nextXp} for level ${m.level + 1}` : ''}` },
-      h('span', { class: 'bar' }, h('span', { style: `width:${xp}%` })), h('span', { class: 'num' }, m.nextXp ? `${m.xp} / ${m.nextXp} XP` : `${m.xp} XP`)),
-    h('div', { class: 'cc-stats' }, h('span', { title: 'Gold' }, `${m.gold} gold`), h('span', { title: 'Hit points' }, `${m.maxHp} HP`),
-      m.perkPoints ? h('span', { class: 'tag good', title: 'Perks to spend' }, `${m.perkPoints} perk${m.perkPoints > 1 ? 's' : ''}`) : null,
-      m.problems.length ? h('span', { class: 'tag warn', title: m.problems.join(' ') }, '!') : null),
+    h('div', { class: 'cc-body' },
+      h('div', { class: 'cc-info' },
+        h('div', { class: 'cc-xp', title: `${m.xp} XP${m.nextXp ? ` of ${m.nextXp} for level ${m.level + 1}` : ''}` },
+          h('span', { class: 'bar' }, h('span', { style: `width:${xp}%` })), h('span', { class: 'num' }, m.nextXp ? `${m.xp} / ${m.nextXp} XP` : `${m.xp} XP`), plus(gain?.xp, 'xp')),
+        h('div', { class: 'cc-stats' }, h('span', { title: 'Gold' }, `${m.gold} gold`, plus(gain?.gold, 'gold')), h('span', { title: 'Hit points' }, `${m.maxHp} HP`),
+          m.checks || gain?.checks ? h('span', { title: 'Battle goal checkmarks' }, `${m.checks} ✓`, plus(gain?.checks, 'checks')) : null,
+          gain?.items ? h('span', { title: 'Items and treasure from the scenario' }, `${m.items.length} items`, plus(gain.items, 'items')) : null,
+          m.perkPoints ? h('span', { class: 'tag good', title: 'Perks to spend' }, `${m.perkPoints} perk${m.perkPoints > 1 ? 's' : ''}`) : null,
+          m.problems.length ? h('span', { class: 'tag warn', title: m.problems.join(' ') }, '!') : null)),
+      figureImg(m.classId)),
     m.retired ? h('span', { class: 'tag' }, 'Retired') : menu(m));
     return el;
   }
@@ -316,13 +327,14 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
   // ---- the character modal --------------------------------------------------------------------------------------------
   let modal: HTMLDialogElement | null = null;
   function open(id: string) {
-    openMember = id; draft.hand = null; draft.member = '';
+    openMember = id;
     if (!modal) {
       modal = h('dialog', { class: 'camp-dialog char-modal', 'aria-label': 'Character' });
-      modal.addEventListener('close', () => { openMember = null; draft.hand = null; });
+      modal.addEventListener('close', () => { openMember = null; cm.reset(); });
       modal.addEventListener('click', e => { if (e.target === modal) modal!.close(); });
       document.body.append(modal);
     }
+    cm.reset();
     refreshModal();
     if (!modal.open) modal.showModal();
   }
@@ -330,60 +342,12 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
     const v = view();
     const m = v?.members.find(x => x.id === openMember);
     if (!modal || !v || !m) { if (modal?.open) modal.close(); return; }
-    const edit = mayEdit(m);
+    if (cm.busy()) return;
     const seat = owned(m);
-    const holder = seat === null ? 'On the bench' : `Played by ${nameOf(seat)}`;
-    const scroll = modal.querySelector<HTMLElement>('.cm-body')?.scrollTop ?? 0;
-    // Hand: a local draft until saved.
-    if (draft.member !== m.id || !draft.hand) { draft.member = m.id; draft.hand = new Set(m.cards.filter(c => c.inHand).map(c => c.id)); }
-    const hand = draft.hand!;
-    const saved = new Set(m.cards.filter(c => c.inHand).map(c => c.id));
-    const dirty = hand.size !== saved.size || [...hand].some(c => !saved.has(c));
-    const handNote = h('span', { class: hand.size === m.handSize ? 'tag good' : 'tag warn', 'data-testid': 'hand-count' }, `${hand.size} of ${m.handSize} in hand`);
-    const cardsEl = h('ul', { class: 'pool' }, ...m.cards.map(c => h('li', { class: `pool-card${hand.has(c.id) ? ' in' : ''}`, data: { card: String(c.id) } },
-      h('label', {}, edit ? h('input', { type: 'checkbox', checked: hand.has(c.id), 'aria-label': `${c.name} in hand`, onchange: (e: Event) => { if ((e.target as HTMLInputElement).checked) hand.add(c.id); else hand.delete(c.id); refreshModal(); } })
-        : h('span', { class: `pip${hand.has(c.id) ? ' on' : ''}`, 'aria-label': hand.has(c.id) ? 'in hand' : 'not in hand' }),
-      h('b', { class: 'pc-name' }, c.name), h('span', { class: 'pc-init' }, `${c.initiative}`), h('span', { class: 'pc-lvl' }, `lvl ${c.level}`)),
-      h('div', { class: 'pc-halves' }, h('div', {}, ...c.top.map(row)), h('div', {}, ...c.bottom.map(row))))));
-    const perks = h('ul', { class: 'perks' }, ...m.perks.map(p => {
-      // One control per perk: it counts its checkmarks (1/2) and ticks the next on a click, or takes the last back on shift-click
-      // (and when every box is ticked).
-      const canTick = edit && p.ticked < p.available && m.perkPoints > 0;
-      const canUntick = edit && p.ticked > 0;
-      const count = p.available > 1 ? `${p.ticked}/${p.available}` : p.ticked ? '✓' : '';
-      const control = h('button', { type: 'button', class: `box${p.ticked ? ' on' : ''}${p.ticked === p.available ? ' full' : ''}`, 'aria-label': `${p.text}, ${p.ticked} of ${p.available} checkmarks`,
-        title: canTick || canUntick ? 'Click to tick, shift-click to take one back' : '', disabled: !(canTick || canUntick),
-        onclick: (e: MouseEvent) => {
-          const untick = (e.shiftKey && canUntick) || !canTick;
-          io.edit({ type: untick ? 'untick-perk' : 'tick-perk', member: m.id, perk: p.id });
-        } }, count);
-      return h('li', { class: p.ticked ? 'ticked' : '', data: { perk: p.id } }, control, h('span', { class: 'pk-text' }, p.text, p.text === p.id ? null : h('span', { class: 'muted id' }, ` ${p.id}`)));
-    }));
-    const items = h('ul', { class: 'items' }, ...m.items.map(i => h('li', { class: i.equipped ? 'eq' : '', data: { item: i.id } },
-      h('label', {}, edit ? h('input', { type: 'checkbox', checked: i.equipped, 'aria-label': `${i.name} equipped`, onchange: (e: Event) => io.edit({ type: 'equip', member: m.id, item: i.id, on: (e.target as HTMLInputElement).checked }) })
-        : h('span', { class: `pip${i.equipped ? ' on' : ''}`, 'aria-label': i.equipped ? 'equipped' : 'not equipped' }),
-      h('b', {}, i.name), h('span', { class: 'tag' }, SLOT[i.slot] ?? i.slot), i.known ? null : h('span', { class: 'muted' }, 'id only')),
-      i.rows.length ? h('div', { class: 'it-rows' }, ...i.rows.map(row)) : null)));
-    modal.replaceChildren(h('div', { class: 'cm' },
-      h('div', { class: 'cm-head' }, crest(m.classId),
-        h('div', { class: 'cc-id' }, h('h2', {}, m.name), h('span', { class: 'cc-class' }, `${m.className} · level ${m.level} · ${m.xp}${m.nextXp ? ` / ${m.nextXp}` : ''} XP · ${m.gold} gold · ${m.maxHp} HP`)),
-        h('span', { class: 'tag' }, holder), h('span', { class: 'pa-spacer' }),
-        btn('Close', () => modal!.close(), 'btn', { 'data-testid': 'modal-close' })),
-      !edit ? h('p', { class: 'cm-note' }, view()!.session.phase !== 'camp' ? 'The party is at a table. Characters can be changed in camp.' : `Only ${seat === null ? 'the host' : `${nameOf(seat)} or the host`} can change ${m.name}.`) : null,
-      m.known ? null : h('p', { class: 'cm-note warn' }, `The class ${m.classId} is not in the host's import, so this card shows ids only.`),
-      h('div', { class: 'cm-body' },
-        h('section', { class: 'cm-col cards' }, h('h3', {}, 'Ability cards'), h('div', { class: 'cm-sub' }, handNote, edit ? btn('Save hand', () => io.edit({ type: 'set-hand', member: m.id, cards: [...hand] }), 'btn small primary', { disabled: !dirty || hand.size !== m.handSize, 'data-testid': 'save-hand' }) : null,
-          dirty ? btn('Undo', () => { draft.hand = null; refreshModal(); }, 'btn tiny') : null),
-        m.problems.length ? h('p', { class: 'cm-note warn' }, m.problems.join(' ')) : null, cardsEl),
-        h('section', { class: 'cm-col' }, h('h3', {}, 'Attack modifier deck'),
-          h('ul', { class: 'deck' }, ...m.deck.map(d => h('li', {}, h('span', { class: 'n' }, `${d.count}×`), ' ', d.label))),
-          m.deckProblems.length ? h('p', { class: 'cm-note warn' }, m.deckProblems.join(' ')) : null,
-          h('h3', {}, 'Perks'), h('p', { class: 'muted' }, `${m.perkPoints} to spend · ${m.checks} of 3 checkmarks`), perks),
-        h('section', { class: 'cm-col' }, h('h3', {}, 'Items'),
-          h('p', { class: 'muted' }, `${m.items.length} owned · ${m.items.filter(i => i.equipped).length} equipped · ${m.smallSlots} small slot${m.smallSlots === 1 ? '' : 's'}`),
-          m.itemProblems.length ? h('p', { class: 'cm-note warn' }, m.itemProblems.join(' ')) : null,
-          m.items.length ? items : h('p', { class: 'muted' }, 'No items.')))));
-    modal.querySelector<HTMLElement>('.cm-body')!.scrollTop = scroll;
+    cm.fill(modal, m, {
+      edit: mayEdit(m), holder: seat === null ? 'On the bench' : `Played by ${nameOf(seat)}`, close: () => modal!.close(),
+      note: mayEdit(m) ? null : v.session.phase !== 'camp' ? 'The party is at a table. Characters can be changed in camp.' : `Only ${seat === null ? 'the host' : `${nameOf(seat)} or the host`} can change ${m.name}.`,
+    });
   }
 
   return {

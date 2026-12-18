@@ -38,7 +38,7 @@ const gathering: CampStep[] = [
 ];
 const win: CampResult = {
   scenario: SALT, title: 'The Salt Vault', success: true, level: 1,
-  members: [{ id: V, name: 'Vessa Thornwick', xp: 12, gold: 9, treasures: [] }, { id: O, name: 'Orrin Ashgrove', xp: 10, gold: 4, treasures: [] }, { id: M, name: 'Mirelle Dunmore', xp: 11, gold: 6, treasures: [] }],
+  members: [{ id: V, name: 'Vessa Thornwick', xp: 12, gold: 9, treasures: ['14'], checks: 1 }, { id: O, name: 'Orrin Ashgrove', xp: 10, gold: 4, treasures: [] }, { id: M, name: 'Mirelle Dunmore', xp: 11, gold: 6, treasures: [] }],
 };
 const camp = (id: string, title: string, label: string, plan: CampPlan, mode: NetEvent[] = []): BenchSession =>
   session(id, 'Camp', title, label, { scenario: 'camp', camp: plan, net: { mode: 'normal', script: mode } });
@@ -60,6 +60,12 @@ export const benchStates: BenchState[] = [
   }),
   camp('camp-edit-perks-items', 'Editing perks and items', 'The lantern bearer has a perk point to spend; the host and the owner can change perks, items and the hand.', {
     view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, open: V }],
+  }),
+  camp('camp-modal-items', 'Items as an inventory', 'Orrin’s card: the paper doll with a two-handed maul, the inventory under it. Drag an item into a slot and out again.', {
+    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, open: O }],
+  }),
+  camp('camp-modal-hand', 'The hand as cards you drag', 'Orrin’s hand and the cards he owns: drag a card in or out, and rearrange the hand.', {
+    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, open: O }],
   }),
   camp('camp-everyone-ready', 'Everyone is ready', 'A scenario is chosen and every seat with a character is ready: Start is lit.', {
     view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, act: { type: 'scenario', id: SALT } }, ready(3300, 1), ready(3500, 2), ready(3700, 3), ready(3900, 0)],
