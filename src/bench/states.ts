@@ -33,6 +33,14 @@ export const benchStates: BenchState[] = [
     leadIn: 1, source: { fixture: 'zoo/hero-moves' }, monsters: 'run', ui: { actor: 'rope' },
     steps: [solo, { choose: { rope: ['hero-vault', 'hero-stride'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-stride', half: 'bottom' } }],
   }),
+  table('committed-cards', 'Your turn', 'Two cards committed, nothing played yet', 'The Ropewright\u2019s turn has begun: both chosen cards stand open at the left, each half with its own Use button.', {
+    source: { fixture: 'zoo/hero-moves' }, monsters: 'run', ui: { actor: 'rope' },
+    steps: [solo, { choose: { rope: ['hero-vault', 'hero-stride'] } }, { endTurnsUntil: 'rope' }],
+  }),
+  table('card-faces', 'Your turn', 'Card faces with areas, elements and a loss', 'Burst and Cleave are committed: look at how the card faces read, line by line.', {
+    source: { fixture: 'zoo/hero-areas' }, monsters: 'run', ui: { actor: 'rope' },
+    steps: [solo, { choose: { rope: ['hero-burst', 'hero-cleave'] } }, { endTurnsUntil: 'rope' }],
+  }),
   table('aoe-placement', 'Your turn', 'Placing an area attack', 'Burst is played: choose where it lands and which way it faces.', {
     source: { fixture: 'zoo/hero-areas' }, monsters: 'run', ui: { actor: 'rope' },
     steps: [solo, { choose: { rope: ['hero-burst', 'hero-cleave'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-burst', half: 'top' } }],

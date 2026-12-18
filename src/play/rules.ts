@@ -123,6 +123,8 @@ export interface PlayState {
   monsterTurn?: MonsterTurn;
   /** Set by a rollback during a monster turn: the engine waits for the host before acting again. */
   monsterHold?: boolean;
+  /** Set on the revision that closed a GM batch: the checkpoint the batch started from. */
+  batchFrom?: number;
 }
 
 export type PlanView = { rest: true } | { cards: CardFace[]; lead: number };
@@ -181,7 +183,9 @@ export type Action =
   | { type: 'summon'; owner: string; summon: string; hex: Hex; reason?: string }
   | { type: 'item'; hero: string; index: number; to: 'use' | 'ready' | 'spent' | 'consumed'; reason?: string }
   | { type: 'section'; section: string; reason?: string }
-  | { type: 'gm'; edit: GmEdit; reason?: string };
+  | { type: 'gm'; edit: GmEdit; reason?: string }
+  /** Closes a GM batch: the host's hand edits since revision `from`, kept as one ruling (undo takes them all back). Changes nothing itself. */
+  | { type: 'gm-batch'; from: number; summary: string[]; note?: string };
 
 /**
  * Game-master edits: anything the table may need to set by hand. Each is a
@@ -2207,6 +2211,15 @@ export function createRules(content: Content) {
         s.event += checkResult(s);
         return s;
       }
+      case 'gm-batch': {
+        need(seat === 0, 'Only the host can commit GM changes.');
+        need(Number.isSafeInteger(action.from) && action.from >= 0, 'Unknown checkpoint.');
+        need(Array.isArray(action.summary) && action.summary.length <= 200 && action.summary.every(l => typeof l === 'string' && l.length < 300), 'Summarise the changes in short lines.');
+        need(action.note === undefined || (typeof action.note === 'string' && action.note.length < 300), 'Keep the note short.');
+        s.batchFrom = action.from;
+        s.event = `GM batch, ${action.summary.length} change${action.summary.length === 1 ? '' : 's'}${action.note?.trim() ? ` (${action.note.trim()})` : ''}:\n${action.summary.map(l => `· ${l}`).join('\n')}`;
+        return s;
+      }
       case 'note':
         need(action.text.trim().length > 0 && action.text.length < 400, 'Write a short note.');
         s.event = `${actor}: ${action.text.trim()}`;
@@ -2249,6 +2262,7 @@ export function createRules(content: Content) {
       if (!known || command.revision < (state.branchStart ?? 0) || known.round !== state.round || known.phase !== state.phase) throw Error('The table has advanced. Try again.');
     } else if (command.revision !== revision) throw Error('The table has advanced. Try again.');
     const out = act(state, seat, action);
+    if (action.type !== 'gm-batch') delete out.batchFrom;
     // Any change during selection (a correction that exhausts the last
     // unready character, say) may leave everyone standing ready.
     if (action.type !== 'plan') out.event = (out.event ?? '') + settleSelect(out) + checkResult(out);
@@ -2406,7 +2420,9 @@ export function createRules(content: Content) {
       uses: Object.fromEntries(s.heroes.map(h => [h.id, h.uses ?? {}])),
       initiatives: s.initiatives ?? {},
       monsters: monstersView(s),
-      log: history.map((h, i) => ({ revision: i, text: h.event ?? '', active: active.has(i) })),
+      log: history.map((h, i) => ({ revision: i, text: h.event ?? '', active: active.has(i),
+        ...(h.batchFrom !== undefined ? { batchFrom: h.batchFrom } : {}),
+        ...(history.some((b, r) => b.batchFrom !== undefined && b.batchFrom < i && i < r && active.has(r)) ? { grouped: true } : {}) })),
     };
   }
 

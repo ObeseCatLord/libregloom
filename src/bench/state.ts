@@ -15,7 +15,7 @@ export const BENCH_SCHEMA = 1;
 
 /** Interface flags a state may set once the table has drawn: which panel is open, who is picked, the camera. */
 export interface BenchUi {
-  drawer?: 'monsters-panel' | 'party-panel' | 'history-panel';
+  drawer?: 'monsters-panel' | 'party-panel' | 'history-panel' | 'table-panel';
   /** A figure to select in the inspector. */
   inspect?: string;
   /** The figure whose reach and targets show. */

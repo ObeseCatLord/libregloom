@@ -105,7 +105,7 @@ async function heroTurn(s: Seat, attackValue?: number) {
   const [a, b] = (me.plan as { cards: { name: string }[] }).cards;
   await step(s.page, s.page.getByRole('button', { name: `Use top of ${a.name}` }));
   await step(s.page, s.page.getByRole('button', { name: `Use bottom of ${b.name}` }));
-  await expect(s.page.locator('#turn')).toContainText('Both halves played');
+  await expect(s.page.locator('#decision')).toContainText('Both halves played');
   v = (await viewOf(s.page))!;
   const hero = v.figures.find(f => f.id === me.id)!;
   const monsters = v.figures.filter(f => f.kind === 'monster');
@@ -228,7 +228,7 @@ test('Hidden Tumor plays two rounds with a door reveal, a conditioned attack and
     const [a, b] = (me.plan as { cards: { name: string }[] }).cards;
     await step(s.page, s.page.getByRole('button', { name: `Use top of ${a.name}` }));
     await step(s.page, s.page.getByRole('button', { name: `Use bottom of ${b.name}` }));
-    await expect(s.page.locator('#turn')).toContainText('Both halves played');
+    await expect(s.page.locator('#decision')).toContainText('Both halves played');
     if (!poisoned) {
       const hero = v.figures.find(f => f.id === me.id)!;
       const zealot = v.figures.filter(f => f.classId === 'ZealotID').sort((x, y) => x.standee - y.standee)[0];
@@ -237,7 +237,7 @@ test('Hidden Tumor plays two rounds with a door reveal, a conditioned attack and
       await clickHex(s.page, zealot.hex);
       await s.page.getByLabel('Add poison').check();
       await s.page.getByRole('button', { name: `Attack ${zealot.label}` }).click();
-      await expect(s.page.locator('#turn .draw')).toContainText(`attacks ${zealot.label}`);
+      await expect(s.page.locator('#decision .d-detail')).toContainText(`attacks ${zealot.label}`);
       const after = (await settled(seats)).figures.find(f => f.id === zealot.id);
       const draw = (await viewOf(page))!.lastDraw!;
       if (after && !/\bnull\b/.test(draw.chosen)) expect(after.conditions).toContain('poison');

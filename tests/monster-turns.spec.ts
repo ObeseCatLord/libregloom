@@ -92,7 +92,7 @@ test('a tie waits for the table: click a gold hex, mid-turn the route and target
   const after = (await viewOf(page))!;
   const moveRevision = after.log.find(l => /Gravel Hound 1 moves 1 hex/.test(l.text))!.revision;
   await submit(page, { type: 'rollback', to: moveRevision - 1 });
-  await expect(page.locator('.monster-hold')).toContainText('paused after a rollback');
+  await expect(page.locator('#decision')).toContainText('paused after a rollback');
   await page.waitForTimeout(3500);
   expect((await viewOf(page))!.log.some(l => l.active && /Gravel Hound 1 moves 1 hex/.test(l.text))).toBe(false);
   await page.getByRole('button', { name: 'Resume monsters' }).click();
@@ -106,6 +106,7 @@ test('step mode runs one figure per click, and monsters by hand leave the old co
   await page.getByRole('button', { name: 'Next figure' }).click();
   for (let guard = 0; guard < 6 && (await viewOf(page))!.monsters.turn?.pending; guard++) await choose(page);
   await expect.poll(async () => (await viewOf(page))!.monsters.turn?.done.length ?? 0).toBe(1);
+  await page.locator('[data-drawer="table-panel"]').click();
   await page.getByLabel('Monster turns').selectOption('off');
   await expect(page.locator('.standees')).toBeVisible();
   await expect(page.getByRole('button', { name: /^End Gravel Hound turn$/ })).toBeVisible();

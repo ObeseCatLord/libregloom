@@ -50,7 +50,7 @@ test('one tab plays a round for three characters without thinking about seats', 
     if (c.kind === 'hero') {
       const me = v.heroes.find(h => h.id === c.id)!;
       await expect(page.locator('#you h2')).toContainText(me.name);
-      await expect(page.locator('#turn h2')).toContainText(me.name);
+      await expect(page.locator('#decision')).toContainText(me.name);
       const [a, b] = (me.plan as { cards: { name: string }[] }).cards;
       for (const control of [page.getByRole('button', { name: `Use top of ${a.name}` }), page.getByRole('button', { name: `Use bottom of ${b.name}` })]) {
         const rev = (await viewOf(page))!.revision;

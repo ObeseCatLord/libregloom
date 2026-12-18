@@ -47,7 +47,7 @@ test('a move: the table lights the legal hexes, shows the path of the one picked
   const panel = page.locator('.hero-step');
   await expect(panel).toBeVisible();
   await expect(panel).toContainText('bottom of Stride');
-  await expect(panel).toContainText('Move 4: click a green hex');
+  await expect(page.locator('#decision')).toContainText('Move 4: click a green hex');
   const v = (await viewOf(page))!;
   const choice = v.hero!.choice as Extract<NonNullable<NonNullable<PlayView['hero']>['choice']>, { kind: 'move' }>;
   expect(choice.hexes.length).toBeGreaterThan(5);
@@ -55,7 +55,7 @@ test('a move: the table lights the legal hexes, shows the path of the one picked
   const dist = (a: Hex, b: Hex) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs(a.q + a.r - b.q - b.r));
   const far = choice.hexes.filter(o => o.cost >= 2).sort((a, b) => Math.min(...v.figures.map(f => dist(b.hex, f.hex))) - Math.min(...v.figures.map(f => dist(a.hex, f.hex))))[0];
   await clickHex(page, far.hex);
-  await expect(panel).toContainText(`Path of ${far.path.length - 1}`);
+  await expect(page.locator('#decision')).toContainText(`Path of ${far.path.length - 1}`);
   await page.waitForFunction(() => document.querySelector('#stage')?.getAttribute('data-ready') === 'ready');
   await shot(page, 'hero-move-choice');
   await page.getByRole('button', { name: 'Confirm move', exact: true }).click();
@@ -72,15 +72,15 @@ test('an area: placed on the board, turned with Rotate, and every enemy under it
   await toRope(page, 'zoo/hero-areas', ['hero-cleave', 'hero-burst']);
   await page.getByRole('button', { name: 'Use top of Cleave' }).click();
   const panel = page.locator('.hero-step');
-  await expect(panel).toContainText('Turn the area to face your targets');
+  await expect(page.locator('#decision')).toContainText('Turn the area to face your targets');
   await page.waitForFunction(() => document.querySelector('#stage')?.getAttribute('data-ready') === 'ready');
   await shot(page, 'hero-area-placement');
   const rotate = page.getByRole('button', { name: 'Rotate the area' });
   if (await rotate.isEnabled()) await rotate.click();
-  await expect(panel.getByRole('button', { name: /^Attack \d enem/ })).toBeEnabled();
-  await panel.getByRole('button', { name: /^Attack \d enem/ }).click();
+  await expect(page.locator('#decision').getByRole('button', { name: /^Attack \d enem/ })).toBeEnabled();
+  await page.locator('#decision').getByRole('button', { name: /^Attack \d enem/ }).click();
   await expect(page.locator('#game-log')).toContainText('attacks Gravel Hound');
-  await expect(page.locator('#turn .draw')).toContainText('attacks Gravel Hound');
+  await expect(page.locator('#decision .d-detail')).toContainText('attacks Gravel Hound');
   await page.waitForFunction(() => document.querySelector('#stage')?.getAttribute('data-ready') === 'ready');
   await shot(page, 'hero-attack-done');
   expect(errors).toEqual([]);

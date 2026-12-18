@@ -64,3 +64,104 @@ test.describe('the second flight fixes', () => {
     expect(label).toMatch(new RegExp(`^${head}(\\+dirty)?$`));
   });
 });
+
+test.describe('GM batch', () => {
+  test.use({ viewport: { width: 1440, height: 800 } });
+  async function moveInGm(page: Page, figure: string, to: Hex) {
+    const v = (await viewOf(page))!;
+    const f = v.figures.find(x => x.id === figure)!;
+    const from = await page.evaluate(h => (window as unknown as { playScene: SceneHook }).playScene.screenOf(h), f.hex);
+    await page.mouse.click(from.x, from.y - 10);
+    const target = await page.evaluate(h => (window as unknown as { playScene: SceneHook }).playScene.screenOf(h), to);
+    await page.mouse.click(target.x, target.y);
+  }
+  test('entering GM mode marks a checkpoint; leaving opens a summary; commit is one undo; discard goes back', async ({ page }) => {
+    await page.goto('/play.html#bench=cards-three-heroes');
+    await ready(page);
+    await page.waitForTimeout(1800);
+    const start = (await viewOf(page))!;
+    const hound = start.figures.find(f => f.kind === 'monster')!;
+    await page.locator('#gm-toggle').click();
+    // Far from where it stands, on revealed floor with nobody on it.
+    const free = start.figures.filter(f => f.alive).map(f => `${f.hex.q},${f.hex.r}`);
+    const target = [{ q: hound.hex.q + 1, r: hound.hex.r }, { q: hound.hex.q, r: hound.hex.r + 1 }, { q: hound.hex.q - 1, r: hound.hex.r + 1 }, { q: hound.hex.q + 1, r: hound.hex.r - 1 }].find(h => !free.includes(`${h.q},${h.r}`))!;
+    await moveInGm(page, hound.id, target);
+    await expect.poll(async () => (await viewOf(page))!.revision).toBeGreaterThan(start.revision);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { playScene: { batchGhostIds(): string[] } }).playScene.batchGhostIds())).toEqual([hound.id]);
+    await shot(page, '9-gm-ghost');
+    // Leave: the summary opens in the bar, nothing is committed yet.
+    await page.locator('#gm-toggle').click();
+    await expect(page.locator('#decision')).toContainText('GM changes: 1');
+    await expect(page.locator('.batch-summary li')).toHaveText([new RegExp(`^${hound.name}: \\(${hound.hex.q}, ${hound.hex.r}\\) → \\(${target.q}, ${target.r}\\), 1 hex$`)]);
+    await page.locator('#decision .d-reason input').fill('moved by hand');
+    await shot(page, '9-gm-batch-summary');
+    await page.getByRole('button', { name: 'Commit changes' }).click();
+    await expect(page.locator('#gm-toggle')).toHaveAttribute('aria-pressed', 'false');
+    const committed = (await viewOf(page))!;
+    expect(committed.log.at(-1)!.batchFrom).toBe(start.revision);
+    await page.locator('[data-drawer="history-panel"]').click();
+    await expect(page.locator('#game-log li.batch')).toContainText('GM batch, 1 change (moved by hand)');
+    await page.getByRole('button', { name: 'Undo last' }).click();
+    const undone = (await viewOf(page))!;
+    expect(undone.figures.find(f => f.id === hound.id)!.hex).toEqual(hound.hex);
+  });
+
+  test('discard puts the table back as it was at the checkpoint', async ({ page }) => {
+    await page.goto('/play.html#bench=cards-three-heroes');
+    await ready(page);
+    await page.waitForTimeout(1800);
+    const start = (await viewOf(page))!;
+    const hound = start.figures.find(f => f.kind === 'monster')!;
+    const taken = start.figures.filter(f => f.alive).map(f => `${f.hex.q},${f.hex.r}`);
+    const target = [{ q: hound.hex.q + 1, r: hound.hex.r }, { q: hound.hex.q, r: hound.hex.r + 1 }, { q: hound.hex.q - 1, r: hound.hex.r + 1 }, { q: hound.hex.q + 1, r: hound.hex.r - 1 }].find(h => !taken.includes(`${h.q},${h.r}`))!;
+    await page.locator('#gm-toggle').click();
+    await moveInGm(page, hound.id, target);
+    await expect.poll(async () => (await viewOf(page))!.figures.find(f => f.id === hound.id)!.hex).toEqual(target);
+    await page.locator('#gm-toggle').click();
+    await page.getByRole('button', { name: 'Discard' }).click();
+    await expect.poll(async () => (await viewOf(page))!.figures.find(f => f.id === hound.id)!.hex).toEqual(hound.hex);
+    await expect(page.locator('#gm-toggle')).toHaveAttribute('aria-pressed', 'false');
+  });
+});
+
+test.describe('the decision bar contract', () => {
+  test.use({ viewport: { width: 1440, height: 800 } });
+  const confirmish = /confirm|cancel|skip|done|end .*turn|ready|commit|discard|attack \d|accept|dismiss|keep|lose it|stop here|next figure|resume|use top|use bottom/i;
+  /** Every visible button that looks like a confirmation and is not in the bar; and every primary button outside it. */
+  const strays = (page: Page) => page.evaluate(src => {
+    const re = new RegExp(src, 'i');
+    const bad: string[] = [];
+    for (const b of Array.from(document.querySelectorAll('button'))) {
+      const r = b.getBoundingClientRect();
+      if (!r.width || !r.height || getComputedStyle(b).visibility === 'hidden') continue;
+      if (b.closest('#decision, #zoo-panel, .basics, dialog, #lobby, #bench-pop, .bench-pop, #bench-toggle, .committed-cards')) continue;
+      const name = `${b.getAttribute('aria-label') ?? ''} ${b.textContent ?? ''}`.trim();
+      if (re.test(name) || b.classList.contains('primary')) bad.push(name);
+    }
+    return bad;
+  }, confirmish.source);
+  for (const id of ['cards-three-heroes', 'monster-tie', 'half-played-move', 'push-choice', 'aoe-placement', 'long-rest', 'resolve-by-hand', 'committed-cards', 'exhausted-hero']) {
+    test(`${id}: nothing outside the bar asks for a confirmation`, async ({ page }) => {
+      await page.goto(`/play.html#bench=${id}`);
+      await ready(page);
+      await page.waitForTimeout(600);
+      await expect(page.locator('#decision button.decide').first()).toBeVisible();
+      expect(await strays(page)).toEqual([]);
+      // The bar sits at the bottom centre.
+      const box = (await page.locator('#decision').boundingBox())!;
+      expect(Math.abs(box.x + box.width / 2 - 720)).toBeLessThan(40);
+      expect(box.y + box.height).toBeGreaterThan(700);
+    });
+  }
+  test('a hero step puts Confirm move in the bar and nowhere else', async ({ page }) => {
+    await page.goto('/play.html#bench=half-played-move');
+    await ready(page);
+    await expect.poll(async () => (await viewOf(page))!.hero?.choice?.kind).toBe('move');
+    const choice = (await viewOf(page))!.hero!.choice as unknown as { hexes: { hex: Hex }[] };
+    const at = await page.evaluate(h => (window as unknown as { playScene: SceneHook }).playScene.screenOf(h), choice.hexes[3].hex);
+    await page.mouse.click(at.x, at.y);
+    await expect(page.locator('#decision').getByRole('button', { name: 'Confirm move' })).toBeVisible();
+    expect(await strays(page)).toEqual([]);
+    await expect(page.getByRole('button', { name: 'Confirm move' })).toHaveCount(1);
+  });
+});

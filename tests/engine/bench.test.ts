@@ -42,6 +42,8 @@ test('bundled states have unique ids, a theme from the lists and a one-line labe
 const moments: Record<string, (s: PlayState, v: ReturnType<ReturnType<typeof fixtureTable>['rules']['view']>) => void> = {
   'cards-three-heroes': (s, v) => { assert.equal(s.phase, 'select'); assert.deepEqual(v.controls, ['rope', 'scribe', 'monk']); assert.ok(s.heroes.every(h => !h.plan)); },
   'half-played-move': (s, v) => { assert.equal(v.current?.kind, 'hero'); assert.equal(v.hero?.choice?.kind, 'move'); },
+  'committed-cards': (_s, v) => { assert.equal(v.current?.kind, 'hero'); assert.ok(v.heroes.find(h => h.id === 'rope')!.plan && 'cards' in v.heroes.find(h => h.id === 'rope')!.plan!); assert.equal(v.hero?.choice ?? null, null); },
+  'card-faces': (_s, v) => { assert.equal(v.current?.kind, 'hero'); assert.equal(v.heroes.find(h => h.id === 'rope')!.used.length, 0); },
   'aoe-placement': (_s, v) => { const c = v.hero?.choice; assert.equal(c?.kind, 'attack'); assert.ok(c.kind === 'attack' && c.area); },
   'push-choice': (_s, v) => assert.equal(v.hero?.choice?.kind, 'force'),
   'monster-tie': (_s, v) => { assert.equal(v.current?.kind, 'monster'); assert.equal(v.monsters.turn?.pending?.kind, 'destination'); },
@@ -415,6 +417,16 @@ test('the second flight re-asks the first flight\'s meh and bad moments over bun
     assert.ok(second.entries.some(e => e.state === id), `${id} is asked again`);
   }
   assert.equal(new Set(second.entries.map(e => e.state)).size, second.entries.length);
+});
+
+test('the third flight asks the bad and meh moments again over the new layout', () => {
+  const third = bundledFlights.find(f => f.id === 'third-flight')!;
+  assert.ok(third.entries.length >= 8 && third.entries.length <= 12);
+  for (const e of third.entries) assert.ok(benchStates.some(s => s.id === e.state), `${e.state} is a bundled state`);
+  for (const id of ['push-choice', 'monster-tie', 'resolve-by-hand', 'exhausted-hero', 'host-drops', 'expired-invite', 'cards-three-heroes', 'committed-cards', 'card-faces']) {
+    assert.ok(third.entries.some(e => e.state === id), `${id} is in the flight`);
+  }
+  assert.equal(new Set(third.entries.map(e => e.state)).size, third.entries.length);
 });
 
 test('the lost-connection clock reads in seconds, then minutes', () => {

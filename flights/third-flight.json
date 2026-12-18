@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "third-flight",
+  "title": "The third flight",
+  "intro": "Ten moments about the round-three changes: one decision bar at the bottom centre for every confirm, a table laid out like the digital game (hand down the left, initiative across the top, elements on the right, stats as popups), and physical-looking cards. The moments you voted bad or meh last time are asked again, phrased around what changed.",
+  "entries": [
+    { "state": "cards-three-heroes", "question": "The whole table in the new layout: hand as a list on the left, initiative across the top, elements down the right, the decision bar at the bottom. Does anything you need feel hidden, or does anything shout that should not? Hover a card in the hand to enlarge it, and a figure to see its stats." },
+    { "state": "committed-cards", "question": "Both chosen cards stand open, larger. Is it clear which half does what, which card leads, and where the Use buttons are? Look at the card faces: do the icons and numbers read without the card text?" },
+    { "state": "card-faces", "question": "Close look at the card faces. Do the initiative badge, the lines with icons, the crossed-out elements and the loss and persistent marks read at a glance? Name any icon you could not read." },
+    { "state": "half-played-move", "question": "A half is played and a move is waiting. Click a green hex: are the path and the see-through figure clear, and is the one decision bar the only place you confirm?" },
+    { "state": "push-choice", "question": "Asked again: the attack plays, then the hound can be pushed. Is it clear what you are choosing, and do the board marks and the bar buttons agree?" },
+    { "state": "monster-tie", "question": "Asked again: the tie now shows each option as a bar button and as a lit hex on the board. Hover one to see the link. Are both options really lit, and is it clear what each does?" },
+    { "state": "resolve-by-hand", "question": "The engine hands a line to you. Open GM mode, move or change something, then leave GM mode: the summary lists what changed in plain words. Does Commit changes versus Discard make sense, and does the log show the batch as one entry you can undo at once?" },
+    { "state": "exhausted-hero", "question": "Asked again, after a fix to what happens when a hero falls: the exhausted hero's turn now passes on at once, the party panel says so, and the tab stays clickable. Walk it like a player: does anything still look wrong or stuck?" },
+    { "state": "expired-invite", "question": "The dialog now offers Back to the main menu and Host your own game. Is that the right pair, and does the second one start what you expect?" },
+    { "state": "host-drops", "question": "The host drops for a few seconds. The guest should see Lost the host, reconnecting, a count of how long ago, and the retries. Does that tell you what is happening, and does the table recover on its own?" }
+  ]
+}
