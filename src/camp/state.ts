@@ -44,11 +44,13 @@ export type CampAction =
   /** The host starts the table; `anyway` when not everyone is ready. */
   | { type: 'start'; anyway?: boolean }
   /** The table is over: back to camp with these results. */
-  | { type: 'return'; result: CampResult }
+  | { type: 'return'; result?: CampResult }
   /** A change to a character, applied to the campaign (perks, hand, items, a new recruit). Checked by the host glue, not here. */
   | { type: 'edit'; action: unknown; member?: string };
 export interface CampCommand { id: string; seat: number; action: CampAction }
-export interface CampSave { version: typeof CAMP_VERSION; base: CampSession; commands: CampCommand[] }
+/** How a camp was made: `bundled` runs on the invented party and the bundled encounters; otherwise the edition's private import. */
+export interface CampMeta { bundled?: boolean; edition: string }
+export interface CampSave { version: typeof CAMP_VERSION; base: CampSession; commands: CampCommand[]; meta?: CampMeta }
 
 /** What the reducer needs to know about the campaign: the characters that can be assigned. */
 export interface CampContext { members: string[]; /** Display names by character id and scenario id, for the log lines. */ names?: Record<string, string> }
@@ -138,8 +140,8 @@ export function applySession(s: CampSession, seat: number, action: CampAction, c
     case 'return': {
       if (s.phase !== 'table') fail('The party is already in camp.');
       return {
-        session: { ...s, phase: 'camp', table: null, scenario: null, ready: {}, last: action.result },
-        event: `${action.result.success ? 'Won' : 'Lost'} ${action.result.title}. Back at camp.`,
+        session: { ...s, phase: 'camp', table: null, scenario: null, ready: {}, last: action.result ?? null },
+        event: action.result ? `${action.result.success ? 'Won' : 'Lost'} ${action.result.title}. Back at camp.` : 'The party is back at camp.',
       };
     }
     case 'edit': return { session: s, event: '' };
@@ -168,4 +170,5 @@ export function readSave(raw: string | null): CampSave | null {
 
 export const campKey = (room: string) => `libregloom-camp:${room}`;
 export const chatKey = (room: string) => `libregloom-camp-chat:${room}`;
-export const nameKey = (room: string) => `libregloom-camp-name:${room}`;
+/** The name a seat gave, kept in this browser so a reload goes straight back into camp. */
+export const nameKey = (room: string, seat: number) => `libregloom-camp-name:${room}:${seat}`;

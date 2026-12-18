@@ -24,6 +24,8 @@ export interface CampView {
   campaign: string; ruleset: string; edition: string;
   session: CampSession;
   members: MemberView[];
+  /** The classes a new character can be, for the recruit card. */
+  classes: { id: string; name: string; handSize: number }[];
   scenarios: ScenarioLine[];
   /** What this import cannot give the camp, said plainly. */
   limits: string[];
@@ -77,6 +79,7 @@ export function campView(state: CampaignState, rules: CampaignRules, session: Ca
   return {
     revision, campaign: state.name, ruleset: rules.ruleset, edition: extra.edition, session,
     members: state.members.map(m => memberView(m, rules)),
+    classes: [...rules.classes.values()].filter(c => !state.unlockedClasses || !c.locked || state.unlockedClasses.includes(c.id)).map(c => ({ id: c.id, name: c.name, handSize: c.handSize })),
     scenarios: scenarioLines(state, rules),
     limits: extra.limits ?? [],
     flowchart: false,

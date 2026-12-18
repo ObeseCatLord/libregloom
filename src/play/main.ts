@@ -19,6 +19,7 @@ import { formatAbilityRow } from '../ui-tokens';
 import { findFixture, fixtureName, saveFixture, savedFixtures, zooDeck } from '../debug/zoo';
 import { fixtureContent, fixtureJournal, toFixture } from '../engine/table';
 import { saveMoment } from '../bench/moment';
+import { campSaveOf, hostCamp, joinCamp, type PageHooks } from '../camp/page';
 import type { OpenBench } from '../bench/runtime';
 import type { Content } from './content';
 import type { PlayState } from './rules';
@@ -164,8 +165,37 @@ let hosted: { content: Content; history: PlayState[]; rules: Rules } | null = nu
 
 const params = new URLSearchParams(location.hash.slice(1));
 const fixtureParam = new URLSearchParams(location.search).get('fixture');
+/** What the camp (src/camp) needs from this page: to draw the table's view, and to learn that a table opened or closed. */
+const campHooks: PageHooks = {
+  render: (v, message, ended) => render(v, message, ended),
+  host(handle) {
+    isHost = true;
+    if (!handle || !handle.table) { hostSubmit = null; hosted = null; return; }
+    hostCode = handle.code;
+    const table = handle.table;
+    hosted = { content: table.content, history: table.history, rules: table.rules };
+    hostSubmit = action => handle.submit(action);
+    submit = action => { handle.submit(action); };
+    hostError = handle.error;
+    mountMomentTools();
+    Object.assign(window, { playHost: { journal: () => table.journal } });
+  },
+  guest(link) {
+    guestLink = link;
+    submit = action => { if (!link.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
+  },
+  identity(identity) { hostIdentity = identity; if (view) show(view); },
+  presence(away) {
+    for (const seat of away) if (!awaySince.has(seat)) awaySince.set(seat, Date.now() - heartbeat.lostMs);
+    for (const seat of [...awaySince.keys()]) if (!away.includes(seat)) awaySince.delete(seat);
+    awaySeats = away; if (view) show(view);
+  },
+  edition(e) { hostEdition = e; if (e !== edition) get = browserFetch(importBase(e)); },
+};
 if (params.get('bench')) void bootBench(params.get('bench')!);
+else if (params.get('host') && campSaveOf(params.get('host')!)) void hostCamp(params.get('host')!, campHooks).catch(error => endFlow('The camp did not open', (error as Error).message, [leaveAction()]));
 else if (params.get('host')) void bootHost(params.get('host')!);
+else if (params.get('seat') && params.get('camp')) void joinCamp(params.get('seat')!, campHooks).catch(error => endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link.`, [leaveAction()]));
 else if (params.get('seat')) bootGuest(params.get('seat')!);
 else if (fixtureParam) fixtureLobby(fixtureParam);
 else void lobby();

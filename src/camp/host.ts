@@ -7,13 +7,15 @@ import { equipProblems } from '../campaign/rules';
 import { step, replayCampaign, type CampaignAction, type CampaignJournal, type Revision } from '../campaign/state';
 import type { CampHooks, TableParts } from '../play/net';
 import { playKey } from '../play/net';
-import type { Action, Journal, PlayState, PlayView } from '../play/rules';
+import type { Content } from '../play/content';
+import type { Action, Journal, PlayState, PlayView, Rules } from '../play/rules';
 import { outcomeResult, type TableOutcome } from './result';
 import { applySession, campKey, newSession, readSave, replaySession, type CampAction, type CampResult, type CampSave, type CampSession } from './state';
 import { planOf, type StartPlan } from './table';
 import { campView, type CampView } from './view';
 
-export type Table = TableParts<Action, PlayState, PlayView>;
+/** A table the host runs, with the content and engine behind it (the page keeps them to save a moment). */
+export type Table = TableParts<Action, PlayState, PlayView> & { content: Content; rules: Rules };
 export interface CampDeps {
   room: string;
   edition: string;

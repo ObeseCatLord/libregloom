@@ -49,5 +49,5 @@ const build = (() => { try { return execSync('git rev-parse --short HEAD', { std
 export default defineConfig({
   define: { __LIBREGLOOM_BUILD__: JSON.stringify(build) },
   plugins: [privateImport()],
-  build: { rollupOptions: { input: { table: 'index.html', audition: 'audition.html', campaign: 'campaign.html', zoo: 'zoo.html', party: 'party.html', play: 'play.html', bench: 'bench.html' } } },
+  build: { rollupOptions: { input: { table: 'index.html', audition: 'audition.html', campaign: 'campaign.html', zoo: 'zoo.html', party: 'party.html', play: 'play.html', bench: 'bench.html', camp: 'camp.html' } } },
 });

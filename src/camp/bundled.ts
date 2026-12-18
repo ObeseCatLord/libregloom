@@ -98,13 +98,13 @@ export function bundledTable(plan: StartPlan, seed: number): { table: Table; mem
   const fixture = bundledFixture(plan.scenario);
   if (!fixture) throw Error(`No bundled encounter named ${plan.scenario}.`);
   const { journal, members } = fixtureBundle(plan, fixture, seed);
-  const { rules } = fixtureTable(fixture, zooDeck);
+  const { rules, content } = fixtureTable(fixture, zooDeck);
   const history = rules.replay(journal);
-  return { table: { game: { seats: MAX_SEATS, apply: rules.apply, view: rules.view }, history, journal }, members };
+  return { table: { game: { seats: MAX_SEATS, apply: rules.apply, view: rules.view }, history, journal, content, rules }, members };
 }
 export function bundledReopen(journal: import('../play/rules').Journal): Table {
   const fixture = journal.setup.fixture;
   if (!fixture) throw Error('This table is not a bundled encounter.');
-  const { rules } = fixtureTable(fixture, zooDeck);
-  return { game: { seats: MAX_SEATS, apply: rules.apply, view: rules.view }, history: rules.replay(journal), journal };
+  const { rules, content } = fixtureTable(fixture, zooDeck);
+  return { game: { seats: MAX_SEATS, apply: rules.apply, view: rules.view }, history: rules.replay(journal), journal, content, rules };
 }
