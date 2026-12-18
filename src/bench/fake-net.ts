@@ -6,6 +6,7 @@
 //   drop     half of the messages are lost
 //   refuse   the host closes every link and turns new connections away
 //   vanish   messages go nowhere and nobody is told (a peer that fell off the network)
+//   down     the host is gone: every link closes and nobody answers, with no complaint from the network, until it is back
 // No DOM beyond timers; the page's overlay and the tests both drive it through `setMode`.
 import type { Connect, Link } from '../link';
 import type { RemoteOptions } from '../remote-link';
@@ -52,11 +53,11 @@ export function fakeNet(initial: NetMode = 'normal', opts: { random?: () => numb
   /** Carries a packet across, as the current mode says. */
   function carry(pair: Pair, to: 'host' | 'guest', packet: unknown) {
     stats.sent++;
-    if (pair.dead || mode === 'vanish' || mode === 'refuse' || (mode === 'drop' && random() < 0.5)) { stats.lost++; return; }
+    if (pair.dead || mode === 'vanish' || mode === 'refuse' || mode === 'down' || (mode === 'drop' && random() < 0.5)) { stats.lost++; return; }
     // The packet is copied as a real wire would, so neither side can reach into the other's objects.
     const copy = JSON.parse(JSON.stringify(packet));
     later(() => {
-      if (pair.dead || mode === 'vanish' || mode === 'refuse') { stats.lost++; return; }
+      if (pair.dead || mode === 'vanish' || mode === 'refuse' || mode === 'down') { stats.lost++; return; }
       stats.delivered++;
       pair[to].callbacks.receive(copy);
     }, delay());
@@ -76,7 +77,7 @@ export function fakeNet(initial: NetMode = 'normal', opts: { random?: () => numb
     const g = guests.get(guestId);
     const host = hosts.get(room);
     if (!g || g.stopped || g.pair) return;
-    if (!host || mode === 'refuse' || mode === 'vanish') {
+    if (!host || mode === 'refuse' || mode === 'vanish' || mode === 'down') {
       // Nobody answers (no such table, a host that refuses, or one that has gone): try again shortly, as discovery does.
       if (mode === 'refuse') g.side.options?.onError('The host refused the connection.');
       g.retry = setTimeout(() => connect(room, guestId), 1500);
@@ -120,7 +121,7 @@ export function fakeNet(initial: NetMode = 'normal', opts: { random?: () => numb
       if (next === mode) return;
       mode = next;
       // A host that refuses closes what it has: both sides are told, and the guests go back to knocking.
-      if (next === 'refuse') for (const p of [...pairs]) kill(p, true);
+      if (next === 'refuse' || next === 'down') for (const p of [...pairs]) kill(p, true);
       for (const l of listeners) l(next);
     },
     onMode(listener) { listeners.add(listener); return () => listeners.delete(listener); },

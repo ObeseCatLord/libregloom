@@ -236,7 +236,8 @@ test.describe('flows that end', () => {
     expect(Math.abs(box.x + box.width / 2 - 720)).toBeLessThan(4);
     expect(Math.abs(box.y + box.height / 2 - 450)).toBeLessThan(40);
     await expect(page.locator('#message')).toBeHidden();
-    await expect(dialog.getByRole('button', { name: 'Reset this moment' })).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Back to the main menu' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Host your own game' })).toBeFocused();
     await shot(page, '6-expired-invite-dialog');
     // Escape does not dismiss it: the flow is over.
     await page.keyboard.press('Escape');

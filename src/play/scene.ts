@@ -361,6 +361,8 @@ export class PlayScene {
 
   /** Tells the scene a figure is about to walk this path (its first hex is where it stands now), so the walk follows it. */
   hintPath(id: string, path: Hex[]) { if (path.length > 1) this.pathHints.set(id, path); }
+  /** Where a hex is on the table, in world units (for tests). */
+  hexWorld(hex: Hex) { return hexToWorld(hex); }
   /** Whether any figure is walking or anything is rising in (for tests). */
   moving() { return this.walks.size > 0 || this.anims.size > 0; }
 

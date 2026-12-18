@@ -87,8 +87,8 @@ export interface BenchTable extends BenchBase {
   ui?: BenchUi;
 }
 
-export type NetMode = 'normal' | 'slow' | 'drop' | 'refuse' | 'vanish';
-export const NET_MODES: NetMode[] = ['normal', 'slow', 'drop', 'refuse', 'vanish'];
+export type NetMode = 'normal' | 'slow' | 'drop' | 'refuse' | 'vanish' | 'down';
+export const NET_MODES: NetMode[] = ['normal', 'slow', 'drop', 'refuse', 'vanish', 'down'];
 /** A scripted change of the network mode, `at` milliseconds after the state opens. */
 export interface NetEvent { at: number; mode: NetMode }
 

@@ -59,3 +59,35 @@ test('a healthy seat is never marked away or lost', async () => {
     guest.close(); host.close(); net.close(); Object.assign(heartbeat, saved); useTransport(wire);
   }
 });
+
+for (const mode of ['down', 'refuse'] as const) {
+  test(`a guest that loses the host says so, counts its retries, and never calls it "refused" (host ${mode})`, async () => {
+    const saved = { ...heartbeat }, wire = { ...transport };
+    Object.assign(heartbeat, { pingMs: 20, lostMs: 150, retryMs: 120 });
+    const net = fakeNet('normal', { random: () => 0.5, slowMs: 20 });
+    useTransport({ local: net.local, remote: net.remote });
+    // An online table (the fake network's remote side is the one that complains about refusals).
+    const code = tableCode(true);
+    const host = hostTable(code, game, [0], { seed: 1, commands: [] }, () => {});
+    const messages: (string | undefined)[] = [];
+    const guest = joinTable(seatInvite(code, 1, 'benchhost'), (view, message) => messages.push(message ?? (view ? '' : undefined)));
+    try {
+      await sleep(300);
+      assert.equal(guest.retries(), null, 'connected: nothing to retry');
+      net.setMode(mode);
+      await sleep(2700); // the guest's watch ticks once a second
+      assert.ok(messages.includes('Lost the host — reconnecting…'));
+      assert.ok(!messages.some(m => /refused/.test(m ?? '')), 'a drop is not a refusal');
+      assert.ok(guest.lostSince() !== null);
+      const tries = guest.retries()!;
+      assert.ok(tries.count >= 2, `retries counted (${tries.count})`);
+      assert.ok(Date.now() - tries.at < 1300, 'the last try is recent');
+      net.setMode('normal');
+      await sleep(1900);
+      assert.equal(guest.retries(), null, 'back: the counter resets');
+      assert.equal(guest.lostSince(), null);
+    } finally {
+      guest.close(); host.close(); net.close(); Object.assign(heartbeat, saved); useTransport(wire);
+    }
+  });
+}

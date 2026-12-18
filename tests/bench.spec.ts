@@ -62,7 +62,7 @@ test('the host drops, the guest says so, and the table comes back without a clic
   test.setTimeout(60_000);
   await page.goto('/play.html#bench=host-drops');
   await ready(page);
-  await expect(page.locator('#message')).toHaveText(/Reconnecting…|refused/, { timeout: 10_000 });
+  await expect(page.locator('#message')).toContainText('connection lost', { timeout: 10_000 });
   if (shots) await page.screenshot({ path: `${shots}/bench-host-drops-reconnecting.png` });
   await expect(page.locator('#message')).toHaveText('', { timeout: 20_000 });
   expect((await viewOf(page))!.seat).toBe(1);

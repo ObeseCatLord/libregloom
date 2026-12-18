@@ -4,7 +4,7 @@
 import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
 import { ago } from './clock';
-import { heartbeat, hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
+import { heartbeat, LOST, hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
 import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type FigureView, type Journal, type PlayView, type Rules, type SeatMember, type Zone } from './rules';
 import { nextMonsterAction } from '../engine/monster-turn';
 import { placeArea } from '../engine/hero-turn';
@@ -118,22 +118,30 @@ function endFlow(title: string, text: string, actions: { label: string; run: () 
   dialog.addEventListener('cancel', e => e.preventDefault());
   document.body.append(dialog);
   dialog.showModal();
-  dialog.querySelector<HTMLButtonElement>('button.primary, button')?.focus();
+  (dialog.querySelector<HTMLButtonElement>('button.primary') ?? dialog.querySelector<HTMLButtonElement>('button'))?.focus();
   $('#message').textContent = '';
 }
 /** The way out of a dead end: back to the lobby, or (on the bench) back to the start of the state. */
 const leaveAction = () => bench
   ? { label: 'Reset this moment', run: () => location.reload(), primary: true }
   : { label: 'Open the lobby', run: () => { location.href = location.pathname + location.search; }, primary: true };
+/** The two ways out of an invitation that cannot be used: the main menu, or a table of one's own (for now the lobby the main page opens; the camp will take over). */
+const inviteExits = () => [
+  { label: 'Back to the main menu', run: () => { location.href = './index.html'; } },
+  { label: 'Host your own game', run: () => { history.replaceState(null, '', `${location.pathname}${location.search}`); location.reload(); }, primary: true },
+];
 /** When a guest's connection went down (epoch ms), while the banner says so. */
 let connLost: number | null = null;
 let connText = '';
 /** The guest's link, for the time the host was last heard. */
-let guestLink: { lostSince(): number | null } | null = null;
+let guestLink: { lostSince(): number | null; retries(): { count: number; at: number } | null } | null = null;
 /** When each of the host's seats went away (epoch ms). */
 const awaySince = new Map<number, number>();
 function paintBanner() {
-  $('#message').textContent = connLost !== null ? `${connText}\nconnection lost ${ago(Date.now() - connLost)} ago` : connText;
+  if (connLost === null) { $('#message').textContent = connText; return; }
+  const tries = guestLink?.retries();
+  const retry = tries?.count ? `\nretry ${tries.count} · last try ${ago(Date.now() - tries.at)} ago` : '';
+  $('#message').textContent = `${connText}\nconnection lost ${ago(Date.now() - connLost)} ago${retry}`;
 }
 setInterval(() => {
   if (connLost !== null) paintBanner();
@@ -351,13 +359,13 @@ function bootGuest(invite: string) {
     submit = action => { if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
     $('#message').textContent = 'Connecting to the host…';
   } catch (error) {
-    endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link.`, [leaveAction()]);
+    endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link, or start a game of your own.`, inviteExits());
   }
 }
 
 function render(next: PlayView | null, message?: string, ended?: boolean) {
   if (ended) { flowEnded(message ?? ''); return; }
-  connText = message ?? (next ? '' : 'Reconnecting…');
+  connText = message ?? (next ? '' : LOST);
   connLost = /^(Lost the host|Reconnecting)/.test(connText) ? (connLost ?? guestLink?.lostSince() ?? Date.now()) : null;
   paintBanner();
   if (!next) return;
@@ -369,7 +377,7 @@ function render(next: PlayView | null, message?: string, ended?: boolean) {
 
 /** The messages the network layer marks as the end of a flow, each with what comes next. */
 function flowEnded(message: string) {
-  if (/no longer valid/.test(message)) endFlow('This invitation is no longer valid', 'The table it pointed to has been replaced or closed. Ask the host for a new link.', [leaveAction()]);
+  if (/no longer valid/.test(message)) endFlow('This invitation is no longer valid', 'The table it pointed to has been replaced or closed. Ask the host for a new link, or start a game of your own.', inviteExits());
   else if (/another tab\.$/.test(message) && /seat was opened/.test(message)) endFlow('This seat was taken over', 'The seat was opened in another tab, so this one has stopped. Close this tab, or take the seat back here.', [{ label: 'Take the seat back', run: () => location.reload(), primary: true }]);
   else if (/already hosted/.test(message)) endFlow('This table is open in another tab', 'Only one tab can host a table at a time. Close the other tab, then try again.', [{ label: 'Try again', run: () => location.reload(), primary: true }]);
   else endFlow('This table has stopped', message, [leaveAction()]);

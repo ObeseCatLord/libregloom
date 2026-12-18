@@ -105,6 +105,7 @@ const MODE_HELP: Record<NetMode, string> = {
   drop: 'Half of the messages are lost.',
   refuse: 'The host closes every link and turns guests away.',
   vanish: 'Messages go nowhere and nobody is told.',
+  down: 'The host is gone: links close and nobody answers until it is back.',
 };
 
 /** The dev overlay: a Bench button in the toolbar that opens the fake network switch, saving and the way back. */

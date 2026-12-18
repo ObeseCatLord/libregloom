@@ -15,8 +15,8 @@ const hex = (q: number, r: number): Hex => ({ q, r });
 export const TABLE_GROUPS = ['Choosing cards', 'Your turn', 'Monsters', 'Rest and exhaustion', 'Exploring', 'Endings'] as const;
 export const SESSION_GROUPS = ['Hosting and joining', 'When the network misbehaves', 'Saved tables'] as const;
 
-/** A table on a short network script: the guest's connection drops at 4 s and returns at 9 s. */
-const hostDrops: NetEvent[] = [{ at: 4000, mode: 'refuse' }, { at: 9000, mode: 'normal' }];
+/** A table on a short network script: the host is gone from 4 s to 15 s, long enough to see the clock and a retry or two. */
+const hostDrops: NetEvent[] = [{ at: 4000, mode: 'down' }, { at: 15000, mode: 'normal' }];
 
 /** The host goes quiet without closing anything at 3 s, and is heard again at 14 s. */
 const hostSilent: NetEvent[] = [{ at: 3000, mode: 'vanish' }, { at: 14000, mode: 'normal' }];
@@ -89,7 +89,7 @@ export const benchStates: BenchState[] = [
   session('expired-invite', 'Hosting and joining', 'An expired invitation', 'A well-formed invitation from a table that has since been replaced.', {
     scenario: 'expired-invite', table: { source: { fixture: 'zoo/push-into-trap' }, steps: [], monsters: 'run' }, net: { mode: 'normal' },
   }),
-  session('host-drops', 'When the network misbehaves', 'The host drops and the guest reconnects', 'Four seconds in the host disappears for five seconds, then comes back.', {
+  session('host-drops', 'When the network misbehaves', 'The host drops and the guest reconnects', 'Four seconds in the host drops out for eleven seconds, then comes back.', {
     scenario: 'host-drops', table: midRound, net: { mode: 'normal', script: hostDrops },
   }),
   session('host-silent', 'When the network misbehaves', 'The host goes quiet without closing', 'Three seconds in the host stops answering; the guest should say so within seconds, then recover at fourteen.', {

@@ -99,7 +99,7 @@ a long rest, a door reveal, victory and defeat, a "resolve by hand" step) and se
 a guest joining, a wrong or expired invite, the host dropping or going quiet, a seat reopened elsewhere, loading a
 saved table, an older or unreplayable save, a missing private import). Session states run the real host and guest
 code over a fake transport; the **Bench** button on the toolbar switches it live between normal, slow, drop,
-refuse and vanish, and shows what reached the wire. Bundled states use only zoo content.
+refuse, vanish and down (the host is gone), and shows what reached the wire. Bundled states use only zoo content.
 
 **Save this moment as a bench state** (Log drawer, or the Bench popover) turns any live table into a state in the same
 JSON format: download it, or load a file back on the bench page; it is also kept in this browser. States over a
@@ -126,9 +126,10 @@ result files into a short Markdown summary per state with
 summary in `summary-images/` and linked from it (without `--out` the summary goes to stdout and only counts them).
 
 Seats send a heartbeat: a guest that hears nothing from the host for a few seconds shows "Lost the host —
-reconnecting…" with "connection lost 15 s ago" counting up, and recovers by itself when the host returns; the host
-marks a silent seat "away 15 s". This is
-transport only; journals are untouched.
+reconnecting…" with "connection lost 15 s ago" counting up and, once it has tried again, "retry 2 · last try 3 s
+ago" (it knocks again every four seconds), and recovers by itself when the host returns; the host marks a silent
+seat "away 15 s". "Refused" is only for the host's own refusal of an invitation. This is transport only; journals
+are untouched.
 
 ## The Salt Vault
 
