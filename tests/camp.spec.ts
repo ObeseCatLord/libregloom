@@ -116,10 +116,11 @@ test('host and guests meet in camp, drag characters, ready up, play a scenario a
   await vessa.locator('.chat input').press('Enter');
   await host.locator('.chat.docked .chat-head').click();
   await expect(host.locator('.chat .msg', { hasText: 'over here' })).toBeVisible();
+  await shot(host, 'table-chat-open');
 
   // A win: everyone is offered the way back; the results land in the party.
   const before = await host.evaluate(() => (window as unknown as CampWindow).campHost.campaign().members.find(m => m.id === 'lantern-vessa-thornwick')!.xp);
-  await host.locator('details.host-tools summary').click();
+  await host.locator('[data-drawer="table-panel"]').click();
   await host.getByRole('button', { name: 'Scenario won' }).click();
   await expect(vessa.getByTestId('return-to-camp')).toBeVisible();
   await expect(host.getByTestId('return-to-camp')).toBeVisible();

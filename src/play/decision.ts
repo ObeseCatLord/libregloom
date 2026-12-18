@@ -16,6 +16,8 @@ export interface DecisionButton {
   /** Identifies the option so the board can light the matching button when the pointer is on its hex. */
   option?: string;
   className?: string;
+  /** A test hook. */
+  testid?: string;
 }
 export interface Decision {
   /** What is being decided, in a line. */
@@ -38,7 +40,7 @@ const classOf = (b: DecisionButton) => `decide${b.primary ? ' primary' : ''}${b.
 function buttonsOf(list: DecisionButton[]) {
   return list.map(b => {
     const el = h('button', { type: 'button', className: classOf(b), textContent: b.label, disabled: Boolean(b.disabled), title: b.title ?? '', onclick: b.run,
-      ...(b.aria ? { aria: { label: b.aria } } : {}), ...(b.option ? { data: { option: b.option } } : {}) } as Partial<HTMLButtonElement>);
+      ...(b.aria ? { aria: { label: b.aria } } : {}), ...(b.option ? { data: { option: b.option } } : {}), ...(b.testid ? { data: { testid: b.testid } } : {}) } as Partial<HTMLButtonElement>);
     if (b.hover) {
       const hover = b.hover;
       el.onpointerenter = () => hover(true); el.onpointerleave = () => hover(false);

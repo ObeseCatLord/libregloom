@@ -141,10 +141,10 @@ function endFlow(title: string, text: string, actions: { label: string; run: () 
 const leaveAction = () => bench
   ? { label: 'Reset this moment', run: () => location.reload(), primary: true }
   : { label: 'Open the lobby', run: () => { location.href = location.pathname + location.search; }, primary: true };
-/** The two ways out of an invitation that cannot be used: the main menu, or a table of one's own (for now the lobby the main page opens; the camp will take over). */
+/** The two ways out of an invitation that cannot be used: the main menu, or a table of one's own (the camp's pitch page). */
 const inviteExits = () => [
   { label: 'Back to the main menu', run: () => { location.href = './index.html'; } },
-  { label: 'Host your own game', run: () => { history.replaceState(null, '', `${location.pathname}${location.search}`); location.reload(); }, primary: true },
+  { label: 'Host your own game', run: () => { location.href = `./camp.html${location.search}`; }, primary: true },
 ];
 /** When a guest's connection went down (epoch ms), while the banner says so. */
 let connLost: number | null = null;
@@ -172,10 +172,14 @@ let hosted: { content: Content; history: PlayState[]; rules: Rules } | null = nu
 const params = new URLSearchParams(location.hash.slice(1));
 const fixtureParam = new URLSearchParams(location.search).get('fixture');
 /** What the camp (src/camp) needs from this page: to draw the table's view, and to learn that a table opened or closed. */
+/** True when this session came from a camp: its seat links open in the camp, and a finished scenario offers the way back to it. */
+let inCamp = false;
+let campBack: (() => void) | null = null;
 const campHooks: PageHooks = {
   render: (v, message, ended) => render(v, message, ended),
+  back(go) { inCamp = true; campBack = go; },
   host(handle) {
-    isHost = true;
+    isHost = true; inCamp = true;
     if (!handle || !handle.table) { hostSubmit = null; hosted = null; return; }
     hostCode = handle.code;
     const table = handle.table;
@@ -823,7 +827,7 @@ function showSeats(v: PlayView) {
       const online = hostCode.split('.').length > 4;
       const invite = seatInvite(hostCode, i, online ? hostIdentity : undefined);
       const ready = !online || hostIdentity;
-      const href = `${location.pathname}?edition=${currentEdition()}#seat=${invite}`;
+      const href = `${location.pathname}?edition=${currentEdition()}#seat=${invite}${inCamp ? '&camp=1' : ''}`;
       if (ready && awaySeats.includes(i)) return h('span', { className: 'seat-away' }, h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }), ' (',
         h('span', { data: { awaySince: String(awaySince.get(i) ?? Date.now()) }, textContent: `away ${ago(Date.now() - (awaySince.get(i) ?? Date.now()))}` }), ')');
       return ready ? h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }) : h('span', { textContent: `Seat ${i + 1}: waiting…` });
@@ -1168,9 +1172,10 @@ function mainDecision(v: PlayView): Decision | null {
   if (review) return review;
   if (v.result) {
     const buttons: DecisionButton[] = [];
+    if (campBack) buttons.push({ label: 'Return to camp', primary: true, testid: 'return-to-camp', run: campBack });
     if (isHost) {
       buttons.push({ label: 'Reopen scenario', run: () => submit({ type: 'result', result: null }) });
-      if (v.heroes.some(x => x.campaignId)) buttons.push({ label: 'Send results to the campaign', primary: true, run: () => sendResults(v) });
+      if (!campBack && v.heroes.some(x => x.campaignId)) buttons.push({ label: 'Send results to the campaign', primary: true, run: () => sendResults(v) });
     }
     return { prompt: v.result === 'won' ? 'Scenario won.' : 'Scenario lost.', buttons };
   }

@@ -11,7 +11,7 @@ import type { CampPlan, CampStep } from './state';
 
 export const HOST_NAME = 'Hiral';
 const nothing: Render<PlayView> = () => {};
-const quietHooks: PageHooks = { render: nothing, host() {}, guest() {}, identity() {}, presence() {}, edition() {} };
+const quietHooks: PageHooks = { render: nothing, back() {}, host() {}, guest() {}, identity() {}, presence() {}, edition() {} };
 
 export interface CampBoot { kind: 'camp-host'; code: string }
 export interface CampGuestBoot { kind: 'camp-guest'; invite: string }

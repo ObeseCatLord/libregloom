@@ -105,8 +105,6 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
   let showing = true;
   let chatSlot: HTMLElement | null = null;
   const draft = { hand: null as Set<number> | null, member: '' };
-  const resultCard = h('div', { class: 'camp-result-card', hidden: true });
-  document.body.append(resultCard);
 
   const view = () => info?.camp ?? null;
   const me = () => info?.you ?? 0;
@@ -348,14 +346,18 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
       h('b', { class: 'pc-name' }, c.name), h('span', { class: 'pc-init' }, `${c.initiative}`), h('span', { class: 'pc-lvl' }, `lvl ${c.level}`)),
       h('div', { class: 'pc-halves' }, h('div', {}, ...c.top.map(row)), h('div', {}, ...c.bottom.map(row))))));
     const perks = h('ul', { class: 'perks' }, ...m.perks.map(p => {
-      const boxes = Array.from({ length: p.available }, (_, i) => {
-        const ticked = i < p.ticked;
-        const canTick = edit && !ticked && i === p.ticked && m.perkPoints > 0;
-        const canUntick = edit && ticked && i === p.ticked - 1;
-        return h('button', { type: 'button', class: `box${ticked ? ' on' : ''}`, 'aria-pressed': String(ticked), 'aria-label': `${p.text}, box ${i + 1}`, disabled: !(canTick || canUntick),
-          onclick: () => io.edit({ type: canTick ? 'tick-perk' : 'untick-perk', member: m.id, perk: p.id }) }, ticked ? '✓' : '');
-      });
-      return h('li', { class: p.ticked ? 'ticked' : '', data: { perk: p.id } }, h('span', { class: 'boxes' }, ...boxes), h('span', { class: 'pk-text' }, p.text, p.text === p.id ? null : h('span', { class: 'muted id' }, ` ${p.id}`)));
+      // One control per perk: it counts its checkmarks (1/2) and ticks the next on a click, or takes the last back on shift-click
+      // (and when every box is ticked).
+      const canTick = edit && p.ticked < p.available && m.perkPoints > 0;
+      const canUntick = edit && p.ticked > 0;
+      const count = p.available > 1 ? `${p.ticked}/${p.available}` : p.ticked ? '✓' : '';
+      const control = h('button', { type: 'button', class: `box${p.ticked ? ' on' : ''}${p.ticked === p.available ? ' full' : ''}`, 'aria-label': `${p.text}, ${p.ticked} of ${p.available} checkmarks`,
+        title: canTick || canUntick ? 'Click to tick, shift-click to take one back' : '', disabled: !(canTick || canUntick),
+        onclick: (e: MouseEvent) => {
+          const untick = (e.shiftKey && canUntick) || !canTick;
+          io.edit({ type: untick ? 'untick-perk' : 'tick-perk', member: m.id, perk: p.id });
+        } }, count);
+      return h('li', { class: p.ticked ? 'ticked' : '', data: { perk: p.id } }, control, h('span', { class: 'pk-text' }, p.text, p.text === p.id ? null : h('span', { class: 'muted id' }, ` ${p.id}`)));
     }));
     const items = h('ul', { class: 'items' }, ...m.items.map(i => h('li', { class: i.equipped ? 'eq' : '', data: { item: i.id } },
       h('label', {}, edit ? h('input', { type: 'checkbox', checked: i.equipped, 'aria-label': `${i.name} equipped`, onchange: (e: Event) => io.edit({ type: 'equip', member: m.id, item: i.id, on: (e.target as HTMLInputElement).checked }) })
@@ -384,15 +386,6 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
     modal.querySelector<HTMLElement>('.cm-body')!.scrollTop = scroll;
   }
 
-  // ---- the table phase: a result card and the chat panel ------------------------------------------------------------
-  function tableChrome(result: { result: 'won' | 'lost' | null; title: string } | null) {
-    if (!result?.result) { resultCard.hidden = true; return; }
-    resultCard.hidden = false;
-    resultCard.replaceChildren(
-      h('b', {}, `${result.title}: ${result.result === 'won' ? 'won' : 'lost'}`),
-      btn('Return to camp', () => io.send({ type: 'return' }), 'btn primary', { 'data-testid': 'return-to-camp' }));
-  }
-
   return {
     /** Opens a character's modal (the bench and the tests use it). */
     open,
@@ -404,10 +397,10 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
     },
     chatLines: (lines: ChatLine[], replace: boolean) => chat.lines(lines, replace),
     /** Camp or table: the camp covers the page in camp; at the table the chat becomes a panel and a finished scenario offers the way back. */
-    phase(phase: 'camp' | 'table', table?: { result: 'won' | 'lost' | null; title: string } | null) {
+    phase(phase: 'camp' | 'table', _table?: { result: 'won' | 'lost' | null; title: string } | null) {
       showing = phase === 'camp';
       root.hidden = !showing;
-      if (showing) { resultCard.hidden = true; if (chatSlot) chat.dock(chatSlot); } else { chat.dock(null, true); tableChrome(table ?? null); }
+      if (showing) { if (chatSlot) chat.dock(chatSlot); } else chat.dock(null, true);
     },
     chat,
     root,

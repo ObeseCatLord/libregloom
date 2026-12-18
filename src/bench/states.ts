@@ -46,8 +46,8 @@ const rejoin: NetEvent[] = [{ at: 5000, mode: 'refuse' }, { at: 8000, mode: 'nor
 
 export const benchStates: BenchState[] = [
   // ---- camp states ---------------------------------------------------------------------------------------------------
-  camp('camp-host-three-peers', 'The host with three peers in camp', 'Three friends join, chat and take characters; one steps away.', {
-    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3600, who: 2, away: true }, ready(3000, 1)],
+  camp('camp-host-three-peers', 'The host with three peers in camp', 'Three friends join, chat and take characters; Bram drops out at 2 s and shows as away from about 9 s.', {
+    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 2300, who: 2, away: true }, ready(3000, 1)],
   }),
   camp('camp-guest-name', 'A guest opens an invitation', 'The name card comes first, before the guest sees the camp.', {
     view: 'guest', peers: ['Bram', 'Sorrel'], steps: [assign(500, 0, O, 2), assign(800, 0, T, 3), chat(1200, 1, 'Anyone here yet?')],

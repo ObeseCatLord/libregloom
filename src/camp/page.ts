@@ -19,6 +19,8 @@ import type { CampView } from './view';
 /** What the camp needs from the table page. */
 export interface PageHooks {
   render: Render<PlayView>;
+  /** The way back to camp from a finished scenario (the table offers it in its decision bar). */
+  back(go: () => void): void;
   /** The host's table opened (with a way to send commands to it) or closed (null). */
   host(handle: HostHandle | null): void;
   /** A guest's link to the host, for the table's connection banner. */
@@ -125,6 +127,7 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
     }),
   };
   const ui = opts.headless ? noScreen() : createCamp(io);
+  hooks.back(() => io.send({ type: 'return' }));
   const resumed = await camp.resume();
   current = resumed ?? null;
   const settle = (v: PlayView | null) => ui.phase(net?.phase() === 'table' ? 'table' : 'camp', v ? { result: v.result, title: v.title } : null);
@@ -179,6 +182,7 @@ export async function joinCamp(invite: string, hooks: PageHooks) {
     onChat: (lines, replace) => ui.chatLines(lines, replace),
   });
   hooks.guest(guest);
+  hooks.back(() => io.send({ type: 'return' }));
   ui.phase('camp');
   Object.assign(window, { campUi: ui });
 }
