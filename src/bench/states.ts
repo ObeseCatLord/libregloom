@@ -98,6 +98,12 @@ export const benchStates: BenchState[] = [
     source: { fixture: 'zoo/hero-areas' }, monsters: 'run', ui: { actor: 'rope' },
     steps: [solo, { choose: { rope: ['hero-burst', 'hero-cleave'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-burst', half: 'top' } }],
   }),
+  // ---- round 4 ---------------------------------------------------------------------------------------------------
+  table('condition-tooltips', 'Your turn', 'Conditions on figures and cards', 'Poison and wound on the Ropewright, stun and muddle on a hound: hover a chip, a card icon or an element for what it does.', {
+    source: { fixture: 'zoo/push-into-trap' }, monsters: 'run', ui: { actor: 'rope', inspect: 'rope' },
+    steps: [solo, { choose: { rope: ['hook-and-haul', 'shoulder-check'] } }, { endTurnsUntil: 'rope' },
+      { action: { type: 'condition', figure: 'rope', condition: 'poison', on: true, reason: 'bench' } }, { action: { type: 'condition', figure: 'rope', condition: 'wound', on: true, reason: 'bench' } }, { action: { type: 'condition', figure: 'hound-1', condition: 'stun', on: true, reason: 'bench' } }, { action: { type: 'condition', figure: 'hound-1', condition: 'muddle', on: true, reason: 'bench' } }],
+  }),
   table('push-choice', 'Your turn', 'Where does the push end?', 'The attack hit; the hound may be pushed two hexes and the table picks where it lands.', {
     leadIn: 1, source: { fixture: 'zoo/hero-forces' }, monsters: 'run', ui: { actor: 'rope' },
     steps: [solo, { choose: { rope: ['hero-shove', 'hero-hook'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-shove', half: 'top' } },

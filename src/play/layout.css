@@ -305,3 +305,19 @@ body.play .zoo-panel { top: var(--edge); right: auto; left: 320px; width: 228px;
 .toolbar-cluster .tool-btn.attention { border-color: var(--brass-end); color: var(--brass-end); animation: seat-pulse 1.6s ease-in-out infinite; }
 @keyframes seat-pulse { 50% { box-shadow: 0 0 0 4px rgba(216, 180, 92, .28); } }
 @media (prefers-reduced-motion: reduce) { .toolbar-cluster .tool-btn.attention { animation: none; box-shadow: 0 0 0 3px rgba(216, 180, 92, .28); } }
+
+/* The glossary tooltip: icon, name and a line or two on the mechanic, for any element carrying data-tip. */
+.gloss-tip {
+  position: fixed; z-index: 90; max-width: 280px; display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px 10px 10px; pointer-events: none;
+  background: linear-gradient(180deg, #1a2231, #0d121b); border: 1px solid var(--brass-end); border-radius: 8px; box-shadow: 0 10px 26px rgba(0, 0, 0, .65);
+  color: var(--ink-primary); font-size: 12.5px; line-height: 1.38;
+}
+.gloss-tip[hidden] { display: none; }
+.gt-icon { flex: none; width: 34px; height: 34px; display: block; color: #ead9a6; }
+.gt-icon .icon, .gt-icon .ic { width: 100%; height: 100%; display: block; }
+.gt-name { display: block; font-family: var(--font-display); font-size: 14px; letter-spacing: .04em; color: #fff0c2; margin-bottom: 2px; }
+.gt-text { margin: 0; color: var(--ink-secondary); }
+[data-tip] { cursor: help; }
+.cond { display: inline-flex; align-items: center; gap: 3px; }
+.cond .cond-ic { width: 13px; height: 13px; display: inline-flex; }
+.cond .cond-ic .icon, .cond .cond-ic .ic { width: 100%; height: 100%; display: block; }

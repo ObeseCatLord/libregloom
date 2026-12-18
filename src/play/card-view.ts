@@ -4,6 +4,7 @@
 // `list` is the compact row of the hand list; `full` is the card itself (hover, the committed cards, the monster's card).
 import { consumeHtml, iconHtml } from '../ui/icons';
 import '../ui/icons/pack';
+import { glossOf } from '../ui/glossary';
 import { readRows, type Line, type Part } from '../ui/card-text';
 import { h, svgBox, type Child } from './dom';
 import type { CardFace } from './rules';
@@ -16,11 +17,11 @@ const icon = (name: string) => svgBox(iconHtml(name) ?? '', 'gc-ic');
 function partEl(p: Part): Child {
   if (p.kind === 'icon') {
     const ic = iconHtml(p.icon);
-    return ic ? h('span', { className: `gc-part ${p.value !== undefined ? 'valued' : ''}`, title: `${p.icon}${p.value ? ` ${p.value}` : ''}` }, svgBox(ic, 'gc-ic'), p.value !== undefined ? h('span', { className: 'gc-val', textContent: p.value }) : null)
+    return ic ? h('span', { className: `gc-part ${p.value !== undefined ? 'valued' : ''}`, ...(glossOf(p.icon) ? { data: { tip: p.icon } } : { title: p.icon }), aria: { label: `${glossOf(p.icon)?.name ?? p.icon}${p.value ? ` ${p.value}` : ''}` } }, svgBox(ic, 'gc-ic'), p.value !== undefined ? h('span', { className: 'gc-val', textContent: p.value }) : null)
       : h('span', { className: 'gc-text', textContent: `${p.icon}${p.value ? ` ${p.value}` : ''}` });
   }
-  if (p.kind === 'consume') return h('span', { className: 'gc-part consume', title: `Consume ${p.elements.join(' or ')}` }, ...p.elements.map((e, i) => [i ? h('span', { className: 'gc-or', textContent: '/' }) : null, svgBox(consumeHtml(e), 'gc-ic')]).flat(), h('span', { className: 'gc-colon', textContent: ':' }));
-  if (p.kind === 'infuse') return h('span', { className: 'gc-part infuse', title: `Infuse ${p.element}` }, svgBox(iconHtml(p.element) ?? '', 'gc-ic'), h('span', { className: 'gc-plus', textContent: '+' }));
+  if (p.kind === 'consume') return h('span', { className: 'gc-part consume', data: { tip: 'consume' }, aria: { label: `Consume ${p.elements.join(' or ')}` } }, ...p.elements.map((e, i) => [i ? h('span', { className: 'gc-or', textContent: '/' }) : null, svgBox(consumeHtml(e), 'gc-ic')]).flat(), h('span', { className: 'gc-colon', textContent: ':' }));
+  if (p.kind === 'infuse') return h('span', { className: 'gc-part infuse', data: { tip: 'infuse' }, aria: { label: `Infuse ${p.element}` } }, svgBox(iconHtml(p.element) ?? '', 'gc-ic'), h('span', { className: 'gc-plus', textContent: '+' }));
   return h('span', { className: 'gc-text', textContent: p.text });
 }
 export const lineEl = (line: Line) => h('div', { className: 'gc-line' }, ...line.parts.map(partEl));
@@ -29,9 +30,9 @@ function halfEl(which: 'top' | 'bottom', half: Half, extra: Child, state: string
   const lines = readRows(half.rows);
   return h('section', { className: `gc-half ${which}${half.lost ? ' lost' : ''}${half.active ? ' persists' : ''}${state === 'ready' ? ' playable' : ''}`, aria: { label: `${which === 'top' ? 'Top' : 'Bottom'} action: ${half.rows.join(' ')}` } },
     h('div', { className: 'gc-marks' },
-      half.xp ? h('span', { className: 'gc-pips', title: `${half.xp} XP`, aria: { label: `${half.xp} XP` } }, ...Array.from({ length: half.xp }, () => h('i', { className: 'gc-pip' }))) : null,
-      half.active ? h('span', { className: 'gc-mark persist', title: `Stays in play: ${half.active}` }, icon('persistent'), /^persistent$/i.test(half.active) ? null : h('b', { textContent: half.active.toLowerCase() })) : null,
-      half.lost ? h('span', { className: 'gc-mark burn', title: 'Lost when played' }, icon('lost')) : null),
+      half.xp ? h('span', { className: 'gc-pips', data: { tip: 'xp' }, aria: { label: `${half.xp} XP` } }, ...Array.from({ length: half.xp }, () => h('i', { className: 'gc-pip' }))) : null,
+      half.active ? h('span', { className: 'gc-mark persist', data: { tip: 'persistent' }, aria: { label: `Stays in play: ${half.active}` } }, icon('persistent'), /^persistent$/i.test(half.active) ? null : h('b', { textContent: half.active.toLowerCase() })) : null,
+      half.lost ? h('span', { className: 'gc-mark burn', data: { tip: 'lost' }, aria: { label: 'Lost when played' } }, icon('lost')) : null),
     h('div', { className: 'gc-lines' }, ...(lines.length ? lines.map(lineEl) : [h('div', { className: 'gc-line empty', textContent: '—' })])),
     basic, extra);
 }

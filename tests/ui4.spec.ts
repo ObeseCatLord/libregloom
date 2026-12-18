@@ -31,3 +31,25 @@ test.describe('cards locked in', () => {
     await expect(page.locator('.committed-cards .hl-lit, .committed-cards .hl-dim, .committed-cards .hl-self')).toHaveCount(0);
   });
 });
+
+test.describe('condition tooltips', () => {
+  test('a status chip, a card icon and an element show the styled tooltip with the name and the mechanic', async ({ page }) => {
+    await page.goto('/play.html#bench=condition-tooltips');
+    await ready(page);
+    const tip = page.locator('#gloss-tip');
+    const chip = page.locator('.cond[data-tip="poison"]:visible').first();
+    await expect(chip).toBeVisible({ timeout: 10_000 });
+    await chip.hover();
+    await expect(tip).toBeVisible();
+    await expect(tip.locator('.gt-name')).toHaveText('Poison');
+    await expect(tip.locator('.gt-text')).toContainText('extra damage');
+    await expect(tip.locator('.gt-icon svg')).toBeVisible();
+    await shot(page, '3-condition-tooltip');
+    await page.locator('.cond[data-tip="wound"]:visible').first().hover();
+    await expect(tip.locator('.gt-text')).toContainText('start of each of its turns');
+    await page.locator('#elements .element.fire').hover();
+    await expect(tip.locator('.gt-name')).toHaveText('Fire');
+    await page.mouse.move(700, 120);
+    await expect(tip).toBeHidden();
+  });
+});

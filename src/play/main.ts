@@ -28,6 +28,9 @@ import { $, button, h, nodes, svgBox, type Child } from './dom';
 import { paintDecision, type Decision, type DecisionButton } from './decision';
 import { batchChanges, batchGhosts, undoTarget } from './gm-batch';
 import { cardEl, linkHalves, monsterCardEl } from './card-view';
+import { glossOf } from '../ui/glossary';
+import { iconHtml } from '../ui/icons';
+import { installTooltips } from '../ui/tooltip';
 import '../style.css';
 import './play.css';
 import './layout.css';
@@ -167,6 +170,7 @@ setInterval(() => {
 }, 1000);
 
 // ---- boot ---------------------------------------------------------------------
+installTooltips();
 
 /** The host's own table, for saving it as a fixture. */
 let hosted: { content: Content; history: PlayState[]; rules: Rules } | null = null;
@@ -759,8 +763,8 @@ function showElements(v: PlayView) {
     const btn = h('button', {
       type: 'button',
       className: `element ${e} ${state}`,
-      title: `${e}: ${state}. Click to ${level ? 'consume' : 'infuse'}.`,
-      aria: { label: `${e}: ${state}` },
+      data: { tip: e },
+      aria: { label: `${e}: ${state}. Click to ${level ? 'consume' : 'infuse'}.` },
       onclick: () => submit({ type: 'element', element: e, level: level ? 0 : 2 }),
     },
       svgBox(ELEMENT_SVG[e] ?? '', 'el-orb'),
@@ -868,7 +872,8 @@ function showSeats(v: PlayView) {
 }
 
 function conditionChips(f: FigureView) {
-  return f.conditions.length ? h('span', { className: 'conditions' }, ...f.conditions.map(c => h('span', { className: `cond ${c}`, textContent: c }))) : null;
+  return f.conditions.length ? h('span', { className: 'conditions' }, ...f.conditions.map(c => h('span', { className: `cond ${c}`, ...(glossOf(c) ? { data: { tip: c }, tabIndex: 0 } : {}) },
+    svgBox(iconHtml(c) ?? '', 'cond-ic'), h('span', { textContent: c })))) : null;
 }
 function fill(percent: number) {
   const el = h('span', { className: 'fill' });
@@ -1409,7 +1414,7 @@ function showInspect(v: PlayView) {
     h('div', {},
       h('div', { className: 'section-micro-label', textContent: 'Conditions' }),
       h('div', { className: 'conds' }, ...conditionNames.map(c => button(c, () => submit({ type: 'condition', figure: f.id, condition: c, on: !f.conditions.includes(c), reason: 'set by hand' }), {
-        className: `cond-toggle ${c}`, title: c, aria: { pressed: String(f.conditions.includes(c)), label: `${c} on ${f.label}` } }))),
+        className: `cond-toggle ${c}`, ...(glossOf(c) ? { data: { tip: c } } : { title: c }), aria: { pressed: String(f.conditions.includes(c)), label: `${c} on ${f.label}` } }))),
       h('div', { className: 'conds' },
         button('Bless', () => submit({ type: 'modifier-card', figure: f.id, card: 'bless' }), { className: 'cond-toggle bless', aria: { label: `Bless ${f.label}` } }),
         button('Curse', () => submit({ type: 'modifier-card', figure: f.id, card: 'curse' }), { className: 'cond-toggle curse', aria: { label: `Curse ${f.label}` } })),
