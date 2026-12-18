@@ -772,8 +772,13 @@ function show(v: PlayView) {
     .then(() => {
       if (view !== v) return;
       // The figure whose turn it is must not sit behind a panel: pan once when the acting figure changes.
-      const key = actor && onTurn(v, actor) ? actor.id : '';
-      if (key && key !== ui.framed) { ui.framed = key; scene.keepClear(actor!.hex, clearRect()); }
+      // Heroes and monsters alike: the engine's figure (planning, tied, or waiting on the table) counts as acting.
+      const engineFig = engine?.figure && (v.monsters.mode ?? 'off') !== 'off' ? figureById(v, engine.figure) : undefined;
+      // Waiting on the table to resolve a card by hand names no one figure: every figure of the group is the table's to play, so bring each into view.
+      const group = engine?.manual && v.current?.kind === 'monster' ? v.figures.filter(f => f.kind === 'monster' && f.alive && onTurn(v, f)) : [];
+      const framing = group.length ? group : [engineFig ?? (actor && onTurn(v, actor) ? actor : undefined)].filter(f => f !== undefined);
+      const key = framing.map(f => f.id).join('+') + (engine?.manual ? ':hand' : '');
+      if (framing.length && key !== ui.framed) { ui.framed = key; for (const f of framing) scene.keepClear(f.hex, clearRect()); }
       stage.dataset.ready = 'ready';
     });
 }

@@ -65,16 +65,25 @@ test.describe('walking and ghosts', () => {
     await expect(page.locator('.hero-prompt')).toContainText(/Push/, { timeout: 15_000 });
     const choice = await moveOptions(page);
     expect(choice.kind).toBe('force');
-    const pick = choice.hexes.sort((a, b) => b.path.length - a.path.length)[0];
-    if (choice.hexes.length > 1) await clickHex(page, pick.hex);
+    // Several legal ends, at least one that is not a trap.
+    expect(choice.hexes.length).toBeGreaterThanOrEqual(2);
+    expect(choice.hexes.length).toBeLessThanOrEqual(4);
+    const safe = choice.hexes.filter(h => !h.notes.some(n => /trap/.test(n)));
+    expect(safe.length).toBeGreaterThanOrEqual(1);
+    const pick = safe.sort((a, b) => b.path.length - a.path.length)[0];
+    await clickHex(page, pick.hex);
     await expect(page.locator('.hero-prompt')).toContainText('the ghost shows');
     await page.waitForTimeout(500);
     await shot(page, '3-push-arrow');
     await scene(page, s => { s.tweenMs = 700; });
     await page.getByRole('button', { name: /^Confirm push/ }).click();
-    // The only way out of this fixture is into a trap: the hound is pushed, the trap springs.
-    await expect(page.locator('#game-log')).toContainText(/Gravel Hound 2 is pushed|pushed/i, { timeout: 15_000 });
+    // The forced move is a walk along the path, then the hound stands on the chosen hex, alive.
+    await expect.poll(() => scene(page, s => s.moving()), { timeout: 5000 }).toBe(true);
     await expect.poll(() => scene(page, s => s.moving()), { timeout: 15_000 }).toBe(false);
+    const hound = (await viewOf(page))!.figures.find(f => f.id === 'hound-2')!;
+    expect(hound.hex).toEqual(pick.hex);
+    expect(hound.hp).toBeGreaterThan(0);
+    await expect(page.locator('#game-log')).toContainText(/pushed/i);
     expect(errors).toEqual([]);
   });
 
@@ -154,6 +163,34 @@ test.describe('two selections', () => {
     const centre = await page.evaluate(() => ({ x: innerWidth / 2, y: innerHeight / 2 }));
     expect(Math.hypot(after.x - centre.x, after.y - centre.y)).toBeLessThan(Math.hypot(before.x - centre.x, before.y - centre.y) + 1);
   });
+});
+
+test.describe('the acting figure stays in view', () => {
+  for (const id of ['resolve-by-hand', 'monster-tie', 'monster-mid-turn']) {
+    test(`${id}: the acting monster is not behind a panel`, async ({ page }) => {
+      test.setTimeout(60_000);
+      await page.goto(`/play.html#bench=${id}`);
+      await ready(page);
+      // The lead-in plays the held-back step; then the table is waiting on the figure (or on the hand).
+      await expect.poll(async () => { const t = (await viewOf(page))!.monsters.turn; return Boolean(t?.figure || t?.manual); }, { timeout: 15_000 }).toBe(true);
+      await page.waitForTimeout(800);
+      const v = (await viewOf(page))!;
+      // One figure when the engine has picked it; otherwise (resolve by hand) every figure of the acting group.
+      const ids = v.monsters.turn?.figure ? [v.monsters.turn.figure] : v.figures.filter(f => f.kind === 'monster' && f.alive && f.classId === v.current?.classId).map(f => f.id);
+      expect(ids.length, 'a monster is acting').toBeGreaterThan(0);
+      const panels = await page.evaluate(() => ['#hud-hero-cluster', '#zoo-panel', '#hud-timeline', '#hud-top-center', '#hud-top-right', '#tray', '#inspect'].flatMap(sel => {
+        const e = document.querySelector<HTMLElement>(sel);
+        if (!e || e.hidden || !e.getClientRects().length) return [];
+        const r = e.getBoundingClientRect();
+        return [{ sel, left: r.left, right: r.right, top: r.top, bottom: r.bottom }];
+      }));
+      for (const figId of ids) {
+        const at = await page.evaluate(h => (window as unknown as { playScene: SceneHook }).playScene.screenOf(h), v.figures.find(f => f.id === figId)!.hex);
+        for (const r of panels) expect(at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom, `${figId} at ${at.x},${at.y} sits under ${r.sel}`).toBe(false);
+      }
+      await shot(page, `6-acting-${id}`);
+    });
+  }
 });
 
 test.describe('resolve by hand', () => {
@@ -240,12 +277,17 @@ test.describe('the door reveal', () => {
     await ready(page);
     // Before the lead-in the new room is not there.
     expect((await viewOf(page))!.board.rooms.filter(r => r.revealed)).toHaveLength(1);
+    // Watch for the reveal's motion from inside the page, so a slow runner cannot miss it between polls.
+    await page.evaluate(() => {
+      const w = window as unknown as { playScene: { moving(): boolean }; sawMoving?: boolean };
+      setInterval(() => { if (w.playScene.moving()) w.sawMoving = true; }, 16);
+    });
     await expect.poll(async () => (await viewOf(page))!.board.rooms.filter(r => r.revealed).length, { timeout: 10_000 }).toBe(2);
-    await expect.poll(() => scene(page, s => s.moving()), { timeout: 3000 }).toBe(true);
     await page.waitForTimeout(350);
     await shot(page, '8-door-reveal-mid');
     await expect.poll(() => scene(page, s => s.moving()), { timeout: 8000 }).toBe(false);
     await shot(page, '9-door-reveal-done');
+    expect(await page.evaluate(() => (window as unknown as { sawMoving?: boolean }).sawMoving)).toBe(true);
     expect(errors).toEqual([]);
   });
 });
