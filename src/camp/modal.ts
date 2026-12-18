@@ -31,6 +31,8 @@ type Drag =
 
 const FLASH_MS = 2600;
 const signClass = (label: string) => (/^(null|-)/.test(label) ? 'neg' : /^x2/.test(label) ? 'dbl' : /^\+0/.test(label) ? 'zero' : 'pos');
+/** A card whose effect is a sentence shows its value and a mark; the sentence is in the tooltip. */
+const short = (label: string) => (label.includes('“') ? `${label.slice(0, label.indexOf('“')).trim()} ✦`.trim() : label);
 const GROUP_NAME: Record<DeckGroup, string> = { value: '', element: 'element', condition: 'condition', rolling: 'rolling', other: 'special' };
 
 export function createCharacterModal(io: ModalIO, repaint: () => void) {
@@ -179,7 +181,7 @@ export function createCharacterModal(io: ModalIO, repaint: () => void) {
       const pips = Array.from({ length: r.count }, (_, i) => h('i', { class: `pip-dot ${signClass(r.label)}${i >= r.count - added ? ' added' : ''}` }));
       const ghosts = Array.from({ length: removed }, () => h('i', { class: 'pip-dot ghost' }));
       return h('li', { class: `deck-row ${r.group}`, data: { label: r.label, count: String(r.count) }, 'aria-label': `${r.count} ${r.label}${GROUP_NAME[r.group] ? ` (${GROUP_NAME[r.group]})` : ''}`, title: `${r.count} × ${r.label}` },
-        h('span', { class: 'dk-label' }, r.label), h('span', { class: 'dk-pips' }, ...pips, ...ghosts));
+        h('span', { class: 'dk-label', title: r.label }, short(r.label)), h('span', { class: 'dk-pips' }, ...pips, ...ghosts));
     });
     return h('div', { class: 'deck-panel', 'data-testid': 'deck' },
       h('div', { class: 'deck-head' }, h('h3', {}, 'Attack modifier deck'), h('span', { class: 'muted', 'data-testid': 'deck-total' }, `${total} cards`)),
@@ -191,7 +193,7 @@ export function createCharacterModal(io: ModalIO, repaint: () => void) {
   function chips(labels: string[], cls: string) {
     const counts = new Map<string, number>();
     for (const l of labels) counts.set(l, (counts.get(l) ?? 0) + 1);
-    return [...counts].map(([label, n]) => h('span', { class: `chip ${cls} ${signClass(label)}`, title: `${n} × ${label}` }, label, n > 1 ? h('sub', {}, `×${n}`) : null));
+    return [...counts].map(([label, n]) => h('span', { class: `chip ${cls} ${signClass(label)}`, title: `${n} × ${label}` }, short(label), n > 1 ? h('sub', {}, `×${n}`) : null));
   }
   function perkTile(p: PerkLine, applied: boolean, where: 'list' | 'shelf', mayChange: boolean, change: () => void) {
     const el = h('div', { role: 'button', tabindex: 0, class: `perk-tile ${applied ? 'applied' : 'open'} ${where}`, data: { perk: p.id, where }, draggable: mayChange,

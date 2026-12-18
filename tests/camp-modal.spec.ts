@@ -49,6 +49,10 @@ test('an item is dragged into its slot and back out; a wrong or full slot says w
   await expect(modal.locator('.slot[data-slot="legs"] .why')).toContainText('goes in body');
   await shot(page, 'modal-drag-wrong-slot');
   await modal.locator('.slot[data-slot="legs"]').dispatchEvent('dragleave', { dataTransfer: dt });
+  await modal.locator('.slot[data-slot="body"]').dispatchEvent('dragenter', { dataTransfer: dt });
+  await expect(modal.locator('.slot[data-slot="body"]')).toHaveClass(/drop-ok/);
+  await shot(page, 'modal-drag-valid-slot');
+  await modal.locator('.slot[data-slot="body"]').dispatchEvent('dragleave', { dataTransfer: dt });
   await coat.dispatchEvent('dragend', { dataTransfer: dt });
   // The right slot: a real drag.
   await coat.dragTo(modal.locator('.slot[data-slot="body"]'));
