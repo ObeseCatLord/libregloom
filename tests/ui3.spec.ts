@@ -53,7 +53,8 @@ test.describe('the second flight fixes', () => {
     await expect(dialog.getByRole('button')).toHaveText(['Back to the main menu', 'Host your own game']);
     await shot(page, '8-expired-invite');
     await dialog.getByRole('button', { name: 'Host your own game' }).click();
-    await expect(page.locator('#lobby')).toBeVisible({ timeout: 15_000 });
+    // A game of one's own is a camp: the pitch page.
+    await expect(page.getByRole('button', { name: 'Pitch camp' })).toBeVisible({ timeout: 15_000 });
     expect(page.url()).not.toContain('seat=');
   });
 
