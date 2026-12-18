@@ -11,7 +11,7 @@ import { createRules, type Action, type Journal, type PlayState, type PlayView }
 import { bundledJournal, bundledReopen, bundledRules, bundledTable } from './bundled';
 import { openCamp, type Table } from './host';
 import { outcomeOf } from './result';
-import { campKey, chatKey, nameKey, readSave, type CampSave } from './state';
+import { campKey, chatKey, nameKey, readSave, type CampAction, type CampSave } from './state';
 import { importedJournal, seatMembers } from './table';
 import { askName, createCamp, type CampIO } from './ui';
 import type { CampView } from './view';
@@ -83,7 +83,10 @@ async function openJournal(journal: Journal, edition: string): Promise<Table> {
   return { game: { seats: 4, apply: rules.apply, view: rules.view }, history, journal, content, rules };
 }
 
-export async function hostCamp(code: string, hooks: PageHooks) {
+/** A screen that does nothing: a camp host that runs without drawing (the bench plays the host for a visible guest). */
+const noScreen = (): ReturnType<typeof createCamp> => ({ open() {}, update() {}, chatLines() {}, phase() {}, paint() {}, root: document.createElement('div'), chat: {} } as unknown as ReturnType<typeof createCamp>);
+
+export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?: boolean } = {}) {
   const room = roomOf(code);
   const save = campSaveOf(code)!;
   const edition = save.meta?.edition ?? 'digital';
@@ -121,7 +124,7 @@ export async function hostCamp(code: string, hooks: PageHooks) {
       return { seat, url };
     }),
   };
-  const ui = createCamp(io);
+  const ui = opts.headless ? noScreen() : createCamp(io);
   const resumed = await camp.resume();
   current = resumed ?? null;
   const settle = (v: PlayView | null) => ui.phase(net?.phase() === 'table' ? 'table' : 'camp', v ? { result: v.result, title: v.title } : null);
@@ -145,7 +148,8 @@ export async function hostCamp(code: string, hooks: PageHooks) {
   ui.chatLines(net.chatLog(), true);
   // Replay what the chat had before this page loaded.
   if (!resumed) ui.phase('camp');
-  Object.assign(window, { campHost: { session: () => camp.session, campaign: () => camp.campaign, invites: () => io.invites!() } });
+  if (!opts.headless) Object.assign(window, { campUi: ui, campHost: { chat: (t: string) => net!.chat(t), send: (a: CampAction) => io.send(a), session: () => camp.session, campaign: () => camp.campaign, invites: () => io.invites!() } });
+  return { net, camp };
 }
 
 /** A guest of a camp: a name first (kept in this browser for the room), then the camp, or straight to the table when one is running. */
@@ -176,4 +180,5 @@ export async function joinCamp(invite: string, hooks: PageHooks) {
   });
   hooks.guest(guest);
   ui.phase('camp');
+  Object.assign(window, { campUi: ui });
 }

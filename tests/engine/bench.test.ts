@@ -421,3 +421,29 @@ test('the lost-connection clock reads in seconds, then minutes', () => {
   assert.equal(ago(0), '0 s'); assert.equal(ago(15_400), '15 s'); assert.equal(ago(59_600), '60 s'.replace('60 s', '1 min 00 s'));
   assert.equal(ago(65_000), '1 min 05 s'); assert.equal(ago(-5), '0 s');
 });
+
+// ---- camp states -------------------------------------------------------------------------------------------------------
+
+test('the camp states are scripts the camp reducer accepts, and the camp flight asks about bundled ones', async () => {
+  const { applySession, newSession } = await import('../../src/camp/state');
+  const { bundledState } = await import('../../src/camp/bundled');
+  const members = bundledState().members.map(m => m.id);
+  const camps = benchStates.filter((s): s is Extract<typeof s, { kind: 'session' }> => s.kind === 'session' && s.scenario === 'camp');
+  assert.equal(camps.length, 10);
+  for (const state of camps) {
+    const plan = state.camp!;
+    let session = newSession('Hiral');
+    const ctx = { members, names: {} };
+    const seatOf = (who: number) => (who === 0 ? 0 : who - 1 + (plan.view === 'guest' ? 2 : 1));
+    if (plan.view === 'guest') session = applySession(session, 1, { type: 'join', name: plan.named ?? 'Guest' }, ctx).session;
+    plan.peers.forEach((name, i) => { session = applySession(session, seatOf(i + 1), { type: 'join', name }, ctx).session; });
+    for (const step of [...plan.steps].sort((a, b) => a.at - b.at)) {
+      if ('act' in step) session = applySession(session, seatOf(step.who), step.act, ctx).session;
+      else if ('chat' in step || 'away' in step || 'back' in step) assert.ok(step.who <= plan.peers.length, `${state.id}: no such peer ${step.who}`);
+      else assert.ok(members.includes(step.open), `${state.id}: ${step.open} is a bundled character`);
+    }
+  }
+  const flight = bundledFlights.find(f => f.id === 'camp-flight')!;
+  assert.ok(flight.entries.length >= 6 && flight.entries.length <= 10);
+  for (const e of flight.entries) assert.ok(camps.some(s => s.id === e.state), `${e.state} is a camp state`);
+});

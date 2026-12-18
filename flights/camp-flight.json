@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "camp-flight",
+  "title": "The camp flight",
+  "intro": "Eight moments of the new camp: the place the party gathers between scenarios. Friends join, pick characters and ready up while you look. Poke at each, then press Done and say how it felt.",
+  "entries": [
+    {
+      "state": "camp-host-three-peers",
+      "question": "Three friends are in camp and have taken characters; one has stepped away. Can you tell at a glance who plays whom, who is here and who is ready? Is the chat where you expect it?"
+    },
+    {
+      "state": "camp-guest-name",
+      "question": "You opened an invitation. Does the name card tell you what happens next, and is one field and one button the right amount?"
+    },
+    {
+      "state": "camp-guest-joined",
+      "question": "You are Fennick and the host gave you the lantern bearer. Is it clear which area is yours and what you can change? Try dragging a character from the bench, or use the menu on a card."
+    },
+    {
+      "state": "camp-character-modal",
+      "question": "A character opened full size. Do you find the cards in hand, the modifier deck, perks and items where you look for them? Is anything cut off or too small?"
+    },
+    {
+      "state": "camp-edit-perks-items",
+      "question": "This character has a perk point. Tick a perk and try equipping an item: do the limits (slots, hand size) explain themselves?"
+    },
+    {
+      "state": "camp-start-anyway",
+      "question": "Two seats are not ready. Does the start button tell you who is missing, and is Start anyway what you would press?"
+    },
+    {
+      "state": "camp-everyone-ready",
+      "question": "Everyone is ready and the start button lights up. Does it feel final enough, or do you want a confirmation?"
+    },
+    {
+      "state": "camp-return-after-win",
+      "question": "The party is back from a win. Do the results above the party say what each character gained, and is it clear what to do next?"
+    }
+  ]
+}

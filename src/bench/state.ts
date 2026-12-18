@@ -10,6 +10,7 @@ import { zooDeck, bundledFixture } from '../content/zoo';
 import { type Action, type HeroStep, type Journal, type PlayState, type Setup } from '../play/rules';
 import type { MonsterMode } from '../play/monster-state';
 import { ENGINE_VERSION } from '../version';
+import type { CampAction, CampResult } from '../camp/state';
 
 export const BENCH_SCHEMA = 1;
 
@@ -95,13 +96,35 @@ export interface NetEvent { at: number; mode: NetMode }
 /** Which of the page's session scenarios this state plays. */
 export type SessionScenario =
   | 'host-invite' | 'guest-joins' | 'wrong-code' | 'expired-invite' | 'host-drops' | 'host-silent' | 'seat-reopened'
-  | 'saved-table' | 'old-save' | 'unreplayable-save' | 'missing-import';
+  | 'saved-table' | 'old-save' | 'unreplayable-save' | 'missing-import'
+  | 'camp';
+
+/** One beat of a camp script, `at` ms after the state opens. `who` 0 is the host, k the k-th scripted peer. */
+export type CampStep = { at: number; who: number } & (
+  | { chat: string }
+  | { act: CampAction }
+  | { away: true }
+  | { back: true }
+  /** Opens a character's modal on the screen (and scrolls to the section with this class). */
+  | { open: string; scroll?: string });
+/** A camp session state: who is on screen, who else is in the camp, and what happens. */
+export interface CampPlan {
+  view: 'host' | 'guest';
+  /** A guest's name when it was given before (else the name card shows). */
+  named?: string;
+  /** Scripted peers (names). With the host on screen they take seats 1, 2, 3; with a guest on screen, 2 and 3. */
+  peers: string[];
+  /** What the last table left in camp (a win to come back from). */
+  last?: CampResult;
+  steps: CampStep[];
+}
 export interface BenchSession extends BenchBase {
   kind: 'session';
   scenario: SessionScenario;
   /** The table the session plays on (a bundled fixture), with the commands reached before the moment. */
   table?: { source: BenchSource; steps: Step[]; seed?: number; monsters?: MonsterMode };
   net: { mode: NetMode; script?: NetEvent[] };
+  camp?: CampPlan;
   ui?: BenchUi;
 }
 export type BenchState = BenchTable | BenchSession;

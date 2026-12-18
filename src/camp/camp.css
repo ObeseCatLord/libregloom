@@ -92,9 +92,9 @@
 .camp-card .row, .camp-dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
 .camp-dialog { border: 1px solid var(--border-strong); border-radius: 10px; background: var(--panel-solid); color: var(--ink-primary); padding: 0; box-shadow: var(--shadow-inspector); font: 13px/1.4 var(--font-body); }
 .camp-dialog::backdrop { background: rgba(6,8,12,.78); backdrop-filter: blur(3px); }
-.camp-dialog.new-char { width: min(400px, 92vw); } .camp-dialog.new-char form { padding: 22px 24px; display: grid; gap: 12px; } .camp-dialog h2 { font: 600 19px var(--font-display); margin: 0; } .camp-dialog p { margin: 0; }
+.camp-dialog.new-char { max-width: none; width: min(400px, 92vw); } .camp-dialog.new-char form { padding: 22px 24px; display: grid; gap: 12px; } .camp-dialog h2 { font: 600 19px var(--font-display); margin: 0; } .camp-dialog p { margin: 0; }
 .camp-dialog h3 { font: 600 12px var(--font-display); color: var(--brass-end); text-transform: uppercase; letter-spacing: .09em; margin: 0 0 8px; }
-.char-modal { width: min(1180px, 96vw); height: min(780px, 92vh); } .char-modal[open] { display: block; }
+.char-modal { max-width: none; width: min(1180px, 96vw); height: min(780px, 92vh); } .char-modal[open] { display: block; }
 .cm { display: flex; flex-direction: column; height: 100%; }
 .cm-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border-inner); } .cm-head .crest { width: 54px; height: 54px; }
 .cm-head h2 { font-size: 21px; } .cm-note { margin: 8px 18px 0; color: var(--ink-secondary); font-size: 12px; } .cm-note.warn { color: var(--el-light); }
@@ -113,3 +113,6 @@
 .camp-result-card { position: fixed; top: 74px; left: 50%; transform: translateX(-50%); z-index: 45; display: flex; gap: 14px; align-items: center; padding: 10px 16px; background: var(--panel-solid); border: 1px solid var(--brass-outline); border-radius: 8px; box-shadow: var(--shadow-inspector); color: var(--ink-primary); font: 13px var(--font-body); }
 .camp-result-card[hidden] { display: none; }
 @media (max-width: 1000px) { .camp-cols { grid-template-columns: 1fr; } .areas { grid-template-columns: 1fr; } .cm-body { grid-template-columns: 1fr; } .camp-side { position: static; } }
+/* The bench's own buttons sit at the bottom edge while a camp is on screen, clear of the player areas. */
+body:has(.camp) .bench-bar { top: auto; bottom: 10px; right: 10px; z-index: 60; }
+.cm-col ul + h3, .cm-col p + h3 { margin-top: 18px; }

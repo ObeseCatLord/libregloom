@@ -394,6 +394,8 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
   }
 
   return {
+    /** Opens a character's modal (the bench and the tests use it). */
+    open,
     /** The session changed (or the link dropped: null with a message). */
     update(next: SessionInfo<CampView> | null, message?: string) {
       if (next) { info = next; lastInfo = next; receivedAt = Date.now(); notice = ''; } else { info = lastInfo ? { ...lastInfo, error: undefined } : null; notice = message ?? ''; }

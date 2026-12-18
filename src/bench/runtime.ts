@@ -9,10 +9,12 @@ import { buildJournal, journalOf, NET_MODES, splitLeadIn, type BenchSession, typ
 import { benchState } from './states';
 import { FAKE_HOST_ID, fakeNet, type FakeNet } from './fake-net';
 import { loadBenchState } from './store';
+import { openCampState, type CampBoot, type CampGuestBoot } from './camp';
 
 export type BenchBoot =
   | { kind: 'host'; code: string }
   | { kind: 'guest'; invite: string }
+  | CampBoot | CampGuestBoot
   | { kind: 'lobby'; fault?: 'import' }
   | { kind: 'message'; text: string };
 
@@ -68,6 +70,7 @@ export async function openBench(id: string): Promise<OpenBench> {
   }
 
   for (const e of state.net.script ?? []) timers.push(setTimeout(() => net.setMode(e.mode), e.at));
+  if (state.scenario === 'camp') return done(await openCampState(state.camp!, timers, closers));
   const journal = journalFor(state);
   switch (state.scenario) {
     case 'host-invite': return done({ kind: 'host', code: storeTable(journal!, true) });

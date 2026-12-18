@@ -226,6 +226,8 @@ async function bootBench(id: string) {
     document.title = `Libregloom · ${open.state.title}`;
     const boot = open.boot;
     if (boot.kind === 'host') await bootHost(boot.code);
+    else if (boot.kind === 'camp-host') await hostCamp(boot.code, campHooks);
+    else if (boot.kind === 'camp-guest') await joinCamp(boot.invite, campHooks);
     else if (boot.kind === 'guest') bootGuest(boot.invite);
     else if (boot.kind === 'lobby') {
       if (boot.fault === 'import') get = () => Promise.reject(new Error('No import here.'));

@@ -72,6 +72,20 @@ tab, and the action panel follows whoever is acting. The host can reassign any c
 (logged as a ruling), and a guest can pick up an extra character with **Also play X**. Seats see the hands of every
 character they control. Journals from before this replay unchanged.
 
+## The camp
+
+`camp.html` (the "Camp" link on the front page) pitches a camp: your name, the game, and optionally the bundled demo party (invented characters, no import needed). The camp is the home of a session. The host opens it, each guest gives a name and lands in it, and everyone sees the whole party, benched and retired characters included.
+
+- Drag a character card onto a player's area (or use the card's menu) to say who plays it. A player can hold several; guests take unclaimed characters, the host can move anything.
+- Click a card to open it full size: ability cards and the hand, the modifier deck after perks, perks and items. The owner or host edits perks, equipped items (slot rules) and the hand. The bench has a "New character" card.
+- Each player marks ready. The host picks the scenario from the list; Start lights up when every player with a character is ready and reads "Start anyway" otherwise. Starting seats players by the assignments.
+- Chat sits in the camp and becomes a collapsible panel at the table. It is kept for the session and is not part of the table journal.
+- After a win or loss, "Return to camp" brings the party back with the results (XP, gold, resources, numbered treasures) already on the characters. Battle-goal checkmarks are not earned at the table yet.
+
+The camp has its own small journal (`libregloom-camp:<room>`) next to the table's; it outlives any one table, so a reload lands in camp or at the running table. The network protocol is in `src/play/net.ts` (`hostSession`/`joinSession`; the old `hostTable`/`joinTable` still work). Snapshots without a phase are tables, so old invite links and saved sessions load as before. Camp bench states and a camp flight are in the state bench (`flights/camp-flight.json`).
+
+What the Digital import gives the camp: the roster (party and bench) with ticked perks, perk points, equipped and bound items, owned cards and the chosen hand. Retired characters are recorded by name and class only, so one appears only if the party page recorded it; unknown perks and items show as ids.
+
 ## Moving, selecting and editing at the table
 
 Choosing a hex for a move shows a see-through figure where it would end and the path to it (an arrow for a push or

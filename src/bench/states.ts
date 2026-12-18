@@ -1,8 +1,9 @@
 // The bundled bench states. Every one is built on the rules zoo's own boards and cards (src/content/zoo),
 // so they are safe to ship; a state saved from a table over a private import stays on the machine it was made on.
-import { BENCH_SCHEMA, type BenchSession, type BenchState, type BenchTable, type NetEvent, type Step } from './state';
+import { BENCH_SCHEMA, type CampPlan, type CampStep, type BenchSession, type BenchState, type BenchTable, type NetEvent, type Step } from './state';
 import type { Hex } from '../hex';
 import { bundledFixture } from '../content/zoo';
+import type { CampResult } from '../camp/state';
 
 const table = (id: string, group: string, title: string, label: string, rest: Omit<BenchTable, 'schema' | 'kind' | 'id' | 'group' | 'title' | 'label'>): BenchTable =>
   ({ schema: BENCH_SCHEMA, kind: 'table', id, group, title, label, ...rest });
@@ -13,7 +14,7 @@ const solo: Step = { solo: true };
 const hex = (q: number, r: number): Hex => ({ q, r });
 
 export const TABLE_GROUPS = ['Choosing cards', 'Your turn', 'Monsters', 'Rest and exhaustion', 'Exploring', 'Endings'] as const;
-export const SESSION_GROUPS = ['Hosting and joining', 'When the network misbehaves', 'Saved tables'] as const;
+export const SESSION_GROUPS = ['Camp', 'Hosting and joining', 'When the network misbehaves', 'Saved tables'] as const;
 
 /** A table on a short network script: the guest's connection drops at 4 s and returns at 9 s. */
 const hostDrops: NetEvent[] = [{ at: 4000, mode: 'refuse' }, { at: 9000, mode: 'normal' }];
@@ -24,7 +25,59 @@ const hostSilent: NetEvent[] = [{ at: 3000, mode: 'vanish' }, { at: 14000, mode:
 /** A table already two characters into a round, for the session states that need a table to talk about. */
 const midRound = { source: { fixture: 'zoo/monster-round' }, steps: [{ choose: 'first' as const }, { endTurnsUntil: 'scribe' as const }] satisfies Step[], monsters: 'run' as const };
 
+// ---- camp states: the bundled demo party (invented characters), with scripted peers -----------------------------
+const V = 'lantern-vessa-thornwick', O = 'grave-orrin-ashgrove', M = 'tide-mirelle-dunmore', T = 'ember-tallow';
+const SALT = 'salt-vault';
+const assign = (at: number, who: number, member: string, to: number | null): CampStep => ({ at, who, act: { type: 'assign', member, to } });
+const chat = (at: number, who: number, text: string): CampStep => ({ at, who, chat: text });
+const ready = (at: number, who: number, on = true, seat?: number): CampStep => ({ at, who, act: { type: 'ready', on, seat } });
+/** The host with three peers, who each take a character. */
+const gathering: CampStep[] = [
+  chat(700, 1, 'Evening all. The lantern is lit.'), assign(900, 1, V, 1), assign(1200, 2, O, 2), assign(1500, 0, M, 0), assign(1800, 3, T, 3),
+  chat(2100, 2, 'Is the maul better than the flint for the vault?'), chat(2500, 3, 'Tallow is only level one, be kind.'),
+];
+const win: CampResult = {
+  scenario: SALT, title: 'The Salt Vault', success: true, level: 1,
+  members: [{ id: V, name: 'Vessa Thornwick', xp: 12, gold: 9, treasures: [] }, { id: O, name: 'Orrin Ashgrove', xp: 10, gold: 4, treasures: [] }, { id: M, name: 'Mirelle Dunmore', xp: 11, gold: 6, treasures: [] }],
+};
+const camp = (id: string, title: string, label: string, plan: CampPlan, mode: NetEvent[] = []): BenchSession =>
+  session(id, 'Camp', title, label, { scenario: 'camp', camp: plan, net: { mode: 'normal', script: mode } });
+const rejoin: NetEvent[] = [{ at: 5000, mode: 'refuse' }, { at: 8000, mode: 'normal' }];
+
 export const benchStates: BenchState[] = [
+  // ---- camp states ---------------------------------------------------------------------------------------------------
+  camp('camp-host-three-peers', 'The host with three peers in camp', 'Three friends join, chat and take characters; one steps away.', {
+    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3600, who: 2, away: true }, ready(3000, 1)],
+  }),
+  camp('camp-guest-name', 'A guest opens an invitation', 'The name card comes first, before the guest sees the camp.', {
+    view: 'guest', peers: ['Bram', 'Sorrel'], steps: [assign(500, 0, O, 2), assign(800, 0, T, 3), chat(1200, 1, 'Anyone here yet?')],
+  }),
+  camp('camp-guest-joined', 'A guest, once in camp', 'Fennick has joined; the host hands over the lantern bearer and the others talk.', {
+    view: 'guest', named: 'Fennick', peers: ['Bram', 'Sorrel'], steps: [assign(500, 0, O, 2), assign(800, 0, T, 3), assign(1900, 0, V, 1), assign(2100, 0, M, 0), chat(2500, 1, 'Welcome, Fennick.'), chat(3000, 2, 'Mind the salt, it gets everywhere.')],
+  }),
+  camp('camp-character-modal', 'A character opened full size', 'The tide caller’s card: cards, the hand, the modifier deck, perks and items.', {
+    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, open: M }],
+  }),
+  camp('camp-edit-perks-items', 'Editing perks and items', 'The lantern bearer has a perk point to spend; the host and the owner can change perks, items and the hand.', {
+    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, open: V }],
+  }),
+  camp('camp-everyone-ready', 'Everyone is ready', 'A scenario is chosen and every seat with a character is ready: Start is lit.', {
+    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, act: { type: 'scenario', id: SALT } }, ready(3300, 1), ready(3500, 2), ready(3700, 3), ready(3900, 0)],
+  }),
+  camp('camp-start-anyway', 'Start anyway', 'Two seats have not marked ready, so the host sees Start anyway.', {
+    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, act: { type: 'scenario', id: SALT } }, ready(3300, 1), ready(3900, 0)],
+  }),
+  camp('camp-return-after-win', 'Back at camp after a win', 'The results sit above the party: experience and gold already added to the characters.', {
+    view: 'host', peers: ['Wren', 'Bram'], last: win, steps: [assign(500, 1, V, 1), assign(700, 2, O, 2), assign(900, 0, M, 0), chat(1500, 1, 'That went better than the zoo.')],
+  }),
+  camp('camp-reconnect-camp', 'A guest reconnects into camp', 'The link drops at 5 s and returns at 8 s; the guest lands back in camp.', {
+    view: 'guest', named: 'Fennick', peers: ['Bram', 'Sorrel'], steps: [assign(1800, 0, V, 1), assign(2000, 0, O, 2), chat(2500, 1, 'Did anyone else lose the link?')],
+  }, rejoin),
+  camp('camp-reconnect-table', 'A guest reconnects into a running table', 'The host starts the scenario at 2.8 s; the link drops at 5 s and returns at 8 s, to the table.', {
+    view: 'guest', named: 'Fennick', peers: ['Bram', 'Sorrel'], steps: [assign(1500, 0, V, 1), assign(1600, 0, O, 2), assign(1700, 0, M, 0), ready(1900, 0, true, 0), ready(2000, 0, true, 1), ready(2100, 0, true, 2),
+      { at: 2400, who: 0, act: { type: 'scenario', id: SALT } }, { at: 2800, who: 0, act: { type: 'start' } }],
+  }, rejoin),
+
   // ---- table states ------------------------------------------------------------------------------------------------
   table('cards-three-heroes', 'Choosing cards', 'Choosing cards for three heroes', 'One tab, three hands, nothing chosen yet.', {
     source: { fixture: 'zoo/push-into-trap' }, steps: [solo], monsters: 'run',
