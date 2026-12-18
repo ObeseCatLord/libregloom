@@ -103,7 +103,7 @@ test.describe('GM batch', () => {
     const committed = (await viewOf(page))!;
     expect(committed.log.at(-1)!.batchFrom).toBe(start.revision);
     await page.locator('[data-drawer="history-panel"]').click();
-    await expect(page.locator('#game-log li.batch')).toContainText('GM batch, 1 change (moved by hand)');
+    await expect(page.locator('#game-log li.batch')).toContainText('GM commit, 1 change (moved by hand)');
     await page.getByRole('button', { name: 'Undo last' }).click();
     const undone = (await viewOf(page))!;
     expect(undone.figures.find(f => f.id === hound.id)!.hex).toEqual(hound.hex);
