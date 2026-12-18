@@ -14,8 +14,8 @@ async function hostVault(page: Page, online = false) {
   await page.getByRole('button', { name: 'Host this table' }).click();
   await ready(page);
   const invite = async (seat: number) => {
-    const link = page.getByRole('link', { name: `Open seat ${seat}` });
-    await expect(link).toBeVisible({ timeout: 15_000 });
+    const link = page.locator('#seats a', { hasText: `Open seat ${seat}` });
+    await expect(link).toBeAttached({ timeout: 15_000 });
     return new URL((await link.getAttribute('href'))!, page.url()).href;
   };
   return invite;

@@ -768,12 +768,18 @@ function showOrder(v: PlayView) {
   list.hidden = !v.order.length;
 }
 
-/** Invitations and seat claims live in the Table drawer; it opens once, by itself, when someone needs them (the host of a table with several characters, a guest with no character yet). */
-let seatsOffered = false;
+/**
+ * Invitations and seat claims live in the Table drawer. A guest with no character yet has nothing else to do, so it opens for them,
+ * once, and closes again when they have claimed one. The host's Table button pulses until opened, and never opens by itself:
+ * a drawer over the board would eat clicks.
+ */
+let seatsSeen = false, seatsAuto = false;
 function offerSeats(v: PlayView) {
-  if (seatsOffered || openDrawer) return;
-  const needs = isHost ? v.heroes.length > 1 && (!v.fixture || hostCode.split('.').length > 4) : !v.heroes.some(x => x.seat === v.seat);
-  if (needs) { seatsOffered = true; setDrawer('table-panel'); }
+  const needs = isHost ? v.heroes.length > 1 : !v.heroes.some(x => x.seat === v.seat);
+  document.querySelector('[data-drawer="table-panel"]')?.classList.toggle('attention', isHost && needs && !seatsSeen && openDrawer !== 'table-panel');
+  if (openDrawer === 'table-panel') seatsSeen = true;
+  if (!isHost && needs && !seatsSeen && !openDrawer) { seatsSeen = seatsAuto = true; setDrawer('table-panel'); }
+  else if (!isHost && !needs && seatsAuto && openDrawer === 'table-panel') { seatsAuto = false; setDrawer(null); }
 }
 
 function showSeats(v: PlayView) {

@@ -281,3 +281,8 @@ body.play .zoo-panel { top: var(--edge); right: auto; left: 320px; width: 228px;
 
 /* Condition toggles carry their whole names; the popup is narrow, so the type is small and tight. */
 #inspect .cond-toggle { font-size: 8.5px; letter-spacing: 0; padding: 4px 0; overflow: hidden; text-overflow: clip; white-space: nowrap; }
+
+/* The Table button asks for a look once, when seats need claiming or inviting. */
+.toolbar-cluster .tool-btn.attention { border-color: var(--brass-end); color: var(--brass-end); animation: seat-pulse 1.6s ease-in-out infinite; }
+@keyframes seat-pulse { 50% { box-shadow: 0 0 0 4px rgba(216, 180, 92, .28); } }
+@media (prefers-reduced-motion: reduce) { .toolbar-cluster .tool-btn.attention { animation: none; box-shadow: 0 0 0 3px rgba(216, 180, 92, .28); } }

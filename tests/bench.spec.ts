@@ -31,7 +31,7 @@ const settle: Record<string, (page: Page) => Promise<void>> = {
   'door-reveal': async page => expect(page.locator('#game-log')).toContainText('Revealed Room B'),
   'scenario-won': async page => expect(page.locator('#result')).toHaveText('Scenario won'),
   'scenario-lost': async page => expect(page.locator('#result')).toHaveText('Scenario lost'),
-  'host-invite': async page => expect(page.getByRole('link', { name: 'Open seat 2' })).toBeVisible({ timeout: 10_000 }),
+  'host-invite': async page => expect(page.locator('#seats a', { hasText: 'Open seat 2' })).toBeAttached({ timeout: 10_000 }),
   'guest-joins': async page => expect(page.locator('#you h2')).toBeVisible({ timeout: 15_000 }),
   'wrong-code': async page => expect(page.locator('#flow-end')).toContainText('Invalid seat invitation'),
   'expired-invite': async page => expect(page.locator('#flow-end')).toContainText('no longer valid', { timeout: 10_000 }),

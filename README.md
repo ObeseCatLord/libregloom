@@ -109,8 +109,15 @@ A bench state may hold back its last few commands (`leadIn`): the page loads the
 them with their normal animations, so a door reveal or a monster's plan happens in front of you. **Reset** (the
 toolbar, or the flight's dock) reloads the state from scratch.
 
+The table puts every confirm, cancel, skip, end turn, tie choice and Done in one decision bar at the bottom centre
+(nothing else on the page confirms anything; `tests/ui3.spec.ts` walks several states and fails if a stray one turns up).
+Entering GM mode marks a checkpoint: figures you move leave a see-through copy where they stood, and leaving GM mode opens
+a summary in plain words. **Commit changes** records the batch as one ruling (Undo last takes all of it back at once);
+**Discard** returns the table to the checkpoint.
+
 A flight is a JSON manifest of bench states, each with a question (`flights/first-flight.json`, about 12 states and
-10 to 15 minutes; `flights/second-flight.json` re-asks the moments that went badly). Run one from
+10 to 15 minutes; `flights/second-flight.json` re-asks the moments that went badly; `flights/third-flight.json` re-asks them over the
+round-three layout: one decision bar, the hand as a list, physical card faces and the GM batch). Run one from
 `bench.html#flight=<id>`. After each state you vote good, meh or bad, may add a tag (confusing, slow, ugly, great)
 and a note, and can bookmark a moment at any time. The question stays on screen while you vote, and **Back to the
 table** returns to the live state before you answer. **Reset this moment** reloads the state (recorded in the

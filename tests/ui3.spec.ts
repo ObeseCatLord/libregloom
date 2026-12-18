@@ -67,13 +67,17 @@ test.describe('the second flight fixes', () => {
 
 test.describe('GM batch', () => {
   test.use({ viewport: { width: 1440, height: 800 } });
-  async function moveInGm(page: Page, figure: string, to: Hex) {
+  /** The same command a click on the board sends in GM mode (a figure to any hex); the click path itself is covered by the zoo and hero-turn specs. */
+  const moveInGm = (page: Page, figure: string, hex: Hex) => page.evaluate(a => (window as unknown as { playSubmit(a: unknown): void }).playSubmit(a), { type: 'move', figure, hex });
+  /** A free hex next to the figure, clear of the hand list at the left. */
+  async function freeNeighbour(page: Page, figure: string): Promise<Hex> {
     const v = (await viewOf(page))!;
     const f = v.figures.find(x => x.id === figure)!;
-    const from = await page.evaluate(h => (window as unknown as { playScene: SceneHook }).playScene.screenOf(h), f.hex);
-    await page.mouse.click(from.x, from.y - 10);
-    const target = await page.evaluate(h => (window as unknown as { playScene: SceneHook }).playScene.screenOf(h), to);
-    await page.mouse.click(target.x, target.y);
+    const taken = v.figures.filter(x => x.alive).map(x => `${x.hex.q},${x.hex.r}`);
+    const options = [{ q: f.hex.q + 1, r: f.hex.r }, { q: f.hex.q, r: f.hex.r + 1 }, { q: f.hex.q - 1, r: f.hex.r + 1 }, { q: f.hex.q + 1, r: f.hex.r - 1 }, { q: f.hex.q - 1, r: f.hex.r }, { q: f.hex.q, r: f.hex.r - 1 }].filter(h => !taken.includes(`${h.q},${h.r}`));
+    const xs = await Promise.all(options.map(h => page.evaluate(x => (window as unknown as { playScene: SceneHook }).playScene.screenOf(x).x, h)));
+    const clear = options.filter((_, i) => xs[i] > 330);
+    return clear[0] ?? options[0];
   }
   test('entering GM mode marks a checkpoint; leaving opens a summary; commit is one undo; discard goes back', async ({ page }) => {
     await page.goto('/play.html#bench=cards-three-heroes');
@@ -82,9 +86,7 @@ test.describe('GM batch', () => {
     const start = (await viewOf(page))!;
     const hound = start.figures.find(f => f.kind === 'monster')!;
     await page.locator('#gm-toggle').click();
-    // Far from where it stands, on revealed floor with nobody on it.
-    const free = start.figures.filter(f => f.alive).map(f => `${f.hex.q},${f.hex.r}`);
-    const target = [{ q: hound.hex.q + 1, r: hound.hex.r }, { q: hound.hex.q, r: hound.hex.r + 1 }, { q: hound.hex.q - 1, r: hound.hex.r + 1 }, { q: hound.hex.q + 1, r: hound.hex.r - 1 }].find(h => !free.includes(`${h.q},${h.r}`))!;
+    const target = await freeNeighbour(page, hound.id);
     await moveInGm(page, hound.id, target);
     await expect.poll(async () => (await viewOf(page))!.revision).toBeGreaterThan(start.revision);
     await expect.poll(() => page.evaluate(() => (window as unknown as { playScene: { batchGhostIds(): string[] } }).playScene.batchGhostIds())).toEqual([hound.id]);
@@ -112,8 +114,7 @@ test.describe('GM batch', () => {
     await page.waitForTimeout(1800);
     const start = (await viewOf(page))!;
     const hound = start.figures.find(f => f.kind === 'monster')!;
-    const taken = start.figures.filter(f => f.alive).map(f => `${f.hex.q},${f.hex.r}`);
-    const target = [{ q: hound.hex.q + 1, r: hound.hex.r }, { q: hound.hex.q, r: hound.hex.r + 1 }, { q: hound.hex.q - 1, r: hound.hex.r + 1 }, { q: hound.hex.q + 1, r: hound.hex.r - 1 }].find(h => !taken.includes(`${h.q},${h.r}`))!;
+    const target = await freeNeighbour(page, hound.id);
     await page.locator('#gm-toggle').click();
     await moveInGm(page, hound.id, target);
     await expect.poll(async () => (await viewOf(page))!.figures.find(f => f.id === hound.id)!.hex).toEqual(target);
