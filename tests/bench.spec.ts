@@ -18,18 +18,20 @@ const watch = (page: Page) => {
 /** What each state must show once it has settled. */
 const settle: Record<string, (page: Page) => Promise<void>> = {
   'cards-three-heroes': async page => { await expect(page.locator('.hero-tab')).toHaveCount(3); await expect(page.locator('#seats')).toContainText('You play every character'); },
-  'half-played-move': async page => { await expect(page.locator('#turn')).toContainText('Ropewright'); await expect(page.locator('#turn')).toContainText(/move/i); },
-  'aoe-placement': async page => expect(page.locator('#turn')).toContainText('Ropewright'),
-  'push-choice': async page => expect(page.locator('#turn')).toContainText('Ropewright'),
+  'half-played-move': async page => { await expect(page.locator('#decision')).toContainText('Ropewright'); await expect(page.locator('#decision')).toContainText(/move/i); },
+  'aoe-placement': async page => expect(page.locator('#decision')).toContainText(/Attack \d+, range/),
+  'committed-cards': async page => { await expect(page.locator('.committed-cards .gcard')).toHaveCount(2); await expect(page.locator('#decision')).toContainText('Ropewright'); },
+  'card-faces': async page => { await expect(page.locator('.committed-cards .gcard')).toHaveCount(2); await expect(page.locator('.gcard .gc-line').first()).toBeVisible(); },
+  'push-choice': async page => expect(page.locator('#decision')).toContainText(/Push Gravel Hound/),
   'monster-tie': async page => expect(page.locator('.monster-choice')).toContainText('Tie'),
-  'monster-mid-turn': async page => expect(page.locator('.monster-panel')).toBeVisible(),
+  'monster-mid-turn': async page => expect(page.locator('.monster-panel')).toBeAttached(),
   'resolve-by-hand': async page => expect(page.locator('.monster-manual')).toContainText('Resolve by hand'),
   'exhausted-hero': async page => expect(page.locator('#round')).toContainText('Round 2'),
   'long-rest': async page => expect(page.getByRole('button', { name: 'Lose it and rest' })).toBeVisible(),
   'door-reveal': async page => expect(page.locator('#game-log')).toContainText('Revealed Room B'),
   'scenario-won': async page => expect(page.locator('#result')).toHaveText('Scenario won'),
   'scenario-lost': async page => expect(page.locator('#result')).toHaveText('Scenario lost'),
-  'host-invite': async page => expect(page.getByRole('link', { name: 'Open seat 2' })).toBeVisible({ timeout: 10_000 }),
+  'host-invite': async page => expect(page.locator('#seats a', { hasText: 'Open seat 2' })).toBeAttached({ timeout: 10_000 }),
   'guest-joins': async page => expect(page.locator('#you h2')).toBeVisible({ timeout: 15_000 }),
   'wrong-code': async page => expect(page.locator('#flow-end')).toContainText('Invalid seat invitation'),
   'expired-invite': async page => expect(page.locator('#flow-end')).toContainText('no longer valid', { timeout: 10_000 }),
@@ -75,7 +77,7 @@ test('the host drops, the guest says so, and the table comes back without a clic
   test.setTimeout(60_000);
   await page.goto('/play.html#bench=host-drops');
   await ready(page);
-  await expect(page.locator('#message')).toHaveText(/Reconnecting…|refused/, { timeout: 10_000 });
+  await expect(page.locator('#message')).toContainText('connection lost', { timeout: 10_000 });
   if (shots) await page.screenshot({ path: `${shots}/bench-host-drops-reconnecting.png` });
   await expect(page.locator('#message')).toHaveText('', { timeout: 20_000 });
   expect((await viewOf(page))!.seat).toBe(1);
@@ -108,7 +110,7 @@ test('the overlay switches the fake network live and reports what it did to the 
   await expect(pop.getByRole('radio', { name: 'slow' })).toBeChecked();
   await pop.getByRole('radio', { name: 'refuse' }).check();
   await expect(pop).toContainText('closes every link');
-  await expect(page.locator('#message')).toHaveText(/Reconnecting…|refused/);
+  await expect(page.locator('#message')).toHaveText(/Reconnecting…|Lost the host|refused/);
   await pop.getByRole('radio', { name: 'normal' }).check();
   await expect(page.locator('#message')).toHaveText('', { timeout: 15_000 });
   if (shots) { await pop.getByRole('radio', { name: 'drop' }).check(); await page.screenshot({ path: `${shots}/bench-overlay.png` }); }

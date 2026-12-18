@@ -6,8 +6,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { hexKey, hexToWorld, type Hex } from '../hex';
 import { heroRecipe, monsterRecipe } from '../art/kit';
 import { Torchlight } from '../art/torchlight';
+import { FLOOR_TOP } from '../art/floor';
 import { drawBoard, frameBoard, ring, standFigure, tileGeometry, type Pickable } from '../art/scenario-board';
 import type { FigureView, PlayView } from './rules';
+import type { Ghost, PlanMarks } from './plan-marks';
 
 type Figures = PlayView['figures'];
 export type Pick = { figure?: string; hex?: Hex; prop?: string };
@@ -23,20 +25,19 @@ const inspectMark = new T.MeshBasicMaterial({ color: '#7fd4ff', side: T.DoubleSi
 const lineMaterial = (color: string) => new T.MeshBasicMaterial({ color, transparent: true, opacity: .85, depthWrite: false });
 const hintMaterial = new T.MeshBasicMaterial({ color: '#4ec98f', transparent: true, opacity: .28, depthWrite: false });
 const hintGeometry = new T.CircleGeometry(.8, 6);
+const emphasisGeometry = new T.RingGeometry(.62, .86, 6);
+const emphasisMaterial = new T.MeshBasicMaterial({ color: '#fff2b8', transparent: true, opacity: .95, depthWrite: false, side: T.DoubleSide });
 // The engine's monster plan: its route, where it may end, and whom it may attack.
 const routeMaterial = new T.MeshBasicMaterial({ color: '#c9a24d', transparent: true, opacity: .32, depthWrite: false });
 const destinationMaterial = new T.MeshBasicMaterial({ color: '#f0cf6e', transparent: true, opacity: .62, depthWrite: false });
-/** A translucent copy of a figure standing where a proposed move would leave it (or a forced move would leave its target). */
-export type Ghost = { figure: string; hex: Hex };
-/** A path drawn over the board: hex centres in order; `arrow` ends it in an arrowhead (a push or pull). */
-export type PathLine = { path: Hex[]; arrow?: boolean; color?: string };
-export type PlanMarks = { route: Hex[]; destinations: Hex[]; targets: string[]; /** Hexes of an area being placed, and figures picked as targets. */ area?: Hex[]; ghost?: Ghost; line?: PathLine };
+export type { Ghost, PathLine, PlanMarks } from './plan-marks';
 /** What the page wants marked on the board besides the plan. */
 export type Marks = {
   /** The figure whose turn it is / who acts (gold ring). */ actor?: string;
   /** The figure whose hand and turn controls are showing (thick solid ring). */ active?: string;
   /** The figure whose stats are inspected (thin outline). */ target?: string;
   reach?: Hex[]; plan?: PlanMarks;
+  /** GM batch: translucent copies where figures stood at the checkpoint. */ batch?: { figure: string; hex: Hex }[];
   /** A rollback: figures jump to where they were, no tween. */ snap?: boolean;
 };
 /** Milliseconds a figure takes per hex when it walks. */
@@ -227,6 +228,8 @@ export class PlayScene {
   private readonly board = new T.Group();
   private readonly pieces = new T.Group();
   private readonly planMarks = new T.Group();
+  /** Hexes the page wants stressed right now (an option the pointer is on, in the decision bar). */
+  private readonly emphasis = new T.Group();
   private readonly torches = new Torchlight();
   private readonly mixers = new Map<string, T.AnimationMixer>();
   private readonly figures = new Map<string, { group: T.Group; label: T.Sprite; key: string; hex: string }>();
@@ -242,6 +245,7 @@ export class PlayScene {
   private readonly active = new T.Mesh(activeGeometry, activeMark);
   private readonly ghosts = new T.Group();
   private ghost: { look: string; group: T.Group } | null = null;
+  private readonly batchGhosts = new Map<string, { look: string; group: T.Group }>();
   /** Figures walking: world points to pass through, when it began and how long each hex takes. */
   private readonly walks = new Map<string, { points: T.Vector3[]; start: number; perHex: number }>();
   /** Anything else in motion (a reveal, a figure appearing, the camera): called with the time, returns true when finished. */
@@ -261,6 +265,10 @@ export class PlayScene {
   revealMs = 750;
   onPick: (pick: Pick) => void = () => {};
   onDrag: (figure: string, hex: Hex) => void = () => {};
+  /** The pointer moved over the board: what is under it (null off the board or over something that is not pickable). */
+  onHover: (pick: Pick | null) => void = () => {};
+  /** Called after each drawn frame (the page keeps popups beside the figures they are about). */
+  onFrame: () => void = () => {};
 
   constructor(private readonly stage: HTMLElement) {
     const { renderer, scene, camera } = this;
@@ -279,7 +287,7 @@ export class PlayScene {
     this.moon.castShadow = true;
     this.moon.shadow.mapSize.set(2048, 2048);
     this.moon.shadow.bias = -.0015;
-    scene.add(this.moon, this.moon.target, this.board, this.pieces, this.hints, this.planMarks, this.ghosts, this.torches.group);
+    scene.add(this.moon, this.moon.target, this.board, this.pieces, this.hints, this.planMarks, this.emphasis, this.ghosts, this.torches.group);
     for (const m of [this.actor, this.target, this.active]) { m.rotation.x = -Math.PI / 2; m.position.y = .13; m.visible = false; scene.add(m); }
     const clock = new T.Clock();
     renderer.setAnimationLoop(() => {
@@ -288,6 +296,7 @@ export class PlayScene {
       this.torches.update(clock.elapsedTime);
       this.step(performance.now());
       renderer.render(scene, camera);
+      this.onFrame();
     });
     new ResizeObserver(() => {
       if (!stage.clientHeight) return;
@@ -332,13 +341,14 @@ export class PlayScene {
     this.mark(this.target, view.figures.find(f => f.id === marks.target));
     this.mark(this.active, view.figures.find(f => f.id === marks.active));
     this.updateGhost(view, marks.plan?.ghost);
+    this.updateBatchGhosts(view, marks.batch ?? []);
     this.shownOnce = true;
     this.hints.clear();
     for (const hex of marks.reach ?? []) {
       const m = new T.Mesh(hintGeometry, hintMaterial);
       const { x, z } = hexToWorld(hex);
       m.rotation.x = -Math.PI / 2; m.rotation.z = Math.PI / 6;
-      m.position.set(x, .012, z);
+      m.position.set(x, FLOOR_TOP + .004, z);
       this.hints.add(m);
     }
     this.planMarks.clear();
@@ -349,20 +359,36 @@ export class PlayScene {
       m.position.set(x, y, z);
       this.planMarks.add(m);
     };
-    for (const hex of marks.plan?.route ?? []) flat(hintGeometry, routeMaterial, hex, .014);
-    for (const hex of marks.plan?.destinations ?? []) flat(hintGeometry, destinationMaterial, hex, .02);
-    for (const hex of marks.plan?.area ?? []) flat(hintGeometry, areaMaterial, hex, .024);
+    for (const hex of marks.plan?.route ?? []) flat(hintGeometry, routeMaterial, hex, FLOOR_TOP + .008);
+    for (const hex of marks.plan?.destinations ?? []) flat(hintGeometry, destinationMaterial, hex, FLOOR_TOP + .014);
+    for (const hex of marks.plan?.area ?? []) flat(hintGeometry, areaMaterial, hex, FLOOR_TOP + .02);
     for (const id of marks.plan?.targets ?? []) {
       const f = view.figures.find(x => x.id === id);
-      if (f) flat(markGeometry, targetMark, f.hex, .03);
+      if (f) flat(markGeometry, targetMark, f.hex, FLOOR_TOP + .026);
     }
     const line = marks.plan?.line;
     if (line && line.path.length > 1) this.planMarks.add(this.ribbon(line.path, line.color ?? '#f0cf6e', line.arrow ? .2 : .13, Boolean(line.arrow)));
     await Promise.all(loads);
   }
 
+  /** Rings the given hexes brightly (replacing any earlier emphasis); an empty list clears it. */
+  emphasize(hexes: Hex[]) {
+    this.emphasis.clear();
+    for (const hex of hexes) {
+      const m = new T.Mesh(emphasisGeometry, emphasisMaterial);
+      const { x, z } = hexToWorld(hex);
+      m.rotation.x = -Math.PI / 2; m.rotation.z = Math.PI / 6;
+      m.position.set(x, FLOOR_TOP + .03, z);
+      this.emphasis.add(m);
+    }
+  }
+  /** How many hexes are emphasised (for tests). */
+  emphasized() { return this.emphasis.children.length; }
+
   /** Tells the scene a figure is about to walk this path (its first hex is where it stands now), so the walk follows it. */
   hintPath(id: string, path: Hex[]) { if (path.length > 1) this.pathHints.set(id, path); }
+  /** Where a hex is on the table, in world units (for tests). */
+  hexWorld(hex: Hex) { return hexToWorld(hex); }
   /** Whether any figure is walking or anything is rising in (for tests). */
   moving() { return this.walks.size > 0 || this.anims.size > 0; }
 
@@ -486,6 +512,27 @@ export class PlayScene {
     });
   }
 
+  /** A see-through copy of a figure standing on `hex`. */
+  private ghostOf(f: FigureView, hex: Hex, name: string) {
+    const foe = f.kind === 'monster' || (f.kind === 'objective' && !f.ally);
+    const plate = foe ? ring[f.elite ? 'elite' : 'normal'] : ring.hero;
+    const recipe = foe ? monsterRecipe(f.classId) : heroRecipe(f.classId, f.controller ?? 0);
+    const { figure, loaded } = standFigure(hex, plate, recipe, f.kind === 'monster' ? 1.25 : 1.35);
+    figure.name = name;
+    const fade = (root: T.Object3D) => root.traverse(o => {
+      const m = o as T.Mesh;
+      if (!m.isMesh || m.userData.ghosted) return;
+      m.userData.ghosted = true;
+      m.castShadow = false;
+      const fadeOne = (mat: T.Material) => { const c = mat.clone(); c.transparent = true; c.opacity = Math.min(c.opacity, .42); c.depthWrite = false; return c; };
+      m.material = Array.isArray(m.material) ? m.material.map(fadeOne) : fadeOne(m.material);
+    });
+    fade(figure);
+    void loaded.then(() => fade(figure));
+    this.ghosts.add(figure);
+    return figure;
+  }
+
   /** The proposed figure, see-through, where it would stand. */
   private updateGhost(view: PlayView, g?: Ghost) {
     const f = g ? view.figures.find(x => x.id === g.figure) : undefined;
@@ -493,28 +540,31 @@ export class PlayScene {
     const look = `${f.kind}:${f.classId}:${f.elite}`;
     if (!this.ghost || this.ghost.look !== look) {
       this.ghost?.group.removeFromParent();
-      const foe = f.kind === 'monster' || (f.kind === 'objective' && !f.ally);
-      const plate = foe ? ring[f.elite ? 'elite' : 'normal'] : ring.hero;
-      const recipe = foe ? monsterRecipe(f.classId) : heroRecipe(f.classId, f.controller ?? 0);
-      const { figure, loaded } = standFigure(g.hex, plate, recipe, f.kind === 'monster' ? 1.25 : 1.35);
-      figure.name = `ghost:${f.id}`;
-      const fade = (root: T.Object3D) => root.traverse(o => {
-        const m = o as T.Mesh;
-        if (!m.isMesh || m.userData.ghosted) return;
-        m.userData.ghosted = true;
-        m.castShadow = false;
-        const fadeOne = (mat: T.Material) => { const c = mat.clone(); c.transparent = true; c.opacity = Math.min(c.opacity, .42); c.depthWrite = false; return c; };
-        m.material = Array.isArray(m.material) ? m.material.map(fadeOne) : fadeOne(m.material);
-      });
-      fade(figure);
-      void loaded.then(() => fade(figure));
-      this.ghosts.add(figure);
-      this.ghost = { look, group: figure };
+      this.ghost = { look, group: this.ghostOf(f, g.hex, `ghost:${f.id}`) };
     }
     const { x, z } = hexToWorld(g.hex);
     this.ghost.group.position.set(x, 0, z);
     this.ghost.group.visible = true;
   }
+
+  /** GM batch: one see-through copy per figure that was moved, where it stood at the checkpoint. */
+  private updateBatchGhosts(view: PlayView, list: { figure: string; hex: Hex }[]) {
+    const want = new Set(list.map(g => g.figure));
+    for (const [id, g] of this.batchGhosts) if (!want.has(id)) { g.group.removeFromParent(); this.batchGhosts.delete(id); }
+    for (const g of list) {
+      const f = view.figures.find(x => x.id === g.figure);
+      if (!f) continue;
+      const look = `${f.kind}:${f.classId}:${f.elite}`;
+      let have = this.batchGhosts.get(g.figure);
+      if (have && have.look !== look) { have.group.removeFromParent(); have = undefined; }
+      if (!have) { have = { look, group: this.ghostOf(f, g.hex, `batch-ghost:${f.id}`) }; this.batchGhosts.set(g.figure, have); }
+      const { x, z } = hexToWorld(g.hex);
+      have.group.position.set(x, 0, z);
+    }
+  }
+
+  /** Test hook: the figures with a checkpoint ghost showing. */
+  batchGhostIds() { return [...this.batchGhosts.keys()]; }
 
   /** A flat ribbon over the hex centres, with an arrowhead if asked. */
   private ribbon(path: Hex[], color: string, width: number, arrow: boolean) {
@@ -636,6 +686,13 @@ export class PlayScene {
       // Dragging a figure moves it instead of orbiting the camera.
       if (pick?.figure) this.orbit.enabled = false;
     });
+    let hovering = false;
+    canvas.addEventListener('pointermove', event => {
+      if (down || hovering) return;
+      hovering = true;
+      requestAnimationFrame(() => { hovering = false; this.onHover(this.hit(event)); });
+    });
+    canvas.addEventListener('pointerleave', () => this.onHover(null));
     window.addEventListener('pointerup', event => {
       const start = down;
       down = null;

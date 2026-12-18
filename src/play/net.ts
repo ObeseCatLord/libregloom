@@ -26,7 +26,9 @@ export interface StoredJournal<A> { seed: number; commands: Command<A>[] }
 export interface TableParts<A, S, V> { game: Game<A, S, V>; history: S[]; journal: StoredJournal<A> }
 
 /** Liveness: the host pings each seat, the seat answers; either side marks the other away after `lostMs` of silence. */
-export const heartbeat = { pingMs: 2000, lostMs: 6500 };
+export const heartbeat = { pingMs: 2000, lostMs: 6500, /** How often a guest that lost the host tries to reach it again. */ retryMs: 4000 };
+/** What a guest says while the host is out of reach (the page adds how long, and the retries). */
+export const LOST = 'Lost the host — reconnecting…';
 
 /** Where a session is: in camp, or at a table. A snapshot without a phase is a table. */
 export type Phase = 'camp' | 'table';
@@ -360,6 +362,12 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
   let lost = false;
   /** When the host was last heard, from the moment the link went quiet or closed until a table comes back. */
   let lostAt: number | null = null;
+  /** Whether a table was ever shown: after that, trouble is "lost the host", not a first connection that never came. */
+  let everSeen = false;
+  /** The reconnection attempts made since the connection went down, and when the last one went out. */
+  let tries = { count: 0, at: 0 };
+  /** When the guest noticed the host was gone (the first retry comes a beat after that). */
+  let noticed = 0;
   const silence = setTimeout(() => {
     if (linked) return;
     const text = 'No answer from the host yet. If this goes on, check the invitation or ask the host for a new link.';
@@ -396,7 +404,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
         if (next?.type !== 'snapshot' || next.seat !== seat) return;
         clearInterval(joinRetry); clearTimeout(silence);
         const reconnect = !linked;
-        lost = false; lostAt = null; linked = true;
+        lost = false; lostAt = null; linked = true; everSeen = true; tries = { count: 0, at: 0 };
         view = next.view ?? null;
         if (pending?.type === 'command' && next.ack === pending.id) pending = undefined;
         if (next.ack) campPending.delete(next.ack);
@@ -413,22 +421,37 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
         if (active !== link) return;
         clearInterval(joinRetry);
         view = null; linked = false; active = undefined;
-        lostAt ??= lastHeard;
-        render(null, 'Reconnecting…');
-        options.onInfo?.(null, 'Reconnecting…');
+        lostAt ??= lastHeard; noticed = Date.now();
+        render(null, everSeen ? LOST : 'Reconnecting…');
+        options.onInfo?.(null, everSeen ? LOST : 'Reconnecting…');
       },
     };
   };
-  const stop = password && hostId
-    ? transport.remote({ room, password, hostId, onError: message => render(view, message) }, connect)
+  // The network's own complaints (a relay that is down, a host that turns us away for a moment) are not shown once a table has been:
+  // the banner already says the host is lost and the retries say what is being done. Only a refusal from the host's own packet ends the flow.
+  const open = () => password && hostId
+    ? transport.remote({ room, password, hostId, onError: message => { if (lostAt === null && !everSeen) render(view, message); } }, connect)
     : transport.local(room, false, connect);
+  let stop = open();
+  const retry = (reopen: boolean) => {
+    tries = { count: tries.count + 1, at: Date.now() };
+    if (reopen) { stop(); stop = open(); }
+    else active?.send({ type: 'join', token, instance, ...(name ? { name } : {}) } satisfies GuestPacket<A>);
+    render(view, LOST);
+    options.onInfo?.(null, LOST);
+  };
   // A command the host has not acknowledged goes out again; the host drops
   // duplicates by id, so a lost packet cannot wedge the seat.
   const watch = setInterval(() => {
+    if (lostAt !== null && everSeen) {
+      // Every few seconds while the host is out of reach: knock again on the open link, or open the connection afresh if it closed.
+      if (Date.now() - Math.max(tries.at, noticed) >= heartbeat.retryMs) retry(!active);
+      return;
+    }
     if (!linked || lost || Date.now() - lastHeard <= heartbeat.lostMs) return;
-    lost = true; lostAt = lastHeard;
-    render(view, 'Lost the host — reconnecting…');
-    options.onInfo?.(null, 'Lost the host — reconnecting…');
+    lost = true; lostAt = lastHeard; noticed = Date.now();
+    render(view, LOST);
+    options.onInfo?.(null, LOST);
   }, 1000);
   const resend = setInterval(() => { if (pending) active?.send(pending); for (const p of campPending.values()) active?.send(p); }, 3000);
   return {
@@ -449,6 +472,8 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
     },
     chat(text: string) { if (linked) active?.send({ type: 'chat', text } satisfies GuestPacket<A>); },
     lost: () => lost,
+    /** How many times the guest has tried to get the host back since the connection went down, and when it last did (epoch ms). */
+    retries: () => (lostAt === null ? null : tries),
     /** Epoch milliseconds when the host was last heard, while the connection is down; null otherwise. */
     lostSince: () => lostAt,
     close() { clearInterval(joinRetry); clearInterval(resend); clearInterval(watch); clearTimeout(silence); stop(); },

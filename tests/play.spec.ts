@@ -31,7 +31,7 @@ async function openTable(context: BrowserContext, page: Page, scenario: string) 
   if (shots) await page.screenshot({ path: `${shots}/lobby-${scenario}.png` });
   await page.getByRole('button', { name: 'Host this scenario' }).click();
   await ready(page);
-  const href = (n: number) => page.getByRole('link', { name: `Open seat ${n}` }).getAttribute('href');
+  const href = (n: number) => page.locator('#seats a', { hasText: `Open seat ${n}` }).getAttribute('href');
   const seats: Seat[] = [{ page, seat: 0 }];
   for (const n of [2, 3]) {
     const guest = await context.newPage();
@@ -41,7 +41,11 @@ async function openTable(context: BrowserContext, page: Page, scenario: string) 
   }
   const names = (await viewOf(page))!.heroes.map(h => h.name);
   for (const [i, s] of seats.entries()) {
+    // Claims live in the Table drawer: it opens by itself for a guest, and the host opens it from its button.
+    const tab = s.page.locator('[data-drawer="table-panel"]');
+    if (i === 0) await tab.click();
     await s.page.getByRole('button', { name: `Play ${names[i]}` }).click();
+    if (i === 0) await tab.click();
     await expect(s.page.locator('#you h2')).toContainText(names[i]);
   }
   for (const s of seats) await s.page.getByRole('button', { name: 'Top view' }).click();
@@ -105,7 +109,7 @@ async function heroTurn(s: Seat, attackValue?: number) {
   const [a, b] = (me.plan as { cards: { name: string }[] }).cards;
   await step(s.page, s.page.getByRole('button', { name: `Use top of ${a.name}` }));
   await step(s.page, s.page.getByRole('button', { name: `Use bottom of ${b.name}` }));
-  await expect(s.page.locator('#turn')).toContainText('Both halves played');
+  await expect(s.page.locator('#decision')).toContainText('Both halves played');
   v = (await viewOf(s.page))!;
   const hero = v.figures.find(f => f.id === me.id)!;
   const monsters = v.figures.filter(f => f.kind === 'monster');
@@ -195,7 +199,7 @@ test('Hidden Tumor sets up for three seats and a reconnecting seat gets the same
   expect(guestView.heroes.map(h => h.hand === null)).toEqual([true, false, true]);
   if (shots) await page.screenshot({ path: `${shots}/tumor-setup-host.png` });
   // Reconnect seat 2 and compare its table with what it saw before.
-  const href = new URL((await page.getByRole('link', { name: 'Open seat 2' }).getAttribute('href'))!, page.url()).href;
+  const href = new URL((await page.locator('#seats a', { hasText: 'Open seat 2' }).getAttribute('href'))!, page.url()).href;
   await seats[1].page.close();
   const again = await context.newPage();
   await again.goto(href);
@@ -228,7 +232,7 @@ test('Hidden Tumor plays two rounds with a door reveal, a conditioned attack and
     const [a, b] = (me.plan as { cards: { name: string }[] }).cards;
     await step(s.page, s.page.getByRole('button', { name: `Use top of ${a.name}` }));
     await step(s.page, s.page.getByRole('button', { name: `Use bottom of ${b.name}` }));
-    await expect(s.page.locator('#turn')).toContainText('Both halves played');
+    await expect(s.page.locator('#decision')).toContainText('Both halves played');
     if (!poisoned) {
       const hero = v.figures.find(f => f.id === me.id)!;
       const zealot = v.figures.filter(f => f.classId === 'ZealotID').sort((x, y) => x.standee - y.standee)[0];
@@ -237,7 +241,7 @@ test('Hidden Tumor plays two rounds with a door reveal, a conditioned attack and
       await clickHex(s.page, zealot.hex);
       await s.page.getByLabel('Add poison').check();
       await s.page.getByRole('button', { name: `Attack ${zealot.label}` }).click();
-      await expect(s.page.locator('#turn .draw')).toContainText(`attacks ${zealot.label}`);
+      await expect(s.page.locator('#decision .d-detail')).toContainText(`attacks ${zealot.label}`);
       const after = (await settled(seats)).figures.find(f => f.id === zealot.id);
       const draw = (await viewOf(page))!.lastDraw!;
       if (after && !/\bnull\b/.test(draw.chosen)) expect(after.conditions).toContain('poison');
@@ -246,7 +250,7 @@ test('Hidden Tumor plays two rounds with a door reveal, a conditioned attack and
       // The table decides the attack was a mistake: seat 3 proposes undoing it, the host accepts.
       const guest = seats[2].page;
       await guest.getByRole('button', { name: 'Ask to undo last' }).click();
-      await expect(page.locator('.proposal')).toContainText('proposes going back');
+      await expect(page.locator('#decision')).toContainText('proposes going back');
       await page.getByRole('button', { name: 'Accept and restore' }).click();
       v = await settled(seats);
       expect(v.lastDraw).toBeNull();

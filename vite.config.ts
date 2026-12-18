@@ -1,7 +1,7 @@
-import { execSync } from 'node:child_process';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, normalize, sep } from 'node:path';
+import { checkoutLabel, commitLabel, labelScript } from './tools/lib/build-label';
 import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from 'vite';
 
 // Serves the private imports to the local dev server: the Digital import
@@ -43,11 +43,15 @@ function privateImport(): Plugin {
   return { name: 'libregloom-private-import', configureServer: both, configurePreviewServer: both };
 }
 
-// The commit the engine was built at, for flight results (src/version.ts).
-const build = (() => { try { return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || 'dev'; } catch { return 'dev'; } })();
+// The commit the engine was built at, for flight results (src/version.ts). A production build keeps this one; the dev
+// server answers each page load with the checkout as it is then (tools/lib/build-label.ts).
+const build = commitLabel();
+function liveBuildLabel(): Plugin {
+  return { name: 'libregloom-build-label', apply: 'serve', transformIndexHtml: () => [{ tag: 'script', children: labelScript(checkoutLabel()), injectTo: 'head-prepend' }] };
+}
 
 export default defineConfig({
   define: { __LIBREGLOOM_BUILD__: JSON.stringify(build) },
-  plugins: [privateImport()],
+  plugins: [privateImport(), liveBuildLabel()],
   build: { rollupOptions: { input: { table: 'index.html', audition: 'audition.html', campaign: 'campaign.html', zoo: 'zoo.html', party: 'party.html', play: 'play.html', bench: 'bench.html', camp: 'camp.html' } } },
 });

@@ -203,14 +203,16 @@ test.describe('resolve by hand', () => {
     await expect(block).toBeVisible({ timeout: 15_000 });
     await expect(block).toContainText("The table can't run this line. Apply it yourself, using GM mode if needed, then press Done.");
     await expect(block.locator('.manual-lines li.unresolved').first()).toContainText('Move 3, then attack 2.');
-    await expect(block.getByRole('button', { name: 'Done', exact: true })).toBeVisible();
-    await expect(block.getByRole('button', { name: 'Skip this line' })).toBeVisible();
+    const bar = page.locator('#decision');
+    await expect(bar.getByRole('button', { name: 'Done', exact: true })).toBeVisible();
+    await expect(bar.getByRole('button', { name: 'Skip this line' })).toBeVisible();
+    await expect(block.getByRole('button')).toHaveCount(0);
     await shot(page, '5-resolve-by-hand');
-    await block.getByRole('button', { name: 'Open GM mode' }).click();
+    await bar.getByRole('button', { name: 'Open GM mode' }).click();
     await expect(page.locator('#gm-toggle')).toHaveAttribute('aria-pressed', 'true');
-    await expect(block.getByRole('button', { name: 'GM mode is on' })).toBeDisabled();
+    await expect(bar.getByRole('button', { name: 'GM mode is on' })).toBeDisabled();
     const turn = (await viewOf(page))!.current;
-    await block.getByRole('button', { name: 'Done', exact: true }).click();
+    await bar.getByRole('button', { name: 'Done', exact: true }).click();
     await expect.poll(async () => JSON.stringify((await viewOf(page))!.current)).not.toBe(JSON.stringify(turn));
     expect(errors).toEqual([]);
   });
@@ -220,8 +222,8 @@ test.describe('resolve by hand', () => {
     await ready(page);
     const block = page.locator('.manual-block');
     await expect(block).toBeVisible({ timeout: 15_000 });
-    await block.getByLabel('Reason for skipping').fill('no figure can reach');
-    await block.getByRole('button', { name: 'Skip this line' }).click();
+    await page.locator('#decision').getByLabel('Reason for skipping').fill('no figure can reach');
+    await page.locator('#decision').getByRole('button', { name: 'Skip this line' }).click();
     await expect(page.locator('#game-log')).toContainText('Skipped by hand: no figure can reach');
   });
 });
@@ -236,7 +238,8 @@ test.describe('flows that end', () => {
     expect(Math.abs(box.x + box.width / 2 - 720)).toBeLessThan(4);
     expect(Math.abs(box.y + box.height / 2 - 450)).toBeLessThan(40);
     await expect(page.locator('#message')).toBeHidden();
-    await expect(dialog.getByRole('button', { name: 'Reset this moment' })).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Back to the main menu' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Host your own game' })).toBeFocused();
     await shot(page, '6-expired-invite-dialog');
     // Escape does not dismiss it: the flow is over.
     await page.keyboard.press('Escape');

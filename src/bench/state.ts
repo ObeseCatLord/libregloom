@@ -16,7 +16,7 @@ export const BENCH_SCHEMA = 1;
 
 /** Interface flags a state may set once the table has drawn: which panel is open, who is picked, the camera. */
 export interface BenchUi {
-  drawer?: 'monsters-panel' | 'party-panel' | 'history-panel';
+  drawer?: 'monsters-panel' | 'party-panel' | 'history-panel' | 'table-panel';
   /** A figure to select in the inspector. */
   inspect?: string;
   /** The figure whose reach and targets show. */
@@ -88,8 +88,8 @@ export interface BenchTable extends BenchBase {
   ui?: BenchUi;
 }
 
-export type NetMode = 'normal' | 'slow' | 'drop' | 'refuse' | 'vanish';
-export const NET_MODES: NetMode[] = ['normal', 'slow', 'drop', 'refuse', 'vanish'];
+export type NetMode = 'normal' | 'slow' | 'drop' | 'refuse' | 'vanish' | 'down';
+export const NET_MODES: NetMode[] = ['normal', 'slow', 'drop', 'refuse', 'vanish', 'down'];
 /** A scripted change of the network mode, `at` milliseconds after the state opens. */
 export interface NetEvent { at: number; mode: NetMode }
 

@@ -1,6 +1,7 @@
 // Draws an imported scenario's rooms, walls, torchlight, props and standing
 // figures with Libregloom's own art. Shared by the campaign viewer and the
 // play table.
+import { tileLift } from './floor';
 import * as T from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { hexKey, hexToWorld, type Hex } from '../hex';
@@ -98,7 +99,7 @@ export async function drawBoard(group: T.Group, torches: Torchlight, spec: Board
       const shown = revealedRooms.has(room.id);
       const tile = new T.Mesh(tileGeometry, !shown ? hiddenMaterial : starts.has(key) ? startMaterial : stone(pick(palette.floor, seedOf(hex))));
       const { x, z } = hexToWorld(hex);
-      tile.position.set(x, -.08 + (shown ? (seedOf(hex) % 7) * .004 : 0), z);
+      tile.position.set(x, -.08 + (shown ? tileLift(seedOf(hex)) : 0), z);
       tile.receiveShadow = true;
       tile.name = key;
       group.add(tile);

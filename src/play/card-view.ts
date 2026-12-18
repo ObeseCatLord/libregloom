@@ -1,0 +1,91 @@
+// Ability cards drawn like cards: a playing-card frame, the title, a large initiative badge in the middle with the top
+// and bottom halves either side of it, an icon and a number for each action, conditions and elements inline (a consume is
+// the element crossed out), a burn mark on halves that are lost, a persistent mark on halves that stay, and XP pips.
+// `list` is the compact row of the hand list; `full` is the card itself (hover, the committed cards, the monster's card).
+import { consumeHtml, iconHtml } from '../ui/icons';
+import { readRows, type Line, type Part } from '../ui/card-text';
+import { h, svgBox, type Child } from './dom';
+import type { CardFace } from './rules';
+
+type Half = CardFace['top'];
+
+const icon = (name: string) => svgBox(iconHtml(name) ?? '', 'gc-ic');
+
+/** One part of a line: icon and value, the crossed-out element of a consume, or plain text. */
+function partEl(p: Part): Child {
+  if (p.kind === 'icon') {
+    const ic = iconHtml(p.icon);
+    return ic ? h('span', { className: `gc-part ${p.value !== undefined ? 'valued' : ''}`, title: `${p.icon}${p.value ? ` ${p.value}` : ''}` }, svgBox(ic, 'gc-ic'), p.value !== undefined ? h('span', { className: 'gc-val', textContent: p.value }) : null)
+      : h('span', { className: 'gc-text', textContent: `${p.icon}${p.value ? ` ${p.value}` : ''}` });
+  }
+  if (p.kind === 'consume') return h('span', { className: 'gc-part consume', title: `Consume ${p.elements.join(' or ')}` }, ...p.elements.map((e, i) => [i ? h('span', { className: 'gc-or', textContent: '/' }) : null, svgBox(consumeHtml(e), 'gc-ic')]).flat(), h('span', { className: 'gc-colon', textContent: ':' }));
+  if (p.kind === 'infuse') return h('span', { className: 'gc-part infuse', title: `Infuse ${p.element}` }, svgBox(iconHtml(p.element) ?? '', 'gc-ic'), h('span', { className: 'gc-plus', textContent: '+' }));
+  return h('span', { className: 'gc-text', textContent: p.text });
+}
+export const lineEl = (line: Line) => h('div', { className: 'gc-line' }, ...line.parts.map(partEl));
+
+function halfEl(which: 'top' | 'bottom', half: Half, extra: Child) {
+  const lines = readRows(half.rows);
+  return h('section', { className: `gc-half ${which}${half.lost ? ' lost' : ''}${half.active ? ' persists' : ''}`, aria: { label: `${which === 'top' ? 'Top' : 'Bottom'} action: ${half.rows.join(' ')}` } },
+    h('div', { className: 'gc-marks' },
+      half.xp ? h('span', { className: 'gc-pips', title: `${half.xp} XP`, aria: { label: `${half.xp} XP` } }, ...Array.from({ length: half.xp }, () => h('i', { className: 'gc-pip' }))) : null,
+      half.active ? h('span', { className: 'gc-mark persist', title: `Stays in play: ${half.active}` }, icon('persistent'), /^persistent$/i.test(half.active) ? null : h('b', { textContent: half.active.toLowerCase() })) : null,
+      half.lost ? h('span', { className: 'gc-mark burn', title: 'Lost when played' }, icon('lost')) : null),
+    h('div', { className: 'gc-lines' }, ...(lines.length ? lines.map(lineEl) : [h('div', { className: 'gc-line empty', textContent: '—' })])),
+    extra);
+}
+
+export interface CardOptions {
+  size: 'list' | 'full';
+  picked?: boolean; lead?: boolean;
+  /** The whole card is a button (picking cards). */
+  pick?: () => void;
+  /** A half is a button (playing it): its state, and what clicking does. */
+  half?: (which: 'top' | 'bottom') => { state: 'ready' | 'played' | 'blocked'; use?: () => void } | null;
+  /** Marks the card as the one being previewed larger. */
+  extra?: string;
+}
+
+/** A card, as the table draws every one of them. */
+export function cardEl(card: CardFace, o: CardOptions): HTMLElement {
+  const classes = `gcard ${o.size}${o.picked ? ' picked' : ''}${o.lead ? ' lead' : ''}${o.extra ? ` ${o.extra}` : ''}`;
+  const badge = h('span', { className: 'gc-badge', title: `Initiative ${card.initiative}`, aria: { label: `Initiative ${card.initiative}` } }, h('span', { textContent: String(card.initiative) }));
+  const mark = o.lead ? h('span', { className: 'gc-flag lead', textContent: 'LEAD' }) : o.picked ? h('span', { className: 'gc-flag second', textContent: '2ND' }) : null;
+  let el: HTMLElement;
+  if (o.size === 'list') {
+    const strip = (half: Half) => h('span', { className: `gc-strip${half.lost ? ' lost' : ''}` },
+      ...readRows(half.rows).flatMap(l => l.parts.map(partEl)),
+      half.lost ? svgBox(iconHtml('lost') ?? '', 'gc-ic burn') : null);
+    el = h('article', { className: classes, aria: o.pick ? { label: `Select ${card.name}, initiative ${card.initiative}`, pressed: String(Boolean(o.picked)) } : {} },
+      badge, h('div', { className: 'gc-rowbody' }, h('h3', { className: 'gc-title', textContent: card.name }), strip(card.top), strip(card.bottom)), mark);
+  } else {
+    const use = (which: 'top' | 'bottom') => {
+      const st = o.half?.(which);
+      if (!st) return null;
+      const btn = h('button', { type: 'button', className: `gc-use ${st.state}`, disabled: st.state !== 'ready', aria: { label: `Use ${which} of ${card.name}` },
+        onclick: (e: Event) => { e.stopPropagation(); st.use?.(); } } as Partial<HTMLButtonElement>,
+        h('span', { textContent: st.state === 'played' ? 'played' : `play ${which}` }));
+      return btn;
+    };
+    el = h('article', { className: classes, aria: o.pick ? { label: `Select ${card.name}`, pressed: String(Boolean(o.picked)) } : {} },
+      h('header', { className: 'gc-head' }, h('h3', { className: 'gc-title', textContent: card.name })),
+      halfEl('top', card.top, use('top')), badge, halfEl('bottom', card.bottom, use('bottom')), mark);
+  }
+  if (o.pick) {
+    const pick = o.pick;
+    el.onclick = pick;
+    el.tabIndex = 0;
+    el.setAttribute('role', 'button');
+    el.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(); } };
+  }
+  return el;
+}
+
+/** A monster group's ability card for this round, drawn like the heroes' cards: the initiative badge and its lines (no halves). */
+export function monsterCardEl(title: string, card: { initiative: number; lines: string[] }, size: 'full' | 'mini' = 'full'): HTMLElement {
+  const lines = readRows(card.lines.filter(l => l !== '(no card data)'));
+  return h('article', { className: `gcard monster ${size}`, aria: { label: `${title}: ability card, initiative ${card.initiative}` } },
+    h('header', { className: 'gc-head' }, h('h3', { className: 'gc-title', textContent: title })),
+    h('section', { className: 'gc-half top monster-lines' }, h('div', { className: 'gc-lines' }, ...(lines.length ? lines.map(lineEl) : [h('div', { className: 'gc-line empty', textContent: '—' })]))),
+    h('span', { className: 'gc-badge', title: `Initiative ${card.initiative}`, aria: { label: `Initiative ${card.initiative}` } }, h('span', { textContent: String(card.initiative) })));
+}

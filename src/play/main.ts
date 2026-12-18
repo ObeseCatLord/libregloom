@@ -4,12 +4,13 @@
 import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
 import { ago } from './clock';
-import { heartbeat, hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
+import { heartbeat, LOST, hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
 import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type FigureView, type Journal, type PlayView, type Rules, type SeatMember, type Zone } from './rules';
 import { nextMonsterAction } from '../engine/monster-turn';
 import { placeArea } from '../engine/hero-turn';
 import type { MonsterMode } from './monster-state';
-import { PlayScene, type PlanMarks, type Pick } from './scene';
+import { PlayScene, type Pick } from './scene';
+import { planMarks, type PlanMarks } from './plan-marks';
 import { loadParty } from '../campaign/api';
 import { savePlayResult, successXp } from '../campaign/handoff';
 import { EDITIONS, currentEdition, editionName, importBase, importCommand } from '../edition';
@@ -23,27 +24,13 @@ import { campSaveOf, hostCamp, joinCamp, type PageHooks } from '../camp/page';
 import type { OpenBench } from '../bench/runtime';
 import type { Content } from './content';
 import type { PlayState } from './rules';
+import { $, button, h, nodes, svgBox, type Child } from './dom';
+import { paintDecision, type Decision, type DecisionButton } from './decision';
+import { batchChanges, batchGhosts, undoTarget } from './gm-batch';
+import { cardEl, monsterCardEl } from './card-view';
 import '../style.css';
 import './play.css';
-
-const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!;
-type Child = Node | string | null | undefined | false;
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { aria?: Record<string, string>; data?: Record<string, string> } = {}, ...children: (Child | Child[])[]) {
-  const el = document.createElement(tag);
-  const { aria, data, ...rest } = props;
-  Object.assign(el, rest);
-  for (const [k, v] of Object.entries(aria ?? {})) el.setAttribute(`aria-${k}`, v);
-  for (const [k, v] of Object.entries(data ?? {})) el.dataset[k] = v;
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c);
-  return el;
-}
-const nodes = (...list: Child[]) => list.filter((c): c is Node | string => c !== null && c !== undefined && c !== false);
-const button = (text: string, onclick: () => void, props: Partial<HTMLButtonElement> & { aria?: Record<string, string> } = {}) => h('button', { type: 'button', textContent: text, onclick, ...props });
-const svgBox = (html: string, className: string) => {
-  const wrap = h('span', { className });
-  wrap.innerHTML = html;
-  return wrap;
-};
+import './layout.css';
 
 const edition = currentEdition();
 let get = browserFetch(importBase(edition));
@@ -58,7 +45,7 @@ topView.onclick = () => {
 };
 
 // Drawer toggles for secondary panels (Decks, Party, Log)
-const drawerIds = ['monsters-panel', 'party-panel', 'history-panel'] as const;
+const drawerIds = ['monsters-panel', 'party-panel', 'history-panel', 'table-panel'] as const;
 let openDrawer: string | null = null;
 function setDrawer(id: string | null) {
   openDrawer = openDrawer === id ? null : id;
@@ -112,11 +99,22 @@ const ui = {
   framed: '',
   /** GM mode: place figures anywhere and edit the table by hand. Off in normal play; on by default on a rules-zoo fixture. */
   gm: false, gmInit: false,
+  /** The revision GM mode was entered at: the batch's checkpoint. Null outside GM mode. */
+  gmBase: null as number | null, gmReview: false, gmNote: '',
+  /** Whether the goal panel is open (it starts open). */
+  goalOpen: true,
 };
+$<HTMLButtonElement>('#goal-toggle').onclick = () => { ui.goalOpen = !ui.goalOpen; if (view) showGoal(view); };
 const gmToggle = $<HTMLButtonElement>('#gm-toggle');
 /** Turns GM mode on or off (the toolbar button, or the one-click offer on a hand-resolved line). */
 function setGm(on: boolean, redraw = true) {
+  if (on === ui.gm) return;
+  // Leaving GM mode after hand edits opens the summary first; the batch is committed or discarded from the bar.
+  if (!on && isHost && view && ui.gmBase !== null && view.revision > ui.gmBase && !ui.gmReview) { ui.gmReview = true; if (redraw) show(view); return; }
   ui.gm = on;
+  ui.gmBase = on && view ? view.revision : null;
+  ui.gmReview = false;
+  ui.gmNote = '';
   gmToggle.setAttribute('aria-pressed', String(on));
   document.body.classList.toggle('gm-mode', on);
   if (redraw && view) show(view);
@@ -136,22 +134,30 @@ function endFlow(title: string, text: string, actions: { label: string; run: () 
   dialog.addEventListener('cancel', e => e.preventDefault());
   document.body.append(dialog);
   dialog.showModal();
-  dialog.querySelector<HTMLButtonElement>('button.primary, button')?.focus();
+  (dialog.querySelector<HTMLButtonElement>('button.primary') ?? dialog.querySelector<HTMLButtonElement>('button'))?.focus();
   $('#message').textContent = '';
 }
 /** The way out of a dead end: back to the lobby, or (on the bench) back to the start of the state. */
 const leaveAction = () => bench
   ? { label: 'Reset this moment', run: () => location.reload(), primary: true }
   : { label: 'Open the lobby', run: () => { location.href = location.pathname + location.search; }, primary: true };
+/** The two ways out of an invitation that cannot be used: the main menu, or a table of one's own (for now the lobby the main page opens; the camp will take over). */
+const inviteExits = () => [
+  { label: 'Back to the main menu', run: () => { location.href = './index.html'; } },
+  { label: 'Host your own game', run: () => { history.replaceState(null, '', `${location.pathname}${location.search}`); location.reload(); }, primary: true },
+];
 /** When a guest's connection went down (epoch ms), while the banner says so. */
 let connLost: number | null = null;
 let connText = '';
 /** The guest's link, for the time the host was last heard. */
-let guestLink: { lostSince(): number | null } | null = null;
+let guestLink: { lostSince(): number | null; retries(): { count: number; at: number } | null } | null = null;
 /** When each of the host's seats went away (epoch ms). */
 const awaySince = new Map<number, number>();
 function paintBanner() {
-  $('#message').textContent = connLost !== null ? `${connText}\nconnection lost ${ago(Date.now() - connLost)} ago` : connText;
+  if (connLost === null) { $('#message').textContent = connText; return; }
+  const tries = guestLink?.retries();
+  const retry = tries?.count ? `\nretry ${tries.count} · last try ${ago(Date.now() - tries.at)} ago` : '';
+  $('#message').textContent = `${connText}\nconnection lost ${ago(Date.now() - connLost)} ago${retry}`;
 }
 setInterval(() => {
   if (connLost !== null) paintBanner();
@@ -400,13 +406,13 @@ function bootGuest(invite: string) {
     submit = action => { if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
     $('#message').textContent = 'Connecting to the host…';
   } catch (error) {
-    endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link.`, [leaveAction()]);
+    endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link, or start a game of your own.`, inviteExits());
   }
 }
 
 function render(next: PlayView | null, message?: string, ended?: boolean) {
   if (ended) { flowEnded(message ?? ''); return; }
-  connText = message ?? (next ? '' : 'Reconnecting…');
+  connText = message ?? (next ? '' : LOST);
   connLost = /^(Lost the host|Reconnecting)/.test(connText) ? (connLost ?? guestLink?.lostSince() ?? Date.now()) : null;
   paintBanner();
   if (!next) return;
@@ -418,7 +424,7 @@ function render(next: PlayView | null, message?: string, ended?: boolean) {
 
 /** The messages the network layer marks as the end of a flow, each with what comes next. */
 function flowEnded(message: string) {
-  if (/no longer valid/.test(message)) endFlow('This invitation is no longer valid', 'The table it pointed to has been replaced or closed. Ask the host for a new link.', [leaveAction()]);
+  if (/no longer valid/.test(message)) endFlow('This invitation is no longer valid', 'The table it pointed to has been replaced or closed. Ask the host for a new link, or start a game of your own.', inviteExits());
   else if (/another tab\.$/.test(message) && /seat was opened/.test(message)) endFlow('This seat was taken over', 'The seat was opened in another tab, so this one has stopped. Close this tab, or take the seat back here.', [{ label: 'Take the seat back', run: () => location.reload(), primary: true }]);
   else if (/already hosted/.test(message)) endFlow('This table is open in another tab', 'Only one tab can host a table at a time. Close the other tab, then try again.', [{ label: 'Try again', run: () => location.reload(), primary: true }]);
   else endFlow('This table has stopped', message, [leaveAction()]);
@@ -475,42 +481,6 @@ function onTurn(v: PlayView, f: FigureView) {
   if (!c) return false;
   return c.kind === 'hero' ? f.id === c.id || f.owner === c.id : f.kind === 'monster' && f.classId === c.classId;
 }
-/** The engine's panel on a monster group's turn: mode, what the figure plans, the choice the table owes, and the latest steps. */
-function monsterControls(v: PlayView): HTMLElement {
-  const eng = v.monsters;
-  const mt = eng.turn;
-  const mode = h('select', { aria: { label: 'Monster turns' }, onchange: () => submit({ type: 'monster-mode', mode: mode.value as MonsterMode }) } as Partial<HTMLSelectElement>,
-    ...([['run', 'Monsters play themselves'], ['step', 'One figure at a time'], ['off', 'Monsters by hand']] as const).map(([value, text]) => { const o = new Option(text, value); o.selected = (eng.mode ?? 'off') === value; return o; }));
-  const parts: Child[] = [mode];
-  if ((eng.mode ?? 'off') !== 'off') {
-    if (mt?.figure) parts.push(h('p', { className: 'monster-plan', textContent: `${mt.figureLabel}${mt.text ? ` · ${mt.text}` : ''}${mt.focus ? ` · focus ${mt.focus.picked ?? mt.focus.ids.join(' or ')}` : ''}` }));
-    if (mt?.manual) {
-      const cur = v.current?.kind === 'monster' ? v.current : null;
-      const card = cur ? v.monsterClasses.find(m => m.classId === cur.classId)?.card?.lines ?? [] : [];
-      const block = manualBlock({ lines: mt.manual, card: card.filter(l => l !== '(no card data)'), subject: cur?.name ?? '',
-        done: () => { ui.actor = undefined; submit({ type: 'end-turn' }); },
-        skip: reason => { if (isHost && reason) submit({ type: 'note', text: `Skipped by hand: ${reason}` }); ui.actor = undefined; submit({ type: 'end-turn' }); } });
-      parts.push(h('div', { className: 'monster-manual', role: 'status' }, block));
-    }
-    if (mt?.pending) {
-      const pending = mt.pending;
-      parts.push(h('div', { className: 'monster-choice', role: 'group', aria: { label: 'The table chooses' } },
-        h('strong', { textContent: pending.kind === 'focus' ? `Tie: who is ${mt.figureLabel}'s focus?` : pending.kind === 'destination' ? `Tie: where does ${mt.figureLabel} move?` : pending.kind === 'effect' ? `Tie: ${pending.what ?? 'what the card does'}` : `Tie: whom does ${mt.figureLabel} attack?` }),
-        ...pending.options.map(o => button(o.label, () => submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: o.value } }), { className: 'primary', aria: { label: `Choose ${o.label}` } }))));
-    }
-    if (eng.held && isHost) parts.push(h('div', { className: 'monster-hold', role: 'status' },
-      h('span', { textContent: 'The engine is paused after a rollback.' }),
-      h('div', { className: 'row' }, button('Run next step', nextStep), button('Resume monsters', () => submit({ type: 'monster', step: { kind: 'resume' } }), { className: 'primary' }))));
-    else if (eng.mode === 'step' && isHost && !mt?.pending && !mt?.manual && !mt?.figure) parts.push(button('Next figure', nextStep, { className: 'primary' }));
-    const steps = v.log.filter(l => l.active).slice(-5);
-    parts.push(h('ol', { className: 'monster-feed', aria: { label: 'Latest steps' } }, ...steps.map(l => h('li', { textContent: l.text }))));
-  }
-  const panel = h('div', { className: 'monster-panel' }, ...parts);
-  const feed = panel.querySelector('.monster-feed');
-  if (feed) queueMicrotask(() => { feed.scrollTop = feed.scrollHeight; });
-  return panel;
-}
-
 function turnHero(v: PlayView) { return v.current?.kind === 'hero' ? v.heroes.find(x => x.id === (v.current as { id: string }).id) : undefined; }
 function usedFaces(v: PlayView) {
   const hero = turnHero(v);
@@ -670,75 +640,20 @@ function heroHalfRows(v: PlayView): string[] {
 }
 
 /**
- * What the table shows when it cannot run a line: the card's own text with the unresolved line marked, what to do,
- * and Done or Skip (with a reason). GM mode is one click away because applying the line usually needs it.
+ * What the table shows when it cannot run a line: the card's own text with the unresolved line marked, and what to do. Done, Skip it
+ * (with a reason) and the one click to GM mode are buttons in the decision bar, not here.
  */
-function manualBlock(o: { lines: string[]; card: string[]; subject: string; done: () => void; skip: (reason: string) => void }) {
+function manualBlock(o: { lines: string[]; card: string[]; subject: string }) {
   const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const open = new Set(o.lines.map(norm));
   const hit = (row: string) => [...open].some(l => l && (norm(row) === l || norm(row).includes(l) || l.includes(norm(row))));
-  const reason = h('input', { placeholder: 'Why skip it? (optional)', value: ui.skipReason, aria: { label: 'Reason for skipping' }, oninput: () => { ui.skipReason = reason.value; } } as Partial<HTMLInputElement>);
   return h('div', { className: 'manual-block', role: 'group', aria: { label: 'Resolve by hand' } },
     h('strong', { className: 'manual-title', textContent: 'Resolve by hand' }),
     o.card.length ? h('div', { className: 'manual-card' }, h('div', { className: 'section-micro-label', textContent: o.subject ? `The card · ${o.subject}` : 'The card' }),
       h('ul', { className: 'card-lines' }, ...o.card.map(row => h('li', { className: hit(row) ? 'unresolved' : '' }, formatAbilityRow(row))))) : null,
     h('div', { className: 'manual-lines' }, h('div', { className: 'section-micro-label', textContent: o.lines.length === 1 ? 'The line the table cannot run' : 'The lines the table cannot run' }),
       h('ul', {}, ...o.lines.map(l => h('li', { className: 'unresolved', textContent: l })))),
-    h('p', { className: 'manual-do', textContent: "The table can't run this line. Apply it yourself, using GM mode if needed, then press Done." }),
-    h('div', { className: 'row' },
-      button(ui.gm ? 'GM mode is on' : 'Open GM mode', () => setGm(true), { disabled: ui.gm, className: 'manual-gm' }),
-      button('Done', o.done, { className: 'primary' })),
-    h('div', { className: 'row hero-skip' }, reason, button('Skip it', () => o.skip(ui.skipReason.trim()), { aria: { label: 'Skip this line' } })));
-}
-
-/** The stepper: the half in progress as a list of actions, what the table asks now, and the way to skip or rule. */
-function heroPanel(v: PlayView): Node | null {
-  const hv = v.hero;
-  if (!hv) return null;
-  const mine = heroActs(v);
-  const c = hv.choice;
-  const parts: Child[] = [
-    h('div', { className: 'hero-step-title', textContent: hv.source }),
-    h('ol', { className: 'hero-steps', aria: { label: 'Actions of this half' } }, ...hv.steps.map(s => h('li', { className: s.state, textContent: `${s.state === 'done' ? '✓ ' : s.state === 'skipped' ? '– ' : s.state === 'now' ? '▶ ' : '· '}${s.text}` }))),
-  ];
-  if (!mine) { parts.push(h('p', { className: 'help', textContent: 'Waiting for the player.' })); return h('div', { className: 'hero-step', role: 'group', aria: { label: 'Card in play' } }, ...parts.filter(Boolean) as Node[]); }
-  for (const o of hv.pay) {
-    parts.push(h('div', { className: 'hero-pay' },
-      ...o.elements.map(e => button(`Consume ${e}: ${o.bonus || 'its bonus'}`, () => submit({ type: 'hero', step: { kind: 'pay', option: o.index, element: e as never } }), { className: 'element-pay', aria: { label: `Consume ${e}` } }))));
-  }
-  const stepOf = (kind: 'move' | 'force', o: { hex: Hex; path: Hex[] }) => () => confirmStep(v, kind, o);
-  if (c?.kind === 'move' || c?.kind === 'force') {
-    const o = ui.heroHex ? c.hexes.find(x => hexKey(x.hex) === hexKey(ui.heroHex!)) : undefined;
-    const head = c.kind === 'move' ? `${c.mode === 'walk' ? 'Move' : c.mode === 'jump' ? 'Jump' : c.mode === 'fly' ? 'Fly' : 'Teleport'} ${c.value}` : `${c.how === 'push' ? 'Push' : 'Pull'} ${v.figures.find(f => f.id === c.target)?.label ?? ''} ${c.amount}`;
-    parts.push(h('p', { className: 'hero-prompt', textContent: c.hexes.length ? `${head}: ${o ? `the ghost shows where you would end up. Confirm to walk it, or click another green hex. Path of ${o.path.length - 1}${'cost' in o ? `, cost ${o.cost}` : ''}${o.notes.length ? `: ${o.notes.join('; ')}` : ''}.` : 'click a green hex to see where you would end up.'}` : `${head}: nowhere to go.` }));
-    parts.push(h('div', { className: 'row' }, o ? button(c.kind === 'move' ? 'Confirm move' : `Confirm ${c.how}`, stepOf(c.kind, o), { className: 'primary' }) : null, c.kind === 'move' && hv.left ? button('Stop here', () => submit({ type: 'hero', step: { kind: 'done' } })) : null));
-  } else if (c?.kind === 'attack') {
-    defaultArea(c);
-    const need = c.area ? (c.area.melee ? 'Turn the area to face your targets' : 'Click a green hex to place the area') : c.every ? `Attack ${c.targets.length} target${c.targets.length === 1 ? '' : 's'}` : `Pick ${c.count === 'all' ? 'targets' : `up to ${c.count} target${c.count === 1 ? '' : 's'}`} on the board`;
-    parts.push(h('p', { className: 'hero-prompt', textContent: `Attack ${c.value}${c.range > 1 ? `, range ${c.range}` : ''}: ${need}.${c.disadvantage ? ' Disadvantage: an enemy is next to you.' : ''}${c.note ? ` ${c.note}` : ''}` }));
-    if (c.area) {
-      const legal = ui.area ? c.area.anchors.find(a => hexKey(a.hex) === hexKey(ui.area!.anchor))?.orients ?? [] : [];
-      const rot = () => { if (!ui.area || legal.length < 2) return; ui.area = { ...ui.area, orient: legal[(legal.indexOf(ui.area.orient) + 1) % legal.length] }; show(v); };
-      const hits = ui.area ? v.figures.filter(f => areaHexes(v, c).some(x => hexKey(x) === hexKey(f.hex)) && sideOf(f) === 'monster').length : 0;
-      parts.push(h('div', { className: 'row' },
-        button('Rotate area', rot, { disabled: legal.length < 2, aria: { label: 'Rotate the area' } }),
-        button(`Attack ${hits} enem${hits === 1 ? 'y' : 'ies'}`, () => ui.area && submit({ type: 'hero', step: { kind: 'attack', anchor: ui.area.anchor, orient: ui.area.orient } }), { className: 'primary', disabled: !ui.area })));
-    } else parts.push(h('div', { className: 'row' }, button(c.every ? `Attack ${c.targets.length}` : `Attack ${ui.heroPick.length || ''}`.trim(), () => submit({ type: 'hero', step: { kind: 'attack', ...(c.every ? {} : { targets: ui.heroPick }) } }), { className: 'primary', disabled: !c.targets.length || (!c.every && !ui.heroPick.length) })));
-  } else if (c?.kind === 'targets') {
-    const names = (ids: string[]) => ids.map(id => v.figures.find(f => f.id === id)?.label ?? id).join(', ');
-    parts.push(h('p', { className: 'hero-prompt', textContent: c.targets.length ? `Pick ${c.count === 'all' ? 'the targets' : `up to ${c.count}`} (${names(c.targets)}).` : 'No legal target.' }));
-    parts.push(h('div', { className: 'row' }, button('Confirm', () => submit({ type: 'hero', step: { kind: 'targets', targets: c.count === 'all' ? c.targets : ui.heroPick } }), { className: 'primary', disabled: !c.targets.length || (c.count !== 'all' && !ui.heroPick.length) })));
-  } else if (c?.kind === 'summon') {
-    parts.push(h('p', { className: 'hero-prompt', textContent: c.hexes.length ? 'Click a green hex next to you to place the summon.' : 'No empty hex beside you.' }));
-  } else if (c?.kind === 'manual') {
-    parts.push(manualBlock({ lines: [c.text], card: heroHalfRows(v), subject: hv.source,
-      done: () => submit({ type: 'hero', step: { kind: 'done', reason: ui.skipReason || undefined } }), skip: reason => submit({ type: 'hero', step: { kind: 'skip', reason: reason || undefined } }) }));
-  }
-  if (c && c.kind !== 'manual') {
-    const reason = h('input', { placeholder: 'Reason (optional)', value: ui.skipReason, aria: { label: 'Reason for skipping' }, oninput: () => { ui.skipReason = reason.value; } } as Partial<HTMLInputElement>);
-    parts.push(h('div', { className: 'row hero-skip' }, reason, button(c.kind === 'force' ? 'Do not move it' : 'Skip this action', () => submit({ type: 'hero', step: { kind: 'skip', reason: ui.skipReason || undefined } }), { aria: { label: 'Skip this action' } })));
-  }
-  return h('div', { className: 'hero-step', role: 'group', aria: { label: 'Card in play' } }, ...parts.filter(Boolean) as Node[]);
+    h('p', { className: 'manual-do', textContent: "The table can't run this line. Apply it yourself, using GM mode if needed, then press Done." }));
 }
 
 // ---- rendering -----------------------------------------------------------------
@@ -760,7 +675,6 @@ function show(v: PlayView) {
 
   document.title = `Libregloom · ${v.title}`;
   $('#title').textContent = v.title;
-  $('#goal-line').textContent = v.objectives.win.length ? `Goal: ${v.objectives.win.join('; ')}` : '';
   const roundEl = $('#round');
   if (v.result) {
     roundEl.replaceChildren(`Scenario `, h('span', { textContent: v.result }));
@@ -776,22 +690,23 @@ function show(v: PlayView) {
   $('#elements-wrap').hidden = false;
   $('#hud-hero-cluster').hidden = false;
 
+  showGoal(v);
   showElements(v);
   showOrder(v);
   showSeats(v);
   showYou(v);
-  showTurn(v);
+  showEngine(v);
+  showRulings(v);
   showInspect(v);
   showMonsters(v);
   showParty(v);
   showTray(v);
+  showDecision(v);
   showLog(v);
   showFixture(v);
 
   const actor = figureById(v, ui.actor);
   const budget = actor && onTurn(v, actor) ? moveBudget(v, actor) : 0;
-  const engineActs = (v.monsters.mode ?? 'off') !== 'off' && (Boolean(v.monsters.turn?.figure) || actor?.kind === 'monster');
-  $('#hint').textContent = actor && !engineActs && !v.hero && v.phase === 'turns' && onTurn(v, actor) ? `${actor.label}${budget ? ` · move ${budget}` : ''} · click a green hex to move, click an enemy to attack${ui.gm ? ' · GM mode: any hex' : ''}` : '';
 
   stage.dataset.ready = 'loading';
   const engine = v.monsters.turn;
@@ -800,7 +715,7 @@ function show(v: PlayView) {
   // The engine's route for the figure that is about to move, so its walk follows the path the table showed.
   const chosen = v.monsters.turn?.chosen;
   if (engineRuns && chosen && !chosen.moved && v.monsters.turn?.figure) scene.hintPath(v.monsters.turn.figure, chosen.path);
-  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: /^Host restored revision/.test(v.log.at(-1)?.text ?? ''), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v) })
+  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: /^Host restored revision/.test(v.log.at(-1)?.text ?? ''), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v), batch: ui.gm && ui.gmBase !== null && hosted && hosted.history[ui.gmBase] ? batchGhosts(hosted.history[ui.gmBase], hosted.history.at(-1)!) : [] })
     .then(() => {
       if (view !== v) return;
       // The figure whose turn it is must not sit behind a panel: pan once when the acting figure changes.
@@ -815,32 +730,19 @@ function show(v: PlayView) {
     });
 }
 
-/** The part of the screen the HUD panels leave clear, in viewport pixels. */
+/** The part of the screen the HUD panels leave clear, in viewport pixels: between the hand on the left, the elements on the right, the order above and the decision bar below. */
 function clearRect() {
   const box = (sel: string) => { const e = document.querySelector<HTMLElement>(sel); return e && !e.hidden && e.getClientRects().length ? e.getBoundingClientRect() : null; };
-  const margin = 56;
-  const left = Math.max(0, ...['#hud-hero-cluster', '#zoo-panel'].map(s => box(s)?.right ?? 0));
-  const top = Math.max(0, ...['#hud-timeline', '#hud-top-center', '#hud-top-right'].map(s => box(s)?.bottom ?? 0));
-  const tray = box('#tray');
-  const inspect = box('#inspect');
+  const margin = 40;
+  const left = Math.max(0, ...['#hud-hero-cluster', '#zoo-panel'].map(sel => box(sel)?.right ?? 0));
+  const top = Math.max(0, ...['#hud-timeline', '#order-wrap', '#hud-top-right'].map(sel => box(sel)?.bottom ?? 0));
+  const bar = box('#decision-wrap');
+  const rail = box('#elements-wrap');
   return {
     left: left + margin, top: top + margin,
-    right: (inspect?.left ?? innerWidth) - margin,
-    bottom: (tray && tray.height > 0 ? tray.top : innerHeight) - margin,
+    right: (rail?.left ?? innerWidth) - margin,
+    bottom: (bar && bar.height > 0 ? bar.top : innerHeight) - margin,
   };
-}
-
-/** What the board shows of the engine's plan: its route, the hexes a tie leaves open, and whom it may attack. */
-function planMarks(v: PlayView): PlanMarks | undefined {
-  const mt = v.monsters.turn;
-  if (!mt?.figure) return undefined;
-  if (mt.pending) {
-    const p = mt.pending;
-    return { route: [], destinations: p.kind === 'destination' || p.kind === 'effect' ? p.options.flatMap(o => (o.hex ? [o.hex] : [])) : mt.options.map(o => o.destination), targets: p.options.flatMap(o => o.ids ?? []) };
-  }
-  if (!mt.chosen) return undefined;
-  return { route: mt.chosen.moved ? [] : mt.chosen.path.slice(1, -1), destinations: mt.chosen.moved ? [] : [mt.chosen.destination], targets: mt.chosen.attacks.filter(id => !mt.chosen!.attacked.includes(id)),
-    ...(!mt.chosen.moved && mt.chosen.path.length > 1 ? { line: { path: mt.chosen.path } } : {}) };
 }
 
 function showElements(v: PlayView) {
@@ -862,6 +764,20 @@ function showElements(v: PlayView) {
   }));
 }
 
+/** The scenario's goal, in a small panel: what wins, what loses, and the counters the table keeps. */
+function showGoal(v: PlayView) {
+  const panel = $('#goal-panel');
+  const { win, lose } = v.objectives;
+  const empty = !win.length && !lose.length && !v.counters.length;
+  panel.hidden = !ui.goalOpen || empty;
+  $('#goal-toggle').hidden = empty;
+  $('#goal-toggle').setAttribute('aria-expanded', String(!panel.hidden));
+  const list = (tag: string, items: string[], cls: string) => items.length ? h('div', { className: `goal-row ${cls}` }, h('span', { className: 'goal-tag', textContent: tag }), h('ul', {}, ...items.map(t => h('li', { textContent: t })))) : null;
+  panel.replaceChildren(...nodes(list('Win', win, 'win'), list('Lose', lose, 'lose'),
+    ...v.counters.map(c => h('div', { className: 'goal-row counter' }, h('span', { className: 'goal-tag', textContent: c.label }), h('span', { className: 'goal-count', textContent: `${c.progress}/${c.target}` })))));
+}
+
+/** The initiative order across the top centre: one portrait card per hero and monster type, the number first, the acting one raised. */
 function showOrder(v: PlayView) {
   const list = $('#order');
   const wrap = $('#order-wrap');
@@ -870,14 +786,36 @@ function showOrder(v: PlayView) {
     const swap = next && i > v.order.findIndex(x => x.current) && v.phase === 'turns'
       ? button('⇄', () => submit({ type: 'swap-order', index: i, reason: next.initiative === e.initiative ? undefined : 'table ruling' }), {
         className: 'swap', title: next.initiative === e.initiative ? 'Break this tie' : 'Swap (table ruling)', aria: { label: `Swap ${e.name} and ${next.name}` } }) : null;
-    return h('li', { className: `${e.kind} ${e.current ? 'current' : ''} ${e.done ? 'done' : ''}` },
-      h('span', { className: 'init', textContent: String(e.initiative) }), ` ${e.name}`, swap);
+    const hero = e.kind === 'hero' ? v.heroes.find(x => x.id === e.id) : undefined;
+    const classId = hero?.classId ?? (e as { classId?: string }).classId ?? e.name;
+    const f = hero ? figureById(v, hero.id) : v.figures.find(x => x.kind === 'monster' && x.classId === (e as { classId?: string }).classId);
+    return h('li', { className: `${e.kind} ${e.current ? 'current' : ''} ${e.done ? 'done' : ''}`, title: `${e.name} · initiative ${e.initiative}${f ? ` · ${f.hp}/${f.maxHp} HP` : ''}`,
+      data: { initiative: String(e.initiative) } },
+      h('span', { className: 'init', textContent: String(e.initiative) }),
+      svgBox(heroCrestSvg(String(classId)), 'order-portrait'),
+      h('span', { className: 'order-name', textContent: e.name }),
+      swap);
   }));
   wrap.hidden = !v.order.length;
   list.hidden = !v.order.length;
 }
 
+/**
+ * Invitations and seat claims live in the Table drawer. A guest with no character yet has nothing else to do, so it opens for them,
+ * once, and closes again when they have claimed one. The host's Table button pulses until opened, and never opens by itself:
+ * a drawer over the board would eat clicks.
+ */
+let seatsSeen = false, seatsAuto = false;
+function offerSeats(v: PlayView) {
+  const needs = isHost ? v.heroes.length > 1 : !v.heroes.some(x => x.seat === v.seat);
+  document.querySelector('[data-drawer="table-panel"]')?.classList.toggle('attention', isHost && needs && !seatsSeen && openDrawer !== 'table-panel');
+  if (openDrawer === 'table-panel') seatsSeen = true;
+  if (!isHost && needs && !seatsSeen && !openDrawer) { seatsSeen = seatsAuto = true; setDrawer('table-panel'); }
+  else if (!isHost && !needs && seatsAuto && openDrawer === 'table-panel') { seatsAuto = false; setDrawer(null); }
+}
+
 function showSeats(v: PlayView) {
+  offerSeats(v);
   const panel = $('#seats');
   const parts: Child[] = [];
   if (isHost && v.heroes.length > 1) {
@@ -997,83 +935,382 @@ function showYou(v: PlayView) {
   ));
 }
 
-function showTurn(v: PlayView) {
-  const panel = $('#turn');
-  const parts: Child[] = [];
-  if (v.lastDraw) parts.push(h('p', { className: 'draw', textContent: v.lastDraw.text }));
-  if (v.proposal) {
-    parts.push(h('div', { className: 'proposal' },
-      h('p', { textContent: `Seat ${v.proposal.seat + 1} proposes going back to revision ${v.proposal.to}${v.proposal.text ? `: ${v.proposal.text}` : ''}.` }),
-      h('div', { className: 'row' },
-        isHost ? button('Accept and restore', () => submit({ type: 'rollback', to: v.proposal!.to }), { className: 'primary' }) : null,
-        button('Dismiss', () => submit({ type: 'dismiss' }))),
-    ));
-  }
-  if (v.phase === 'select' && !v.result) {
-    const waiting = v.heroes.filter(x => !x.exhausted && !x.ready).map(x => x.name);
-    parts.push(h('p', { textContent: waiting.length ? `Waiting for ${waiting.join(', ')}.` : 'Revealing…' }));
-  }
-  const c = v.result ? null : v.current;
-  if (c?.kind === 'monster') {
-    const cls = v.monsterClasses.find(m => m.classId === c.classId);
-    const standees = v.figures.filter(f => f.kind === 'monster' && f.classId === c.classId).sort((a, b) => Number(b.elite) - Number(a.elite) || a.standee - b.standee);
-    const eng = v.monsters;
-    const running = (eng.mode ?? 'off') !== 'off';
-    const byHand = !running || Boolean(eng.turn?.manual);
-    parts.push(h('h2', { textContent: `${c.name} · ${c.initiative}` }),
-      monsterControls(v),
-      cls?.card && !eng.turn?.manual && !cls.card.lines.every(l => l === '(no card data)') ? h('ul', { className: 'card-lines' }, ...cls.card.lines.map(l => h('li', { textContent: l }))) : null,
-      byHand ? h('div', { className: 'standees' }, ...standees.map(f => button(`${f.elite ? '★ ' : ''}${f.label} · ${f.hp}/${f.maxHp}`, () => { ui.actor = f.id; ui.inspect = f.id; show(v); }, {
-        className: ui.actor === f.id ? 'chosen' : '', aria: { label: `Act with ${f.label}` } }))) : null,
-      eng.turn?.manual ? null : button(`End ${c.name} turn`, () => { ui.actor = undefined; submit({ type: 'end-turn' }); }, { className: byHand ? 'primary' : '' }));
-  } else if (c?.kind === 'hero') {
-    const x = turnHero(v)!;
-    parts.push(h('h2', { textContent: `${x.name}'s turn · ${c.initiative}` }));
-    if (x.plan && 'rest' in x.plan) {
-      if (myTurn(v) || isHost) {
-        if (!x.rested) {
-          const choose = h('select', { aria: { label: 'Card to lose' } }, ...x.discard.map(card => new Option(card.name, String(card.id))));
-          parts.push(h('p', { textContent: 'Long rest: lose one card from discard, heal 2, recover the rest.' }), choose,
-            button('Lose it and rest', () => submit({ type: 'long-rest', lose: Number(choose.value) }), { className: 'primary' }));
-        } else parts.push(button('End turn', () => submit({ type: 'end-turn' }), { className: 'primary' }));
-      } else parts.push(h('p', { textContent: `${x.name} is long resting.` }));
-    } else if (myTurn(v) || isHost) {
-      const plan = x.plan && 'cards' in x.plan ? x.plan.cards : [];
-      const zoneFor = (card: CardFace) => {
-        const u = x.used.find(e => e.card === card.id);
-        const half = u ? card[u.half as 'top' | 'bottom'] : undefined;
-        return ui.zones[card.id] ?? (half?.lost ? 'lost' : half?.active ? 'active' : 'discard');
-      };
-      parts.push(heroPanel(v), h('p', { className: 'help', textContent: v.hero ? '' : x.used.length === 2 ? (v.heroMode ? 'Both halves played. End your turn.' : 'Both halves played. Resolve them on the board, then end your turn.')
-        : 'Play one top half and one bottom half from your cards.' }),
-        h('div', { className: 'zones' }, ...plan.map(card => h('label', {}, `${card.name} → `, h('select', { aria: { label: `${card.name} goes to` }, onchange: (e: Event) => { ui.zones[card.id] = (e.target as HTMLSelectElement).value as Zone; } } as Partial<HTMLSelectElement>,
-          ...(['discard', 'lost', 'active'] as Zone[]).map(z => { const o = new Option(z, z); o.selected = zoneFor(card) === z; return o; }))))),
-        h('div', { className: 'row' },
-          x.used.length ? button('Take back last half', () => submit({ type: 'unuse' })) : null,
-          button('End turn', () => { const zones: Record<string, Zone> = {}; for (const card of plan) zones[card.id] = zoneFor(card); submit({ type: 'end-turn', zones }); }, { className: 'primary' })));
-    } else parts.push(h('p', { textContent: `${x.name} is taking their turn.` }));
-  }
-  if (isHost && !v.result) {
-    const note = h('input', { placeholder: 'Ruling or note…', aria: { label: 'Note' } });
-    parts.push(h('details', { className: 'host-tools' },
-      h('summary', { textContent: 'Host rulings' }),
-      h('form', { onsubmit: (e: Event) => { e.preventDefault(); if (note.value.trim()) submit({ type: 'note', text: note.value }); } } as Partial<HTMLFormElement>, note),
-      h('div', { className: 'row' },
-        button('Scenario won', () => submit({ type: 'result', result: 'won', reason: 'Declared by the table.' })),
-        button('Scenario lost', () => submit({ type: 'result', result: 'lost', reason: 'Declared by the table.' })))));
-  } else if (isHost && v.result) {
-    parts.push(button('Reopen scenario', () => submit({ type: 'result', result: null })));
-    // Hand the outcome to the campaign: XP (with the success bonus), gold, resources and treasures per character.
-    if (v.heroes.some(x => x.campaignId)) parts.push(button('Send results to the campaign', () => {
-      savePlayResult({
-        edition: hostEdition, scenario: v.scenarioId, title: v.title, success: v.result === 'won', level: v.level, at: new Date().toISOString(),
-        heroes: v.heroes.map(x => ({ campaignId: x.campaignId, name: x.name, classId: x.classId, xp: x.xp + (v.result === 'won' ? successXp(v.level) : 0), gold: x.coins, ...(x.resources ? { resources: x.resources } : {}), treasures: x.treasures })),
-      });
-      window.open(`./party.html?edition=${encodeURIComponent(hostEdition)}#result`, '_blank');
-    }, { className: 'primary' }));
-  }
-  panel.replaceChildren(...parts.filter(Boolean) as Node[]);
+// ---- the decision bar ------------------------------------------------------------------------------------------------
+
+/** The line above the buttons when nothing is being decided: what the acting figure can do, and how. */
+function hintText(v: PlayView): string {
+  const actor = figureById(v, ui.actor);
+  if (!actor || v.hero || v.phase !== 'turns' || !onTurn(v, actor)) return '';
+  const engineActs = (v.monsters.mode ?? 'off') !== 'off' && (Boolean(v.monsters.turn?.figure) || actor.kind === 'monster');
+  if (engineActs) return '';
+  const budget = moveBudget(v, actor);
+  return `${actor.label}${budget ? ` · move ${budget}` : ''} · click a green hex to move, click an enemy to attack${ui.gm ? ' · GM mode: any hex' : ''}`;
 }
+
+/** The "skip" reason field that goes with a skip button. */
+function reasonInput(label = 'Reason (optional)') {
+  const reason = h('input', { placeholder: label, value: ui.skipReason, aria: { label: 'Reason for skipping' }, oninput: () => { ui.skipReason = reason.value; } } as Partial<HTMLInputElement>);
+  return h('span', { className: 'd-reason' }, reason);
+}
+
+/** What a tie in the engine's turn asks, as options the bar lists and the board lights. */
+function tieDecision(v: PlayView): Decision | null {
+  const mt = v.monsters.turn;
+  const pending = mt?.pending;
+  if (!mt || !pending) return null;
+  const label = mt.figureLabel;
+  const prompt = pending.kind === 'focus' ? `Tie: who is ${label}'s focus?` : pending.kind === 'destination' ? `Tie: where does ${label} move?` : pending.kind === 'effect' ? `Tie: ${pending.what ?? 'what the card does'}` : `Tie: whom does ${label} attack?`;
+  return { prompt, detail: `${label}${mt.text ? ` · ${mt.text}` : ''}${mt.focus ? ` · focus ${mt.focus.picked ?? mt.focus.ids.join(' or ')}` : ''}`, tie: true,
+    buttons: pending.options.map(o => ({ label: o.label, primary: true, aria: `Choose ${o.label}`, option: o.value,
+      run: () => { scene.emphasize([]); submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: o.value } }); },
+      hover: (on: boolean) => scene.emphasize(on ? optionHexes(v, o) : []) })) };
+}
+/** The hexes an option stands for on the board: its destination, or the hexes of the figures it names. */
+function optionHexes(v: PlayView, o: { hex?: Hex; ids?: string[] }): Hex[] {
+  return o.hex ? [o.hex] : (o.ids ?? []).flatMap(id => { const f = figureById(v, id); return f ? [f.hex] : []; });
+}
+
+function monsterDecision(v: PlayView, c: { classId: string; name: string; initiative: number }): Decision {
+  const eng = v.monsters;
+  const mt = eng.turn;
+  const running = (eng.mode ?? 'off') !== 'off';
+  const byHand = !running || Boolean(mt?.manual);
+  const cls = v.monsterClasses.find(m => m.classId === c.classId);
+  const tie = tieDecision(v);
+  if (tie) return tie;
+  const buttons: DecisionButton[] = [];
+  const notes: Child[] = [];
+  const extras: Child[] = [];
+  let prompt = `${c.name} · ${c.initiative}`;
+  let detail = mt?.figure ? `${mt.figureLabel}${mt.text ? ` · ${mt.text}` : ''}` : undefined;
+  if (mt?.manual) {
+    const card = cls?.card?.lines ?? [];
+    prompt = `Resolve ${c.name}'s card by hand`;
+    notes.push(h('div', { className: 'monster-manual', role: 'status' }, manualBlock({ lines: mt.manual, card: card.filter(l => l !== '(no card data)'), subject: c.name })));
+    extras.push(reasonInput('Why skip it? (optional)'));
+    buttons.push(
+      { label: ui.gm ? 'GM mode is on' : 'Open GM mode', run: () => setGm(true), disabled: ui.gm, className: 'manual-gm' },
+      { label: 'Done', primary: true, run: () => { ui.actor = undefined; submit({ type: 'end-turn' }); } },
+      { label: 'Skip it', aria: 'Skip this line', run: () => { const reason = ui.skipReason.trim(); if (isHost && reason) submit({ type: 'note', text: `Skipped by hand: ${reason}` }); ui.actor = undefined; submit({ type: 'end-turn' }); } });
+    return { prompt, detail, notes, extras, buttons };
+  }
+  if (eng.held && isHost) {
+    return { prompt: 'The engine is paused after a rollback.', buttons: [{ label: 'Run next step', run: nextStep }, { label: 'Resume monsters', primary: true, run: () => submit({ type: 'monster', step: { kind: 'resume' } }) }] };
+  }
+  if (running && eng.mode === 'step' && isHost && !mt?.figure) buttons.push({ label: 'Next figure', primary: true, run: nextStep });
+  if (!running || !mt?.figure) {
+    if (cls?.card && !cls.card.lines.every(l => l === '(no card data)')) notes.push(h('div', { className: 'd-card' }, monsterCardEl(c.name, cls.card)));
+  }
+  if (byHand) {
+    const standees = v.figures.filter(f => f.kind === 'monster' && f.classId === c.classId).sort((a, b) => Number(b.elite) - Number(a.elite) || a.standee - b.standee);
+    extras.push(h('div', { className: 'standees' }, ...standees.map(f => button(`${f.elite ? '★ ' : ''}${f.label} · ${f.hp}/${f.maxHp}`, () => { ui.actor = f.id; ui.inspect = f.id; show(v); }, { className: ui.actor === f.id ? 'chosen' : '', aria: { label: `Act with ${f.label}` } }))));
+  }
+  if (!mt?.manual) buttons.push({ label: `End ${c.name} turn`, primary: byHand, run: () => { ui.actor = undefined; submit({ type: 'end-turn' }); } });
+  return { prompt: mt?.figure ? `${mt.figureLabel} is acting` : prompt, detail: mt?.figure ? mt.text ?? undefined : detail, buttons, extras, notes };
+}
+
+/** The steps of the half in play, as a short list above the bar. */
+function stepList(hv: HeroView) {
+  return h('div', { className: 'hero-step', role: 'group', aria: { label: 'Card in play' } },
+    h('div', { className: 'hero-step-title', textContent: hv.source }),
+    h('ol', { className: 'hero-steps', aria: { label: 'Actions of this half' } }, ...hv.steps.map(s => h('li', { className: s.state, textContent: `${s.state === 'done' ? '✓ ' : s.state === 'skipped' ? '– ' : s.state === 'now' ? '▶ ' : '· '}${s.text}` }))));
+}
+
+/** The character's card action in progress: what the table asks now, in one line, and the way to confirm, skip or rule. */
+function heroStepDecision(v: PlayView): Decision {
+  const hv = v.hero!;
+  const mine = heroActs(v);
+  const c = hv.choice;
+  const notes: Child[] = [stepList(hv)];
+  const buttons: DecisionButton[] = [];
+  const extras: Child[] = [];
+  if (!mine) return { prompt: 'Waiting for the player.', notes, buttons };
+  let prompt = '';
+  for (const o of hv.pay) {
+    for (const e of o.elements) buttons.push({ label: `Consume ${e}: ${o.bonus || 'its bonus'}`, aria: `Consume ${e}`, className: 'element-pay', run: () => submit({ type: 'hero', step: { kind: 'pay', option: o.index, element: e as never } }) });
+  }
+  if (c?.kind === 'move' || c?.kind === 'force') {
+    const o = ui.heroHex ? c.hexes.find(x => hexKey(x.hex) === hexKey(ui.heroHex!)) : undefined;
+    const head = c.kind === 'move' ? `${c.mode === 'walk' ? 'Move' : c.mode === 'jump' ? 'Jump' : c.mode === 'fly' ? 'Fly' : 'Teleport'} ${c.value}` : `${c.how === 'push' ? 'Push' : 'Pull'} ${v.figures.find(f => f.id === c.target)?.label ?? ''} ${c.amount}`;
+    prompt = c.hexes.length ? `${head}: ${o ? `the ghost shows where you would end up. Confirm to walk it, or click another green hex. Path of ${o.path.length - 1}${'cost' in o ? `, cost ${o.cost}` : ''}${o.notes.length ? `: ${o.notes.join('; ')}` : ''}.` : 'click a green hex to see where you would end up.'}` : `${head}: nowhere to go.`;
+    if (o) buttons.push({ label: c.kind === 'move' ? 'Confirm move' : `Confirm ${c.how}`, primary: true, run: () => confirmStep(v, c.kind, o) });
+    if (c.kind === 'move' && hv.left) buttons.push({ label: 'Stop here', run: () => submit({ type: 'hero', step: { kind: 'done' } }) });
+  } else if (c?.kind === 'attack') {
+    defaultArea(c);
+    const need = c.area ? (c.area.melee ? 'Turn the area to face your targets' : 'Click a green hex to place the area') : c.every ? `Attack ${c.targets.length} target${c.targets.length === 1 ? '' : 's'}` : `Pick ${c.count === 'all' ? 'targets' : `up to ${c.count} target${c.count === 1 ? '' : 's'}`} on the board`;
+    prompt = `Attack ${c.value}${c.range > 1 ? `, range ${c.range}` : ''}: ${need}.${c.disadvantage ? ' Disadvantage: an enemy is next to you.' : ''}${c.note ? ` ${c.note}` : ''}`;
+    if (c.area) {
+      const legal = ui.area ? c.area.anchors.find(a => hexKey(a.hex) === hexKey(ui.area!.anchor))?.orients ?? [] : [];
+      const rot = () => { if (!ui.area || legal.length < 2) return; ui.area = { ...ui.area, orient: legal[(legal.indexOf(ui.area.orient) + 1) % legal.length] }; show(v); };
+      const hits = ui.area ? v.figures.filter(f => areaHexes(v, c).some(x => hexKey(x) === hexKey(f.hex)) && sideOf(f) === 'monster').length : 0;
+      buttons.push({ label: 'Rotate area', aria: 'Rotate the area', disabled: legal.length < 2, run: rot },
+        { label: `Attack ${hits} enem${hits === 1 ? 'y' : 'ies'}`, primary: true, disabled: !ui.area, run: () => ui.area && submit({ type: 'hero', step: { kind: 'attack', anchor: ui.area.anchor, orient: ui.area.orient } }) });
+    } else buttons.push({ label: c.every ? `Attack ${c.targets.length}` : `Attack ${ui.heroPick.length || ''}`.trim(), primary: true, disabled: !c.targets.length || (!c.every && !ui.heroPick.length),
+      run: () => submit({ type: 'hero', step: { kind: 'attack', ...(c.every ? {} : { targets: ui.heroPick }) } }) });
+  } else if (c?.kind === 'targets') {
+    const names = (ids: string[]) => ids.map(id => v.figures.find(f => f.id === id)?.label ?? id).join(', ');
+    prompt = c.targets.length ? `Pick ${c.count === 'all' ? 'the targets' : `up to ${c.count}`} (${names(c.targets)}).` : 'No legal target.';
+    buttons.push({ label: 'Confirm', primary: true, disabled: !c.targets.length || (c.count !== 'all' && !ui.heroPick.length), run: () => submit({ type: 'hero', step: { kind: 'targets', targets: c.count === 'all' ? c.targets : ui.heroPick } }) });
+  } else if (c?.kind === 'summon') {
+    prompt = c.hexes.length ? 'Click a green hex next to you to place the summon.' : 'No empty hex beside you.';
+  } else if (c?.kind === 'manual') {
+    prompt = `Resolve by hand: ${hv.source}`;
+    notes.push(manualBlock({ lines: [c.text], card: heroHalfRows(v), subject: hv.source }));
+    extras.push(reasonInput('Why skip it? (optional)'));
+    buttons.push(
+      { label: ui.gm ? 'GM mode is on' : 'Open GM mode', run: () => setGm(true), disabled: ui.gm, className: 'manual-gm' },
+      { label: 'Done', primary: true, run: () => submit({ type: 'hero', step: { kind: 'done', reason: ui.skipReason || undefined } }) },
+      { label: 'Skip it', aria: 'Skip this line', run: () => submit({ type: 'hero', step: { kind: 'skip', reason: ui.skipReason || undefined } }) });
+    return { prompt, notes, extras, buttons };
+  }
+  if (c) {
+    extras.push(reasonInput());
+    buttons.push({ label: c.kind === 'force' ? 'Do not move it' : 'Skip this action', aria: 'Skip this action', run: () => submit({ type: 'hero', step: { kind: 'skip', reason: ui.skipReason || undefined } }) });
+  }
+  return { prompt: prompt || hv.source, notes, extras, buttons };
+}
+
+/** Everything on a character's own turn that is not a half in play: long rest, the card zones, taking a half back, ending the turn. */
+function heroTurnDecision(v: PlayView): Decision {
+  const x = turnHero(v)!;
+  const c = v.current as { initiative: number };
+  const can = myTurn(v) || isHost;
+  if (!can) return { prompt: `${x.name} is taking their turn.`, buttons: [] };
+  if (x.plan && 'rest' in x.plan) {
+    if (x.rested) return { prompt: `${x.name}'s long rest is done.`, buttons: [{ label: 'End turn', primary: true, run: () => submit({ type: 'end-turn' }) }] };
+    const choose = h('select', { aria: { label: 'Card to lose' } }, ...x.discard.map(card => new Option(card.name, String(card.id))));
+    return { prompt: 'Long rest: lose one card from discard, heal 2, recover the rest.', extras: [choose], buttons: [{ label: 'Lose it and rest', primary: true, run: () => submit({ type: 'long-rest', lose: Number(choose.value) }) }] };
+  }
+  if (v.hero) return heroStepDecision(v);
+  const plan = x.plan && 'cards' in x.plan ? x.plan.cards : [];
+  const zoneFor = (card: CardFace) => {
+    const u = x.used.find(e => e.card === card.id);
+    const half = u ? card[u.half as 'top' | 'bottom'] : undefined;
+    return ui.zones[card.id] ?? (half?.lost ? 'lost' : half?.active ? 'active' : 'discard');
+  };
+  const options = h('details', { className: 'd-options' }, h('summary', { textContent: 'Card options' }),
+    h('div', { className: 'zones' }, ...plan.map(card => h('label', {}, `${card.name} → `, h('select', { aria: { label: `${card.name} goes to` }, onchange: (e: Event) => { ui.zones[card.id] = (e.target as HTMLSelectElement).value as Zone; } } as Partial<HTMLSelectElement>,
+      ...(['discard', 'lost', 'active'] as Zone[]).map(z => { const o = new Option(z, z); o.selected = zoneFor(card) === z; return o; }))))));
+  const buttons: DecisionButton[] = [];
+  if (x.used.length) buttons.push({ label: 'Take back last half', run: () => submit({ type: 'unuse' }) });
+  buttons.push({ label: 'End turn', primary: true, run: () => { const zones: Record<string, Zone> = {}; for (const card of plan) zones[card.id] = zoneFor(card); submit({ type: 'end-turn', zones }); } });
+  const hint = hintText(v);
+  const prompt = x.used.length === 2 ? (v.heroMode ? 'Both halves played. End your turn.' : 'Both halves played. Resolve them on the board, then end your turn.') : `${x.name}'s turn · ${c.initiative}: play one top half and one bottom half from your cards.`;
+  const drawn = v.lastDraw && v.lastDraw.attacker === x.id ? v.lastDraw.text : '';
+  return { prompt, detail: [drawn, hint].filter(Boolean).join(' · ') || undefined, extras: [options], buttons };
+}
+
+/** The pick, ready and rest controls of card selection. */
+function selectDecision(v: PlayView): Decision {
+  const x = me(v);
+  const waiting = v.heroes.filter(h2 => !h2.exhausted && !h2.ready).map(h2 => h2.name);
+  const detail = v.lastDraw?.text;
+  if (!x || x.exhausted) return { prompt: waiting.length ? `Waiting for ${waiting.join(', ')}.` : 'Revealing…', detail, buttons: [] };
+  if (x.ready && x.plan) {
+    const plan = x.plan;
+    return { prompt: 'rest' in plan ? 'Long resting (initiative 99).' : `Ready · leading with ${plan.cards.find(c => c.id === plan.lead)?.name}.`, detail: waiting.length ? `Waiting for ${waiting.join(', ')}.` : detail,
+      buttons: [{ label: 'Change cards', run: () => { ui.focus = x.id; submit({ type: 'plan', plan: null, hero: x.id, own: true }); } }] };
+  }
+  const hand = x.hand ?? [];
+  const pick = pickOf(x, hand);
+  const lead = hand.find(c => c.id === pick.lead);
+  const advance = () => { ui.focus = controlled(v).find(o => o.id !== x.id && !o.exhausted && !o.ready)?.id ?? x.id; };
+  const buttons: DecisionButton[] = [
+    { label: `Ready${lead && pick.picked.length === 2 ? ` · initiative ${lead.initiative}` : ''}`, primary: true, disabled: pick.picked.length !== 2,
+      run: () => { advance(); submit({ type: 'plan', plan: { cards: [pick.picked[0], pick.picked[1]], lead: pick.lead ?? pick.picked[0] }, hero: x.id, own: true }); } },
+  ];
+  if (x.counts.discard >= 2) buttons.push({ label: 'Long rest', run: () => { advance(); submit({ type: 'plan', plan: { rest: true }, hero: x.id, own: true }); } });
+  if (x.counts.discard >= 2 && !x.shortRest) buttons.push({ label: 'Short rest', run: () => submit({ type: 'short-rest', hero: x.id }) });
+  if (x.shortRest && !x.shortRest.redrawn) buttons.push({ label: `Keep ${x.shortRest.lost.name}: take 1 damage, lose another`, run: () => submit({ type: 'short-rest', redraw: true, hero: x.id }) });
+  return { prompt: `${controlled(v).length > 1 ? `${x.name}: ` : ''}${pick.picked.length < 2 ? `Pick 2 cards (${pick.picked.length}/2).` : `Lead: ${lead?.name} (${lead?.initiative}).`}`, detail: detail ?? (waiting.length > 1 ? `Waiting for ${waiting.join(', ')}.` : undefined), buttons };
+}
+
+/** The seat's proposal to go back, which the host accepts or dismisses. */
+function proposalDecision(v: PlayView): Decision | undefined {
+  const p = v.proposal;
+  if (!p) return undefined;
+  return { prompt: `Seat ${p.seat + 1} proposes going back to revision ${p.to}${p.text ? `: ${p.text}` : ''}.`,
+    buttons: [...(isHost ? [{ label: 'Accept and restore', primary: true, run: () => submit({ type: 'rollback', to: p.to }) }] : []), { label: 'Dismiss', run: () => submit({ type: 'dismiss' }) }] };
+}
+
+/** The manual attack the board has staged (an acting figure and an enemy picked): the fields are in the stats popup, the button is here. */
+function stagedAttack(v: PlayView): Decision | undefined {
+  const actor = figureById(v, ui.actor);
+  const f = figureById(v, ui.inspect);
+  if (!actor || !f || actor.id === f.id || sideOf(actor) === sideOf(f) || !canControl(v, actor) || v.hero || v.result) return undefined;
+  return { prompt: `${actor.label} attacks ${f.label}`, buttons: [{ label: `Attack ${f.label}`, primary: true, run: () => fireAttack(v, actor, f) }] };
+}
+
+/** Leaving GM mode with hand edits made: what changed in plain words, an optional note, then commit them as one ruling or discard them. */
+function gmReviewDecision(v: PlayView): Decision | null {
+  if (!ui.gmReview || ui.gmBase === null || !hosted) return null;
+  const base = ui.gmBase;
+  const before = hosted.history[base], after = hosted.history.at(-1)!;
+  if (!before) return null;
+  const changes = batchChanges(before, after, id => hosted!.content.cards.get(id)?.name ?? `card ${id}`);
+  const note = h('input', { placeholder: 'Note for the log (optional)', value: ui.gmNote, aria: { label: 'Note for the GM batch' }, oninput: () => { ui.gmNote = note.value; } } as Partial<HTMLInputElement>);
+  const done = () => { ui.gmReview = false; ui.gmBase = null; setGm(false); };
+  return {
+    prompt: `GM changes: ${changes.length || 'none'}`,
+    detail: 'Commit keeps them as one ruling in the log (undo takes them all back at once). Discard puts the table back as it was when GM mode opened.',
+    notes: [h('ul', { className: 'batch-summary', aria: { label: 'What changed' } }, ...(changes.length ? changes : ['Nothing visible changed.']).map(l => h('li', { textContent: l })))],
+    extras: [h('span', { className: 'd-reason' }, note)],
+    buttons: [
+      { label: 'Commit changes', primary: true, run: () => { submit({ type: 'gm-batch', from: base, summary: changes, ...(ui.gmNote.trim() ? { note: ui.gmNote.trim() } : {}) }); done(); } },
+      { label: 'Discard', run: () => { submit({ type: 'rollback', to: base }); done(); } },
+      { label: 'Keep editing', run: () => { ui.gmReview = false; show(v); } },
+    ],
+  };
+}
+
+function mainDecision(v: PlayView): Decision | null {
+  const review = gmReviewDecision(v);
+  if (review) return review;
+  if (v.result) {
+    const buttons: DecisionButton[] = [];
+    if (isHost) {
+      buttons.push({ label: 'Reopen scenario', run: () => submit({ type: 'result', result: null }) });
+      if (v.heroes.some(x => x.campaignId)) buttons.push({ label: 'Send results to the campaign', primary: true, run: () => sendResults(v) });
+    }
+    return { prompt: v.result === 'won' ? 'Scenario won.' : 'Scenario lost.', buttons };
+  }
+  if (v.phase === 'select') return selectDecision(v);
+  const c = v.current;
+  if (c?.kind === 'monster') return monsterDecision(v, c);
+  if (c?.kind === 'hero') return heroTurnDecision(v);
+  return null;
+}
+
+function decisionFor(v: PlayView): Decision | null {
+  const main = mainDecision(v);
+  const also = [proposalDecision(v), stagedAttack(v)].filter((d): d is Decision => d !== undefined);
+  const hint = main && !main.buttons.length && !main.detail ? hintText(v) : '';
+  const base = main ?? (also.length ? { prompt: '', buttons: [] } : null);
+  if (!base) return null;
+  return { ...base, ...(hint ? { detail: hint } : {}), ...(also.length ? { also } : {}) };
+}
+
+function showDecision(v: PlayView) {
+  paintDecision($('#decision'), $('#decision-notes'), decisionFor(v));
+}
+
+/** Hands a finished scenario's outcome to the campaign: XP (with the success bonus), gold, resources and treasures per character. */
+function sendResults(v: PlayView) {
+  savePlayResult({
+    edition: hostEdition, scenario: v.scenarioId, title: v.title, success: v.result === 'won', level: v.level, at: new Date().toISOString(),
+    heroes: v.heroes.map(x => ({ campaignId: x.campaignId, name: x.name, classId: x.classId, xp: x.xp + (v.result === 'won' ? successXp(v.level) : 0), gold: x.coins, ...(x.resources ? { resources: x.resources } : {}), treasures: x.treasures })),
+  });
+  window.open(`./party.html?edition=${encodeURIComponent(hostEdition)}#result`, '_blank');
+}
+
+/** The monster engine in the table drawer: how monsters play, what the figure plans, and the latest steps. */
+function showEngine(v: PlayView) {
+  const eng = v.monsters;
+  const mt = eng.turn;
+  const slot = $('#monster-engine');
+  if (!v.monsterClasses.length) { slot.replaceChildren(); return; }
+  const mode = h('select', { aria: { label: 'Monster turns' }, onchange: () => submit({ type: 'monster-mode', mode: mode.value as MonsterMode }) } as Partial<HTMLSelectElement>,
+    ...([['run', 'Monsters play themselves'], ['step', 'One figure at a time'], ['off', 'Monsters by hand']] as const).map(([value, text]) => { const o = new Option(text, value); o.selected = (eng.mode ?? 'off') === value; return o; }));
+  const parts: Child[] = [h('div', { className: 'section-micro-label', textContent: 'Monsters' }), mode];
+  if ((eng.mode ?? 'off') !== 'off') {
+    if (mt?.figure) parts.push(h('p', { className: 'monster-plan', textContent: `${mt.figureLabel}${mt.text ? ` · ${mt.text}` : ''}${mt.focus ? ` · focus ${mt.focus.picked ?? mt.focus.ids.join(' or ')}` : ''}` }));
+    const steps = v.log.filter(l => l.active).slice(-5);
+    parts.push(h('ol', { className: 'monster-feed', aria: { label: 'Latest steps' } }, ...steps.map(l => h('li', { textContent: l.text }))));
+  }
+  const panel = h('div', { className: 'monster-panel' }, ...parts);
+  slot.replaceChildren(panel);
+  const feed = panel.querySelector('.monster-feed');
+  if (feed) queueMicrotask(() => { feed.scrollTop = feed.scrollHeight; });
+}
+
+/** Host rulings in the table drawer: a note, and declaring the scenario won or lost. */
+function showRulings(v: PlayView) {
+  const slot = $('#rulings');
+  if (!isHost || v.result) { slot.replaceChildren(); return; }
+  const note = h('input', { placeholder: 'Ruling or note…', aria: { label: 'Note' } });
+  slot.replaceChildren(h('div', { className: 'host-tools' },
+    h('div', { className: 'section-micro-label', textContent: 'Host rulings' }),
+    h('form', { onsubmit: (e: Event) => { e.preventDefault(); if (note.value.trim()) { submit({ type: 'note', text: note.value }); note.value = ''; } } } as Partial<HTMLFormElement>, note),
+    h('div', { className: 'row' },
+      button('Scenario won', () => submit({ type: 'result', result: 'won', reason: 'Declared by the table.' })),
+      button('Scenario lost', () => submit({ type: 'result', result: 'lost', reason: 'Declared by the table.' })))));
+}
+
+/** Fires the manual attack staged in the stats popup (the numbers it holds), as a command. */
+function fireAttack(v: PlayView, actor: FigureView, f: FigureView) {
+  submit({ type: 'attack', attacker: actor.id, target: f.id, value: Number(ui.attack.value) || 0, pierce: Number(ui.attack.pierce) || 0,
+    conditions: [...ui.attack.conditions], ...(ui.attack.mode ? { mode: ui.attack.mode as 'advantage' | 'disadvantage' } : {}), ...(ui.attack.curse ? { curse: true } : {}) });
+}
+
+/** Puts the stats popup beside the figure (or prop) it is about, inside the clear part of the screen. */
+function placePop() {
+  const panel = $('#inspect');
+  const v = view;
+  if (panel.hidden || !v) return;
+  const f = figureById(v, ui.inspect);
+  const hex = f?.hex ?? v.board.props.find(p => p.id === ui.prop)?.hex;
+  if (!hex) return;
+  const at = scene.screenOf(hex);
+  if (![at.x, at.y].every(Number.isFinite)) return;
+  const w = panel.offsetWidth || 290, hgt = panel.offsetHeight || 300;
+  const bar = $('#decision-wrap').getBoundingClientRect();
+  const rail = $('#elements-wrap').getBoundingClientRect();
+  const right = rail.width ? rail.left - 12 : innerWidth - 12;
+  let left = at.x + 56;
+  if (left + w > right) left = at.x - 56 - w;
+  left = Math.min(Math.max(left, 8), right - w);
+  const floor = (bar.height ? bar.top : innerHeight) - 12;
+  const top = Math.min(Math.max(at.y - hgt / 2, 64), Math.max(64, floor - hgt));
+  panel.style.left = `${Math.round(left)}px`; panel.style.top = `${Math.round(top)}px`;
+}
+scene.onFrame = () => { placePop(); placeTip(); };
+
+/** The lighter popup on the pointer: HP, conditions, shield and retaliate, and for a monster its ability card this round. */
+let tipFigure: string | undefined;
+function showTip(pick: Pick | null) {
+  const tip = $('#figure-tip');
+  const v = view;
+  const id = pick?.figure;
+  if (!v || !id || id === ui.inspect) { tipFigure = undefined; tip.hidden = true; return; }
+  const f = figureById(v, id);
+  if (!f) { tipFigure = undefined; tip.hidden = true; return; }
+  tipFigure = id;
+  const card = f.kind === 'monster' ? v.monsterClasses.find(m => m.classId === f.classId)?.card : undefined;
+  tip.replaceChildren(...nodes(
+    h('div', { className: 'tip-head' }, h('strong', { textContent: f.elite ? `${f.label} ★` : f.label }), h('span', { className: 'tip-kind', textContent: f.kind === 'monster' ? `${f.elite ? 'Elite' : 'Normal'} monster` : f.kind })),
+    hpBar(f),
+    conditionChips(f),
+    h('div', { className: 'tip-stats' },
+      h('span', { textContent: `Shield ${(f.base?.shield ?? 0) + f.shield}` }), h('span', { textContent: `Retaliate ${(f.base?.retaliate ?? 0) + f.retaliate}` }),
+      f.base ? h('span', { textContent: `Move ${f.base.move} · Atk ${f.base.attack}` }) : null),
+    card && !card.lines.every(l => l === '(no card data)') ? monsterCardEl(monsterName(v, f.classId), card, 'mini') : null));
+  tip.hidden = false;
+  placeTip();
+}
+const monsterName = (v: PlayView, classId?: string) => v.monsterClasses.find(m => m.classId === classId)?.name ?? 'Monster';
+function placeTip() {
+  const tip = $('#figure-tip');
+  const v = view;
+  if (tip.hidden || !v || !tipFigure) return;
+  const f = figureById(v, tipFigure);
+  if (!f) return;
+  const at = scene.screenOf(f.hex);
+  const w = tip.offsetWidth || 220, hgt = tip.offsetHeight || 120;
+  let left = at.x + 50;
+  if (left + w > innerWidth - 80) left = at.x - 50 - w;
+  tip.style.left = `${Math.round(Math.max(8, left))}px`;
+  tip.style.top = `${Math.round(Math.min(Math.max(at.y - hgt / 2, 64), innerHeight - hgt - 90))}px`;
+}
+scene.onHover = pick => {
+  showTip(pick);
+  // The pointer on a tie's hex lights its button in the decision bar.
+  const pending = view?.monsters.turn?.pending;
+  for (const b of Array.from(document.querySelectorAll<HTMLElement>('#decision [data-option]'))) b.classList.remove('linked');
+  if (!pending || !pick) return;
+  for (const o of pending.options) if ((pick.hex && o.hex && hexKey(o.hex) === hexKey(pick.hex)) || (pick.figure && o.ids?.includes(pick.figure))) {
+    document.querySelector(`#decision [data-option="${CSS.escape(o.value)}"]`)?.classList.add('linked');
+  }
+};
 
 function showInspect(v: PlayView) {
   const panel = $('#inspect');
@@ -1123,19 +1360,16 @@ function showInspect(v: PlayView) {
       new Option('normal', ''), new Option('advantage', 'advantage'), new Option('disadvantage', 'disadvantage'));
     mode.value = ui.attack.mode;
     const curse = h('input', { type: 'checkbox', checked: ui.attack.curse, aria: { label: 'Add curse' }, onchange: () => { ui.attack.curse = curse.checked; } } as Partial<HTMLInputElement>);
-    return h('form', { className: 'attack', onsubmit: (e: Event) => {
-      e.preventDefault();
-      submit({ type: 'attack', attacker: actor.id, target: f.id, value: Number(value.value) || 0, pierce: Number(pierce.value) || 0,
-        conditions: [...ui.attack.conditions], ...(mode.value ? { mode: mode.value as 'advantage' | 'disadvantage' } : {}), ...(curse.checked ? { curse: true } : {}) });
-    } } as Partial<HTMLFormElement>,
+    // The fields are here; the button that fires the attack is in the decision bar (Enter in a field fires it too).
+    const fire = (e: Event) => { e.preventDefault(); fireAttack(v, actor, f); };
+    return h('form', { className: 'attack', onsubmit: fire, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT' && (e.target as HTMLInputElement).type === 'number') fire(e); } } as Partial<HTMLFormElement>,
       h('h3', { textContent: `Attack Resolver · ${actor.label}` }),
       h('div', { className: 'row' }, h('label', {}, 'Atk', value), h('label', {}, 'Pierce', pierce), mode),
       h('div', { className: 'attack-conds' }, ...conditionNames.map(c => h('label', { className: 'check' },
         h('input', { type: 'checkbox', checked: ui.attack.conditions.has(c), aria: { label: `Add ${c}` }, onchange: (e: Event) => {
           if ((e.target as HTMLInputElement).checked) ui.attack.conditions.add(c); else ui.attack.conditions.delete(c);
         } } as Partial<HTMLInputElement>), c)),
-        h('label', { className: 'check' }, curse, 'curse')),
-      h('button', { type: 'submit', className: 'primary', textContent: `Attack ${f.label}` }));
+        h('label', { className: 'check' }, curse, 'curse')));
   };
 
   const moveVal = f.base ? String(f.base.move) : '—';
@@ -1167,7 +1401,7 @@ function showInspect(v: PlayView) {
     ),
     h('div', {},
       h('div', { className: 'section-micro-label', textContent: 'Conditions' }),
-      h('div', { className: 'conds' }, ...conditionNames.map(c => button(c.slice(0, 6), () => submit({ type: 'condition', figure: f.id, condition: c, on: !f.conditions.includes(c), reason: 'set by hand' }), {
+      h('div', { className: 'conds' }, ...conditionNames.map(c => button(c, () => submit({ type: 'condition', figure: f.id, condition: c, on: !f.conditions.includes(c), reason: 'set by hand' }), {
         className: `cond-toggle ${c}`, title: c, aria: { pressed: String(f.conditions.includes(c)), label: `${c} on ${f.label}` } }))),
       h('div', { className: 'conds' },
         button('Bless', () => submit({ type: 'modifier-card', figure: f.id, card: 'bless' }), { className: 'cond-toggle bless', aria: { label: `Bless ${f.label}` } }),
@@ -1276,132 +1510,130 @@ function showParty(v: PlayView) {
   $('#party').replaceChildren(...v.heroes.map(x => {
     const f = figureById(v, x.id);
     return h('div', { className: 'party-row' },
-      h('strong', { textContent: `${x.name}` }), ` ${x.className} ${x.level} · seat ${x.seat === null ? '—' : x.seat + 1}${x.exhausted ? ' · exhausted' : ''}`,
+      h('strong', { textContent: `${x.name}` }), ` ${x.className === x.name ? '' : `${x.className} `}${x.level} · seat ${x.seat === null ? '—' : x.seat + 1}${x.exhausted ? ' · exhausted' : ''}`,
       f ? h('div', { className: 'row' }, hpBar(f), conditionChips(f)) : null,
-      h('div', { className: 'help', textContent: `hand ${x.counts.hand} · discard ${x.counts.discard} · lost ${x.counts.lost} · active ${x.counts.active} · ${x.xp} XP · ${x.coins} gold${x.resources && Object.keys(x.resources).length ? ` · ${Object.entries(x.resources).map(([k, n]) => `${n} ${k}`).join(', ')}` : ''}${x.modifiers.bless ? ` · ${x.modifiers.bless} bless` : ''}${x.modifiers.curse ? ` · ${x.modifiers.curse} curse` : ''}${v.phase === 'select' ? (x.ready ? ' · ready' : ' · choosing') : ''}` }));
+      h('div', { className: 'help', textContent: `hand ${x.counts.hand} · discard ${x.counts.discard} · lost ${x.counts.lost} · active ${x.counts.active} · ${x.xp} XP · ${x.coins} gold${x.resources && Object.keys(x.resources).length ? ` · ${Object.entries(x.resources).map(([k, n]) => `${n} ${k}`).join(', ')}` : ''}${x.modifiers.bless ? ` · ${x.modifiers.bless} bless` : ''}${x.modifiers.curse ? ` · ${x.modifiers.curse} curse` : ''}${v.phase === 'select' && !x.exhausted ? (x.ready ? ' · ready' : ' · choosing') : ''}` }));
   }));
 }
 
-function faceEl(card: CardFace, opts: { pick?: () => void; picked?: boolean; lead?: boolean; halves?: (half: 'top' | 'bottom') => HTMLElement | null } = {}) {
-  const half = (which: 'top' | 'bottom') => {
-    const x = card[which];
-    return h('div', { className: `half ${which}` },
-      h('div', { className: 'card-half-head' },
-        h('span', { className: 'card-half-tag', textContent: which === 'top' ? 'Top Action' : 'Bottom Action' }),
-        x.lost ? h('span', { className: 'card-icon-badge lost', textContent: 'Lost' }) : null,
-        x.active ? h('span', { className: 'card-icon-badge persist', textContent: x.active.toLowerCase() }) : null,
-      ),
-      ...x.rows.map(r => h('div', { className: 'ability-row' }, formatAbilityRow(r))),
-      opts.halves?.(which) ?? null);
-  };
-  const badge = opts.lead
-    ? h('span', { className: 'card-pick-badge', textContent: `LEAD · ${card.initiative}` })
-    : opts.picked
-      ? h('span', { className: 'card-pick-badge secondary', textContent: '2ND' })
-      : null;
-
-  const face = h('article', {
-    className: `card-face${opts.picked ? ' picked' : ''}${opts.lead ? ' lead' : ''}`,
-    onclick: opts.pick,
-    aria: opts.pick ? { label: `Select ${card.name}`, pressed: String(Boolean(opts.picked)) } : {},
-    tabIndex: opts.pick ? 0 : -1,
-  } as Partial<HTMLElement>,
-    badge,
-    h('div', { className: 'card-top-bar' },
-      h('h3', {}, h('span', { className: 'card-title-text', textContent: card.name }), h('span', { className: 'init', textContent: String(card.initiative) }))),
-    h('div', { className: 'card-body' }, half('top'), half('bottom')));
-  if (opts.pick) {
-    const pick = opts.pick;
-    face.setAttribute('role', 'button');
-    face.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(); } };
-  }
-  return face;
+/** The card choice of a character in card selection (kept while the hand is open). */
+function pickOf(x: SeatHero, hand: CardFace[]) {
+  const pick = (ui.picks[x.id] ??= { picked: [], lead: null });
+  pick.picked = pick.picked.filter(id => hand.some(c => c.id === id));
+  if (pick.lead !== null && !pick.picked.includes(pick.lead)) pick.lead = pick.picked[0] ?? null;
+  return pick;
 }
 
-/** Tabs for a seat that plays several characters: one hand at a time, in one place; a tick marks who has chosen. */
+/** Tabs for a seat that plays several characters: one hand at a time, in one place; a tick marks who has chosen. Always there, even on an exhausted character, so there is a way back. */
 function heroTabs(v: PlayView, current: SeatHero) {
   const mine = controlled(v);
   if (mine.length < 2) return null;
   const turnId = v.phase === 'turns' && v.current?.kind === 'hero' ? (v.current as { id: string }).id : undefined;
   return h('div', { className: 'hero-tabs', role: 'tablist', aria: { label: 'Your characters' } }, ...mine.map(x => h('button', {
-    type: 'button', role: 'tab', className: `hero-tab${x.id === current.id ? ' on' : ''}${x.id === turnId ? ' turn' : ''}${x.id === ui.inspect ? ' inspected' : ''}`,
+    type: 'button', role: 'tab', className: `hero-tab${x.id === current.id ? ' on' : ''}${x.id === turnId ? ' turn' : ''}${x.id === ui.inspect ? ' inspected' : ''}${x.exhausted ? ' out' : ''}`,
     title: `${x.id === current.id ? 'Hand and turn: this character. ' : ''}${x.id === ui.inspect ? 'Stats shown: this character.' : ''}`.trim() || `Show ${x.name}'s hand`,
     aria: { selected: String(x.id === current.id) }, textContent: `${x.name}${x.exhausted ? ' · exhausted' : v.phase === 'select' ? (x.ready ? ' · ready' : '') : x.id === turnId ? ' · turn' : ''}`,
     onclick: () => { ui.focus = x.id; const f = figureById(v, x.id); if (f) scene.focusOn(f.hex); show(v); },
   } as Partial<HTMLButtonElement>)));
 }
 
+/** The enlarged card beside the hand list: the whole card, as printed, for the row the pointer is on. */
+const peek = { timer: undefined as ReturnType<typeof setTimeout> | undefined };
+function showPeek(card: CardFace, row: HTMLElement) {
+  clearTimeout(peek.timer);
+  const box = $('#card-peek');
+  const x = me(view!);
+  const picked = Boolean(x && ui.picks[x.id]?.picked.includes(card.id));
+  box.replaceChildren(cardEl(card, { size: 'full', picked, lead: Boolean(x && ui.picks[x.id]?.lead === card.id) }));
+  box.hidden = false;
+  const col = $('#hud-hero-cluster').getBoundingClientRect();
+  const r = row.getBoundingClientRect();
+  const height = box.offsetHeight || 330;
+  box.style.left = `${Math.round(col.right + 10)}px`;
+  box.style.top = `${Math.round(Math.min(Math.max(r.top + r.height / 2 - height / 2, 70), innerHeight - height - 20))}px`;
+}
+function hidePeek() {
+  clearTimeout(peek.timer);
+  peek.timer = setTimeout(() => { $('#card-peek').hidden = true; }, 120);
+}
+/** A list row shows the card larger on the pointer, on keyboard focus and on a click (touch has no pointer to hover with). */
+function peekable(row: HTMLElement, card: CardFace) {
+  row.addEventListener('pointerenter', () => showPeek(card, row));
+  row.addEventListener('pointerleave', hidePeek);
+  row.addEventListener('focus', () => showPeek(card, row));
+  row.addEventListener('blur', hidePeek);
+  row.addEventListener('click', () => showPeek(card, row));
+  return row;
+}
+
+/**
+ * The hand on the left. Choosing cards: a vertical list, one compact card per row (initiative, title, an icon strip for each half);
+ * the pointer enlarges one. Once the cards are committed they stand there larger, side by side, and a half is played by clicking it.
+ */
 function showTray(v: PlayView) {
   const tray = $('#tray');
   const x = me(v);
-  if (!x || x.exhausted || v.result) { tray.replaceChildren(); return; }
+  $('#card-peek').hidden = true;
+  tray.dataset.mode = '';
+  if (!x) { tray.replaceChildren(); return; }
+  const tabs = heroTabs(v, x);
+  if (x.exhausted || v.result) { tray.replaceChildren(...nodes(tabs)); return; }
   if (v.phase === 'select') {
+    tray.dataset.mode = 'list';
     const hand = x.hand ?? [];
     if (x.ready && x.plan) {
       const plan = x.plan;
-      tray.replaceChildren(...nodes(heroTabs(v, x), h('div', { className: 'tray-bar' },
-        h('span', { textContent: 'rest' in plan ? 'Long resting (initiative 99).' : `Ready · leading with ${plan.cards.find(c => c.id === plan.lead)?.name}.` }),
-        button('Change cards', () => { ui.focus = x.id; submit({ type: 'plan', plan: null, hero: x.id, own: true }); })),
-      ), ...('cards' in plan ? plan.cards.map(c => faceEl(c, { picked: true, lead: c.id === plan.lead })) : []));
+      tray.replaceChildren(...nodes(tabs, h('div', { className: 'card-list committed' }, ...('cards' in plan ? plan.cards.map(c => peekable(cardEl(c, { size: 'list', picked: true, lead: c.id === plan.lead }), c)) : []))));
       return;
     }
-    const pick = (ui.picks[x.id] ??= { picked: [], lead: null });
-    pick.picked = pick.picked.filter(id => hand.some(c => c.id === id));
-    if (pick.lead !== null && !pick.picked.includes(pick.lead)) pick.lead = pick.picked[0] ?? null;
-    const lead = hand.find(c => c.id === pick.lead);
-    /** After a character is ready, the next one that still has to choose comes up. */
-    const advance = () => { ui.focus = controlled(v).find(o => o.id !== x.id && !o.exhausted && !o.ready)?.id ?? x.id; };
-    const bar = h('div', { className: 'tray-bar' },
-      h('span', { textContent: `${controlled(v).length > 1 ? `${x.name}: ` : ''}${pick.picked.length < 2 ? `Pick 2 cards (${pick.picked.length}/2).` : `Lead: ${lead?.name} (${lead?.initiative}).`}` }),
-      button(`Ready${lead && pick.picked.length === 2 ? ` · initiative ${lead.initiative}` : ''}`, () => {
-        advance();
-        submit({ type: 'plan', plan: { cards: [pick.picked[0], pick.picked[1]], lead: pick.lead ?? pick.picked[0] }, hero: x.id, own: true });
-      }, { className: 'primary', disabled: pick.picked.length !== 2 }),
-      x.counts.discard >= 2 ? button('Long rest', () => { advance(); submit({ type: 'plan', plan: { rest: true }, hero: x.id, own: true }); }) : null,
-      x.counts.discard >= 2 && !x.shortRest ? button('Short rest', () => submit({ type: 'short-rest', hero: x.id })) : null,
-      x.shortRest && !x.shortRest.redrawn ? button(`Keep ${x.shortRest.lost.name}: take 1 damage, lose another`, () => submit({ type: 'short-rest', redraw: true, hero: x.id })) : null);
-    tray.replaceChildren(...nodes(heroTabs(v, x), bar), ...hand.map(c => faceEl(c, {
-      picked: pick.picked.includes(c.id), lead: pick.lead === c.id,
+    const pick = pickOf(x, hand);
+    tray.replaceChildren(...nodes(tabs, h('div', { className: 'card-list' }, ...hand.map(c => peekable(cardEl(c, {
+      size: 'list', picked: pick.picked.includes(c.id), lead: pick.lead === c.id,
       pick: () => {
         if (!pick.picked.includes(c.id)) { pick.picked = [...pick.picked, c.id].slice(-2); if (pick.lead === null || !pick.picked.includes(pick.lead)) pick.lead = c.id; }
         else if (pick.lead !== c.id) pick.lead = c.id;
         else { pick.picked = pick.picked.filter(id => id !== c.id); pick.lead = pick.picked[0] ?? null; }
-        showTray(v);
+        showTray(v); showDecision(v);
+        const row = Array.from(tray.querySelectorAll<HTMLElement>('.gcard')).find(r => r.getAttribute('aria-label')?.startsWith(`Select ${c.name},`));
+        if (row) showPeek(c, row);
       },
-    })));
+    }), c)))));
     return;
   }
+  tray.dataset.mode = 'played';
   const plan = x.plan;
-  if (!plan || 'rest' in plan) { tray.replaceChildren(...nodes(heroTabs(v, x), h('div', { className: 'tray-bar' }, h('span', { textContent: plan ? 'Long resting this round.' : '' })))); return; }
+  if (!plan || 'rest' in plan) { tray.replaceChildren(...nodes(tabs, plan ? h('p', { className: 'tray-note', textContent: 'Long resting this round.' }) : null)); return; }
   const mine = myTurn(v) && turnHero(v)?.id === x.id;
   const used = x.used;
-  const halfButton = (card: CardFace) => (half: 'top' | 'bottom') => {
-    if (!mine) return null;
+  const halfState = (card: CardFace) => (half: 'top' | 'bottom') => {
     const done = used.find(u => u.card === card.id && u.half === half);
+    if (done) return { state: 'played' as const };
+    if (!mine) return null;
     const blocked = used.some(u => u.half === half) || used.some(u => u.card === card.id) || used.length >= 2;
-    return done ? h('div', { className: 'played', textContent: 'played' })
-      : button(`Use ${half}`, () => submit({ type: 'use', card: card.id, half, consume: ui.consume }), { disabled: blocked, className: 'use', aria: { label: `Use ${half} of ${card.name}` } });
+    return { state: blocked ? 'blocked' as const : 'ready' as const, use: () => submit({ type: 'use', card: card.id, half, consume: ui.consume }) };
   };
   const basics = mine && used.length < 2 ? h('div', { className: 'basics' },
     button('Basic Attack 2 (top)', () => submit({ type: 'use', card: 'basic', half: 'top' }), { disabled: used.some(u => u.half === 'top') }),
     button('Basic Move 2 (bottom)', () => submit({ type: 'use', card: 'basic', half: 'bottom' }), { disabled: used.some(u => u.half === 'bottom') })) : null;
   const consume = h('input', { type: 'checkbox', checked: ui.consume, onchange: () => { ui.consume = consume.checked; } } as Partial<HTMLInputElement>);
-  tray.replaceChildren(...nodes(heroTabs(v, x)), h('div', { className: 'tray-bar' }, h('span', { textContent: mine ? 'Your turn.' : `Your cards (init ${plan.cards.find(c => c.id === plan.lead)?.initiative}).` }), basics,
-    mine ? h('label', { className: 'check', title: 'Spend elements the half can consume' }, consume, ' consume elements') : null),
-    ...plan.cards.map(c => faceEl(c, { lead: c.id === plan.lead, halves: halfButton(c) })));
+  tray.replaceChildren(...nodes(tabs,
+    h('div', { className: 'committed-cards', aria: { label: 'The cards in play this round' } }, ...plan.cards.map(c => cardEl(c, { size: 'full', lead: c.id === plan.lead, half: halfState(c) }))),
+    basics,
+    mine ? h('label', { className: 'check consume-check', title: 'Spend elements the half can consume' }, consume, ' consume elements') : null));
 }
 
 function showLog(v: PlayView) {
   const list = $<HTMLOListElement>('#game-log');
   const follow = list.scrollHeight - list.scrollTop - list.clientHeight < 32;
-  list.replaceChildren(...v.log.map(entry => h('li', { className: entry.active ? '' : 'undone' },
+  list.replaceChildren(...v.log.filter(entry => !entry.grouped).map(entry => h('li', { className: `${entry.active ? '' : 'undone'}${entry.batchFrom !== undefined ? ' batch' : ''}`.trim() },
     h('span', { className: 'log-revision', textContent: String(entry.revision) }),
     h('span', { textContent: entry.text }),
     entry.revision !== v.revision && entry.active ? (isHost
       ? button('Restore', () => submit({ type: 'rollback', to: entry.revision }), { aria: { label: `Restore revision ${entry.revision}` } })
       : button('Propose', () => submit({ type: 'propose', to: entry.revision, text: '' }), { aria: { label: `Propose going back to revision ${entry.revision}` } })) : null)));
   if (follow) list.scrollTop = list.scrollHeight;
-  const previous = v.log.filter(e => e.active && e.revision < v.revision).at(-1);
+  const back = undoTarget(v.log, v.revision);
+  const previous = back === null ? undefined : { revision: back };
   $('#log-tools').replaceChildren(previous ? (isHost
     ? button('Undo last', () => submit({ type: 'rollback', to: previous.revision }), { title: `Restore revision ${previous.revision}` })
     : button('Ask to undo last', () => submit({ type: 'propose', to: previous.revision, text: 'undo the last action' }))) : '');
@@ -1417,7 +1649,7 @@ function mountMomentTools() {
     const journal = JSON.parse(localStorage.getItem(playKey(roomOf(hostCode))) ?? 'null') as Journal | null;
     if (!journal || !title.value.trim()) { done.textContent = journal ? 'Give the moment a name first.' : 'This table is not stored in this browser.'; return; }
     const state = saveMoment(journal, { title: title.value, label: label.value, ui: {
-      ...(openDrawer ? { drawer: openDrawer as 'monsters-panel' | 'party-panel' | 'history-panel' } : {}),
+      ...(openDrawer ? { drawer: openDrawer as 'monsters-panel' | 'party-panel' | 'history-panel' | 'table-panel' } : {}),
       ...(ui.inspect ? { inspect: ui.inspect } : {}), ...(ui.actor ? { actor: ui.actor } : {}),
       ...(topView.getAttribute('aria-pressed') === 'true' ? { topView: true } : {}) } });
     done.textContent = `Saved as ${state.id} and downloaded. Open the bench page to find it under Saved.`;

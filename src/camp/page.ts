@@ -22,7 +22,7 @@ export interface PageHooks {
   /** The host's table opened (with a way to send commands to it) or closed (null). */
   host(handle: HostHandle | null): void;
   /** A guest's link to the host, for the table's connection banner. */
-  guest(handle: { submit(action: Action): boolean; lostSince(): number | null }): void;
+  guest(handle: { submit(action: Action): boolean; lostSince(): number | null; retries(): { count: number; at: number } | null }): void;
   identity(identity: string): void;
   presence(away: number[]): void;
   edition(edition: string): void;

@@ -14,74 +14,68 @@
       <div id="stage" data-ready="loading"></div>
       <div class="viewport-vignette" aria-hidden="true"></div>
 
-      <!-- Top-left: Scenario + Round + Initiative Timeline -->
-      <section id="hud-timeline" class="hud-panel" aria-label="Round and Initiative Timeline">
-        <div class="scenario-row">
-          <a class="brand-link" href="./play.html" title="Libregloom">
-            <svg class="brand-shard" viewBox="0 0 36 40" fill="none" aria-hidden="true">
-              <polygon points="18,2 8,14 14,38 18,34" fill="#cfd6e0"/>
-              <polygon points="18,2 28,14 22,38 18,34" fill="#6b778a"/>
-              <polygon points="18,2 30,16 25,33 18,34" fill="#c9a24d" fill-opacity="0.85"/>
-              <polygon points="18,2 14,16 18,34" fill="#eef1f6" fill-opacity="0.4"/>
-            </svg>
-          </a>
-          <div class="scenario-meta">
-            <h1 id="title"></h1>
-            <div id="goal-line" class="scenario-goal"></div>
-          </div>
+      <!-- Top left: the scenario, the round and the goal. Small: the table is the picture. -->
+      <header id="hud-timeline" class="hud-panel" aria-label="Scenario and round">
+        <a class="brand-link" href="./play.html" title="Libregloom">
+          <svg class="brand-shard" viewBox="0 0 36 40" fill="none" aria-hidden="true">
+            <polygon points="18,2 8,14 14,38 18,34" fill="#cfd6e0"/>
+            <polygon points="18,2 28,14 22,38 18,34" fill="#6b778a"/>
+            <polygon points="18,2 30,16 25,33 18,34" fill="#c9a24d" fill-opacity="0.85"/>
+            <polygon points="18,2 14,16 18,34" fill="#eef1f6" fill-opacity="0.4"/>
+          </svg>
+        </a>
+        <div class="scenario-meta">
+          <h1 id="title"></h1>
           <div id="round" class="round-pill" aria-live="polite"></div>
         </div>
-        <div id="order-wrap" class="initiative-track" hidden>
-          <span class="init-label">Order</span>
-          <ol id="order" aria-label="Initiative order"></ol>
-        </div>
+        <button type="button" id="goal-toggle" class="tool-btn goal-btn" aria-expanded="false" aria-controls="goal-panel" title="The scenario goal">Goal</button>
+      </header>
+      <section id="goal-panel" class="hud-panel" aria-label="Scenario goal" hidden></section>
+
+      <!-- Top centre: the initiative order, one portrait card per hero and monster type. -->
+      <section id="order-wrap" class="initiative-track" aria-label="Initiative order" hidden>
+        <ol id="order" aria-label="Initiative order"></ol>
       </section>
+      <p id="message" role="status" aria-live="polite"></p>
+      <p id="result" hidden></p>
 
-      <!-- Top-center: Seats, Invites & Status Toast -->
-      <div id="hud-top-center">
-        <section id="seats" class="hud-panel" aria-label="Seats"></section>
-        <p id="message" role="status" aria-live="polite"></p>
-        <p id="result" hidden></p>
-      </div>
-
-      <!-- Top-right: Compact Toolbar + Elemental Infusion Tracker -->
+      <!-- Top right: the tabs at the edge. The log, rulings, seats and decks open as drawers, never over the board. -->
       <div id="hud-top-right">
-        <div class="toolbar-cluster" aria-label="Tactical Tools and Navigation">
-          <button type="button" class="tool-btn" data-drawer="monsters-panel" aria-expanded="false" title="Monster Decks & Stats">
+        <div class="toolbar-cluster" aria-label="Tabs and tools">
+          <button type="button" class="tool-btn" data-drawer="monsters-panel" aria-expanded="false" title="Monster decks and stats">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             <span>Decks</span>
           </button>
-          <button type="button" class="tool-btn" data-drawer="party-panel" aria-expanded="false" title="Party Overview">
+          <button type="button" class="tool-btn" data-drawer="party-panel" aria-expanded="false" title="Party overview">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/><circle cx="17" cy="11" r="3"/><path d="M21 21v-1.5a3 3 0 0 0-2.5-2.95"/></svg>
             <span>Party</span>
           </button>
-          <button type="button" class="tool-btn" data-drawer="history-panel" aria-expanded="false" title="Game Log & Rollback">
+          <button type="button" class="tool-btn" data-drawer="history-panel" aria-expanded="false" title="Game log and rollback">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 12 6 12 9 3 15 21 18 12 21 12"/></svg>
             <span>Log</span>
+          </button>
+          <button type="button" class="tool-btn" data-drawer="table-panel" aria-expanded="false" title="Seats, rulings and the monster engine">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/></svg>
+            <span>Table</span>
           </button>
           <div id="log-tools" class="log-tools-inline"></div>
           <button type="button" id="gm-toggle" class="tool-btn" aria-pressed="false" title="GM mode: place figures anywhere and edit the table by hand">GM mode</button>
           <button type="button" id="top-view" class="tool-btn" aria-pressed="false">Top view</button>
-          <a href="./party.html" class="tool-btn" title="Camp & Party Loadout">
+          <a href="./party.html" class="tool-btn" title="Camp and party loadout">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
             <span>Camp</span>
           </a>
-          <a href="./campaign.html" class="tool-btn" title="Scenario Viewer"><span>Map</span></a>
-        </div>
-        <div id="elements-wrap" class="elements-bar" hidden>
-          <span class="el-title">Elements</span>
-          <div id="elements" aria-label="Elements"></div>
+          <a href="./campaign.html" class="tool-btn" title="Scenario viewer"><span>Map</span></a>
         </div>
       </div>
 
-      <!-- Fixture tables: docked at the left edge under the timeline, collapsible -->
-      <section id="zoo-panel" class="hud-panel zoo-panel" aria-label="Fixture" hidden></section>
+      <!-- Middle right: the elements, a vertical strip. -->
+      <div id="elements-wrap" class="elements-bar" hidden>
+        <div id="elements" aria-label="Elements"></div>
+      </div>
 
-      <!-- Contextual Right Unit Inspector (hidden when empty) -->
-      <aside id="inspect" class="hud-panel" aria-label="Selected figure" hidden></aside>
-
-      <!-- Collapsible Secondary Drawers -->
-      <aside id="hud-drawers" aria-label="Secondary Drawers">
+      <!-- Drawers open from the right edge, under the tabs. -->
+      <aside id="hud-drawers" aria-label="Drawers">
         <section id="monsters-panel" class="hud-drawer" hidden>
           <div class="drawer-head">
             <div><div class="insp-eyebrow">Bestiary</div><div class="insp-name">Monster Decks</div></div>
@@ -104,17 +98,38 @@
           <ol id="game-log" class="drawer-body"></ol>
           <div id="moment-tools"></div>
         </section>
+        <section id="table-panel" class="hud-drawer" hidden>
+          <div class="drawer-head">
+            <div><div class="insp-eyebrow">The table</div><div class="insp-name">Seats and rulings</div></div>
+            <button type="button" class="insp-close" data-close-drawer aria-label="Close">×</button>
+          </div>
+          <div class="drawer-body">
+            <section id="seats" aria-label="Seats"></section>
+            <section id="rulings" aria-label="Rulings"></section>
+            <section id="monster-engine" aria-label="Monster engine"></section>
+          </div>
+        </section>
       </aside>
 
-      <!-- Bottom-left: Hero Command Cluster (#you + #turn) -->
-      <section id="hud-hero-cluster" class="hud-panel" aria-label="Hero Command Cluster" hidden>
-        <section id="you" aria-label="Your character"></section>
-        <section id="turn" aria-label="Current turn"></section>
-      </section>
+      <!-- Fixture tables: docked at the left edge under the title, collapsible -->
+      <section id="zoo-panel" class="hud-panel zoo-panel" aria-label="Fixture" hidden></section>
 
-      <!-- Bottom-center: Floating Ability Card Hand -->
-      <p id="hint" aria-live="polite"></p>
-      <section id="tray" aria-label="Your cards"></section>
+      <!-- Stats popups: what a figure is, on a click; a lighter read-only tip on the pointer -->
+      <aside id="inspect" class="hud-panel figure-pop" aria-label="Selected figure" hidden></aside>
+      <div id="figure-tip" class="figure-tip" role="tooltip" hidden></div>
+
+      <!-- Left: the selected hero, then the hand as a list (or the committed cards once a round is under way). -->
+      <section id="hud-hero-cluster" aria-label="Hero and cards" hidden>
+        <section id="you" class="hud-panel" aria-label="Your character"></section>
+        <section id="tray" aria-label="Your cards"></section>
+      </section>
+      <div id="card-peek" class="card-peek" hidden></div>
+
+      <!-- Bottom centre: the one decision bar, with its reading panel above it. -->
+      <section id="decision-wrap" aria-label="Decision" data-open="false">
+        <div id="decision-notes" class="hud-panel" hidden></div>
+        <div id="decision" class="hud-panel" role="region" aria-label="What the table is deciding" aria-live="polite" hidden></div>
+      </section>
 
       <!-- Centered Floating Lobby Modal -->
       <section id="lobby" class="hud-panel lobby-modal" hidden></section>
