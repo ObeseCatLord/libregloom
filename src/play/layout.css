@@ -228,6 +228,25 @@ body.play .zoo-panel { top: var(--edge); right: auto; left: 320px; width: 228px;
 .gc-use.blocked { background: #1e2430; color: #6c7687; border-color: #2a3342; cursor: default; }
 .gc-use.played { background: transparent; color: var(--jade-end); border-color: transparent; cursor: default; font-weight: 600; }
 .gc-use.ready { animation: none; }
+/* The basic action printed on a half: a small strip you can pick instead of that half. */
+.gc-basic {
+  position: absolute; left: .5em; z-index: 4; display: inline-flex; align-items: center; gap: .25em; padding: .1em .5em .1em .35em; border-radius: .4em;
+  font: 600 .78em var(--font-body); color: var(--ink-secondary); background: rgba(8, 11, 16, .78); border: 1px dashed #55627a; cursor: pointer;
+}
+.gc-basic .gc-ic { width: 1.2em; height: 1.2em; }
+.gc-basic .gc-val { font-size: 1.05em; }
+.gc-basic-tag { text-transform: uppercase; letter-spacing: .06em; font-size: .78em; color: var(--ink-muted); }
+.gc-half.top .gc-basic { bottom: 1.85em; }
+.gc-half.bottom .gc-basic { bottom: .45em; }
+.gc-basic:hover:not(:disabled), .gc-basic.hl-self { border-style: solid; border-color: var(--brass-end); color: #fff3cf; }
+.gc-basic:disabled { opacity: .45; cursor: default; }
+.gc-basic.played { opacity: .8; border-color: var(--jade-end); }
+/* Locked in, hovering a playable half: it lights, the pairing half of the other card lights, what it rules out dims. */
+.committed-cards .gc-half { transition: opacity .12s, box-shadow .12s, background-color .12s; }
+.gc-half.playable { cursor: pointer; }
+.gc-half.hl-self { box-shadow: inset 0 0 0 2px var(--brass-end); background-color: rgba(216, 180, 92, .10); }
+.gc-half.hl-lit { box-shadow: inset 0 0 0 2px rgba(111, 214, 164, .9); background-color: rgba(111, 214, 164, .12); }
+.gc-half.hl-dim { opacity: .38; filter: saturate(.4); }
 /* Icon colours: actions in brass, boons and banes in their own, elements by element. */
 .icon.action { color: #ead9a6; }
 .icon.i-attack { color: #f0b8a0; } .icon.i-heal { color: #6fd6a4; } .icon.i-shield { color: #86b8f0; } .icon.i-retaliate { color: #f0a86a; } .icon.i-loot, .icon.i-xp { color: #f5d366; }

@@ -27,7 +27,7 @@ import type { PlayState } from './rules';
 import { $, button, h, nodes, svgBox, type Child } from './dom';
 import { paintDecision, type Decision, type DecisionButton } from './decision';
 import { batchChanges, batchGhosts, undoTarget } from './gm-batch';
-import { cardEl, monsterCardEl } from './card-view';
+import { cardEl, linkHalves, monsterCardEl } from './card-view';
 import '../style.css';
 import './play.css';
 import './layout.css';
@@ -145,6 +145,8 @@ const leaveAction = () => bench
 const inviteExits = () => [
   { label: 'Back to the main menu', run: () => { location.href = './index.html'; } },
   { label: 'Host your own game', run: () => { location.href = `./camp.html${location.search}`; }, primary: true },
+  // The bench toolbar sits behind the modal, so a bench state offers its own way back to the start.
+  ...(bench && !/flight=1/.test(location.hash) ? [{ label: 'Reset this moment', run: () => location.reload() }] : []),
 ];
 /** When a guest's connection went down (epoch ms), while the banner says so. */
 let connLost: number | null = null;
@@ -1617,13 +1619,16 @@ function showTray(v: PlayView) {
     const blocked = used.some(u => u.half === half) || used.some(u => u.card === card.id) || used.length >= 2;
     return { state: blocked ? 'blocked' as const : 'ready' as const, use: () => submit({ type: 'use', card: card.id, half, consume: ui.consume }) };
   };
-  const basics = mine && used.length < 2 ? h('div', { className: 'basics' },
-    button('Basic Attack 2 (top)', () => submit({ type: 'use', card: 'basic', half: 'top' }), { disabled: used.some(u => u.half === 'top') }),
-    button('Basic Move 2 (bottom)', () => submit({ type: 'use', card: 'basic', half: 'bottom' }), { disabled: used.some(u => u.half === 'bottom') })) : null;
+  const basicState = (which: 'top' | 'bottom') => {
+    if (used.find(u => u.card === 'basic' && u.half === which)) return { state: 'played' as const };
+    if (!mine) return null;
+    return { state: used.some(u => u.half === which) || used.length >= 2 ? 'blocked' as const : 'ready' as const, use: () => submit({ type: 'use', card: 'basic', half: which }) };
+  };
   const consume = h('input', { type: 'checkbox', checked: ui.consume, onchange: () => { ui.consume = consume.checked; } } as Partial<HTMLInputElement>);
+  const committed = h('div', { className: 'committed-cards', aria: { label: 'The cards in play this round' } }, ...plan.cards.map(c => cardEl(c, { size: 'full', lead: c.id === plan.lead, half: halfState(c), basic: basicState })));
+  linkHalves(committed);
   tray.replaceChildren(...nodes(tabs,
-    h('div', { className: 'committed-cards', aria: { label: 'The cards in play this round' } }, ...plan.cards.map(c => cardEl(c, { size: 'full', lead: c.id === plan.lead, half: halfState(c) }))),
-    basics,
+    committed,
     mine ? h('label', { className: 'check consume-check', title: 'Spend elements the half can consume' }, consume, ' consume elements') : null));
 }
 
