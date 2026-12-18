@@ -321,3 +321,6 @@ body.play .zoo-panel { top: var(--edge); right: auto; left: 320px; width: 228px;
 .cond { display: inline-flex; align-items: center; gap: 3px; }
 .cond .cond-ic { width: 13px; height: 13px; display: inline-flex; }
 .cond .cond-ic .icon, .cond .cond-ic .ic { width: 100%; height: 100%; display: block; }
+
+/* GM edits waiting to be committed: the old value beside the new one. */
+.was-note { display: block; margin: 3px 0 0; font: 600 11px var(--font-mono); color: #f0cf6e; }
