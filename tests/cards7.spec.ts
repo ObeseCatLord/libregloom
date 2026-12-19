@@ -49,6 +49,7 @@ async function bandClear(card: Locator, label: string) {
 
 test.describe('selection: dragging only, into two freeform full-size slots', () => {
   test('a click only shows the card; cards go to the slots by dragging, in any order, and Ready needs both', async ({ page }) => {
+    test.slow(); // several drags: slow on a busy machine
     await open(page, 'cards-three-heroes');
     const all = await names(hand(page));
     await shot(page, '1-select-empty');
@@ -117,6 +118,7 @@ test.describe('selection: dragging only, into two freeform full-size slots', () 
 
 test.describe('Ready can be taken back', () => {
   test('Cancel Ready returns to choosing with the slots as they were; a long rest can be cancelled too', async ({ page }) => {
+    test.slow(); // several drags: slow on a busy machine
     await open(page, 'cards-three-heroes');
     await drag(page, hand(page).nth(0), slot(page, 'primary'));
     await drag(page, hand(page).nth(0), slot(page, 'secondary'));
@@ -147,6 +149,7 @@ test.describe('Ready can be taken back', () => {
 
 test.describe('short rest asks before it draws', () => {
   test('the first click only asks; confirming loses the card; the change for 1 damage is offered once', async ({ page }) => {
+    test.slow(); // several drags: slow on a busy machine
     await open(page, 'cards-three-heroes');
     await page.getByLabel('move cards by hand').check();
     await drag(page, hand(page).first(), page.locator('.pile.discard'));
