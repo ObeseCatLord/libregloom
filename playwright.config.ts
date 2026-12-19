@@ -23,6 +23,6 @@ export default defineConfig({
   webServer: {
     command: `npm run dev -- --port ${Number(port)} --strictPort`,
     url,
-    env: { VITE_TRYSTERO_RELAY: process.env.LIBREGLOOM_PUBLIC_RELAYS ? '' : 'ws://127.0.0.1:4189' },
+    env: { VITE_TEST_LOWFX: (process.env.LIBREGLOOM_TEST_LOWFX ?? (gpu ? '0' : '1')) === '1' ? '1' : '', VITE_TRYSTERO_RELAY: process.env.LIBREGLOOM_PUBLIC_RELAYS ? '' : 'ws://127.0.0.1:4189' },
   },
 });

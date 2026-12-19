@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { besideOf, key, chooseCards, clickHex, commitGm, gm, monsterTurn, openTable, playRound, settled, shots, step, viewOf } from './play-helpers';
+import { besideOf, key, ready, chooseCards, clickHex, commitGm, gm, monsterTurn, openTable, playRound, settled, shots, step, viewOf } from './play-helpers';
 
 // Plays imported scenarios at a three-seat table in three tabs. Needs a private import of an owned Gloomhaven Digital install; skips without one.
 const cache = process.env.LIBREGLOOM_DIGITAL_CACHE ?? join(homedir(), '.cache/libregloom/digital');

@@ -308,7 +308,9 @@ export class PlayScene {
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.35;
-    renderer.shadowMap.enabled = true;
+    // Test-only (set by playwright.config.ts for software-GL runs): no shadows, and a drawn frame at most every 100 ms.
+    const lowfx = import.meta.env.VITE_TEST_LOWFX === '1';
+    renderer.shadowMap.enabled = !lowfx;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
     stage.append(renderer.domElement);
     this.orbit = new OrbitControls(camera, renderer.domElement);
@@ -323,12 +325,14 @@ export class PlayScene {
     scene.add(this.dropMark);
     for (const m of [this.actor, this.target, this.active]) { m.rotation.x = -Math.PI / 2; m.position.y = .13; m.visible = false; scene.add(m); }
     const clock = new T.Clock();
+    let lastDraw = 0;
     renderer.setAnimationLoop(() => {
       const dt = Math.min(clock.getDelta(), .1);
       for (const m of this.mixers.values()) m.update(dt);
       this.torches.update(clock.elapsedTime);
       this.step(performance.now());
-      renderer.render(scene, camera);
+      if (lowfx && performance.now() - lastDraw < 100) camera.updateMatrixWorld();
+      else { lastDraw = performance.now(); renderer.render(scene, camera); }
       this.onFrame();
     });
     new ResizeObserver(() => {
