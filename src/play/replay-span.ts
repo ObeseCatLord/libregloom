@@ -23,9 +23,9 @@ export function undoneBy<T extends LogLike>(log: readonly T[], to: number): T[] 
   return log.filter(e => e.active && !e.grouped && !e.pending && e.revision > to);
 }
 
-/** The first line of an entry, trimmed for a confirm list. */
+/** An entry in a line: its first two lines (a ruling's heading and its first change), trimmed. */
 export function headline(text: string, max = 90): string {
-  const line = text.split('\n')[0].trim();
+  const line = text.split('\n').map(l => l.replace(/^·\s*/, '').trim()).filter(Boolean).slice(0, 2).join(' ');
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 

@@ -45,6 +45,9 @@ const settle: Record<string, (page: Page) => Promise<void>> = {
 };
 const camp = (text: string | RegExp) => async (page: Page) => expect(page.getByTestId('camp')).toContainText(text, { timeout: 15_000 });
 Object.assign(settle, {
+  'replay-attack-draws': async (page: Page) => expect(page.getByRole('button', { name: /^Replay revision/ }).first()).toBeVisible({ timeout: 15_000 }),
+  'replay-door-and-ruling': async (page: Page) => expect(page.getByRole('button', { name: /^Replay revision/ }).first()).toBeVisible({ timeout: 15_000 }),
+  'replay-reset': async (page: Page) => expect(page.getByRole('button', { name: 'Restore revision 1' })).toBeVisible({ timeout: 15_000 }),
   'condition-tooltips': async (page: Page) => expect(page.locator('.cond[data-tip="poison"]:visible').first()).toBeVisible({ timeout: 15_000 }),
   'push-into-trap-death': async (page: Page) => expect(page.locator('#decision')).toContainText('Push', { timeout: 15_000 }),
   'exhausted-animation': async (page: Page) => expect(page.locator('#decision')).toBeVisible({ timeout: 15_000 }),

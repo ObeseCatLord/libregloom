@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "round8-flight",
+  "title": "The round eight flight",
+  "intro": "Moments from round eight, one lane at a time. The replay entries come first: press Replay on a log entry and watch it play again on your screen only, then try the host's reset.",
+  "entries": [
+    {
+      "state": "replay-attack-draws",
+      "question": "Open the log and press Replay on the attack. Does the table show the state before, play the attack with its modifier draw, hold, and come back? Is the banner clear about whose past this is, and that nothing you click reaches the live table?"
+    },
+    {
+      "state": "replay-door-and-ruling",
+      "question": "Replay the door: does room B rise the way it did live? Then replay the GM ruling: does the figure glide from where it was to where the host put it, in one beat?"
+    },
+    {
+      "state": "replay-reset",
+      "question": "Press Restore on revision 1. Does the confirm tell you what you are about to undo, plainly enough that you would trust pressing the button? Try Replay on one of the entries it names first."
+    }
+  ]
+}

@@ -40,6 +40,9 @@ test('bundled states have unique ids, a theme from the lists and a one-line labe
 
 /** What each table state must hold: the moment it names, read from the engine's own view. */
 const moments: Record<string, (s: PlayState, v: ReturnType<ReturnType<typeof fixtureTable>['rules']['view']>) => void> = {
+  'replay-attack-draws': (_s, v) => { assert.ok(v.log.length > 4); assert.ok(v.log.slice(1).every(e => typeof e.from === 'number')); assert.ok(v.lastDraw); },
+  'replay-door-and-ruling': (s, v) => { assert.equal(v.log.at(-1)!.from, v.log.length - 2, 'the ruling replays from its checkpoint'); assert.ok(s.revealed.length > 0); assert.match(v.log.at(-1)!.text, /^GM commit/); },
+  'replay-reset': (_s, v) => { assert.equal(v.log.length, 6); assert.ok(v.log.every(e => e.active)); },
   'cards-three-heroes': (s, v) => { assert.equal(s.phase, 'select'); assert.deepEqual(v.controls, ['rope', 'scribe', 'monk']); assert.ok(s.heroes.every(h => !h.plan)); },
   'half-played-move': (s, v) => { assert.equal(v.current?.kind, 'hero'); assert.equal(v.hero?.choice?.kind, 'move'); },
   'committed-cards': (_s, v) => { assert.equal(v.current?.kind, 'hero'); assert.ok(v.heroes.find(h => h.id === 'rope')!.plan && 'cards' in v.heroes.find(h => h.id === 'rope')!.plan!); assert.equal(v.hero?.choice ?? null, null); },

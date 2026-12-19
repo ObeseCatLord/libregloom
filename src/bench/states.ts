@@ -13,7 +13,7 @@ const session = (id: string, group: string, title: string, label: string, rest: 
 const solo: Step = { solo: true };
 const hex = (q: number, r: number): Hex => ({ q, r });
 
-export const TABLE_GROUPS = ['Choosing cards', 'Your turn', 'Monsters', 'Rest and exhaustion', 'Exploring', 'Endings'] as const;
+export const TABLE_GROUPS = ['Choosing cards', 'Your turn', 'Monsters', 'Rest and exhaustion', 'Exploring', 'Endings', 'Replay'] as const;
 export const SESSION_GROUPS = ['Camp', 'Hosting and joining', 'When the network misbehaves', 'Saved tables'] as const;
 
 /** A table on a short network script: the host is gone from 4 s to 15 s, long enough to see the clock and a retry or two. */
@@ -152,6 +152,22 @@ export const benchStates: BenchState[] = [
   table('door-reveal', 'Exploring', 'A door opens on a new room', 'The Ropewright just stepped onto the door: room B and its two crawlers are on the board.', {
     leadIn: 1, source: { fixture: 'zoo/door-and-reveal' }, monsters: 'off', ui: { actor: 'rope' },
     steps: [solo, { action: { type: 'move', figure: 'rope', hex: hex(4, 1) } }],
+  }),
+  // ---- replay: the log open, so a replay can be started from any entry ------------------------------------------------
+  table('replay-attack-draws', 'Replay', 'Replay an attack and its draw', 'The log is open over a few entries, among them an attack with a modifier draw. Press Replay on one.', {
+    source: { fixture: 'zoo/hero-forces' }, monsters: 'run', ui: { actor: 'rope', drawer: 'history-panel' },
+    steps: [solo, { choose: { rope: ['hero-shove', 'hero-hook'] } }, { endTurnsUntil: 'rope' }, { action: { type: 'hp', figure: 'hound-2', delta: -2, reason: 'bench' } },
+      { use: { card: 'hero-shove', half: 'top' } }, { hero: { kind: 'attack', targets: ['hound-2'] } }],
+  }),
+  table('replay-door-and-ruling', 'Replay', 'Replay a door and a GM ruling', 'The Ropewright opened room B, then the host moved a figure by ruling. Replay the door, or the ruling.', {
+    source: { fixture: 'zoo/door-and-reveal' }, monsters: 'off', ui: { actor: 'rope', drawer: 'history-panel' },
+    steps: [solo, { action: { type: 'move', figure: 'rope', hex: hex(4, 1) } },
+      { action: { type: 'gm-commit', actions: [{ type: 'gm', edit: { kind: 'teleport', figure: 'scribe', hex: hex(3, 0) } }], summary: ['Ember Scribe moved by hand'], note: 'ruling' } }],
+  }),
+  table('replay-reset', 'Replay', 'Reset to an earlier revision', 'Five entries in the log. Press Restore on an early one: the confirm lists what it would undo.', {
+    source: { fixture: 'zoo/conditions-gallery' }, monsters: 'off', ui: { drawer: 'history-panel' },
+    steps: [solo, ...[9, 8, 7].map((hp): Step => ({ action: { type: 'gm-commit', actions: [{ type: 'gm', edit: { kind: 'hp', figure: 'rope', hp } }], summary: [`Ropewright HP ${hp}`] } })),
+      { action: { type: 'attack', attacker: 'rope', target: 'hound-1', value: 1 } }],
   }),
   table('scenario-won', 'Endings', 'The scenario is won', 'The last hound fell; the result banner and the end-of-scenario tools show.', {
     source: { fixtureInline: { ...bundledFixture('zoo/monster-tie')!, win: ['Kill all enemies'] } }, monsters: 'run', 

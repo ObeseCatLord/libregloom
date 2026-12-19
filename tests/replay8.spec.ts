@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Action, PlayView } from '../src/play/rules';
 
 const shots = process.env.LIBREGLOOM_PLAY_SCREENSHOTS;
+test.use({ viewport: { width: 1440, height: 900 } });
 const viewOf = (page: Page) => page.evaluate(() => (window as unknown as { playView(): PlayView | null }).playView());
 const ready = (page: Page) => expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 30_000 });
 const send = (page: Page, action: Action) => page.evaluate(a => (window as unknown as { playSubmit(a: unknown): void }).playSubmit(a), action);
@@ -130,4 +131,24 @@ test('a guest replays from views the host sends; the host is not interrupted and
   await send(page, { type: 'rollback', to: 1 });
   await expect(guest.locator('#replay-bar')).toHaveCount(0, { timeout: 10_000 });
   await expect.poll(async () => (await viewOf(guest))!.revision).toBe(4);
+});
+
+test('replaying an attack on a real table (bench state): banner over the bar, draw pops, back to live', async ({ page }) => {
+  test.setTimeout(60_000);
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/play.html#bench=replay-attack-draws');
+  await ready(page);
+  const live = (await viewOf(page))!.revision;
+  await page.locator('#game-log li', { hasText: 'attacks' }).getByRole('button', { name: /^Replay/ }).click();
+  await expect(page.locator('#replay-bar')).toContainText('Replaying revision');
+  await expect(page.locator('#decision-wrap')).toHaveCSS('visibility', 'hidden');
+  await expect.poll(async () => (await viewOf(page))!.revision).toBeLessThan(live);
+  await expect.poll(async () => (await viewOf(page))!.revision).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  if (shots) await page.screenshot({ path: `${shots}/replay8-attack.png` });
+  await expect(page.locator('#replay-bar')).toHaveCount(0, { timeout: 20_000 });
+  expect((await viewOf(page))!.revision).toBe(live);
+  await expect(page.locator('#decision-wrap')).toHaveCSS('visibility', 'visible');
+  expect(errors).toEqual([]);
 });
