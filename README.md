@@ -18,6 +18,17 @@ The home page links the Salt Vault, the play table and the rules zoo.
 - `npm run build && npm run verify`: the Playwright browser suite. Run
   `npx playwright install chromium` once; on NixOS set `CHROMIUM_PATH` to the
   path from `command -v chromium` inside `nix shell nixpkgs#chromium`.
+  - Speed: the suite runs files and tests in parallel. `LIBREGLOOM_WORKERS=n`
+    (or `--workers n`) sets the worker count; the default is half the cores,
+    at most 6. Software WebGL uses every core it gets, so more workers than
+    CPUs/2 starve each other into timeouts. Software runs use a test-only
+    low-effort renderer (no shadows, a frame every 100 ms; set
+    `LIBREGLOOM_TEST_LOWFX=0` for full effects). `LIBREGLOOM_TEST_GPU=1`
+    renders on the GPU (ANGLE over Vulkan, full effects) and is much faster
+    where a GPU is available.
+  - While iterating, run the specs you touched plus `npm run test:smoke` (table,
+    hand, decision bar, camp and bench basics, about a minute or two). Run the
+    full suite once at the end.
 
 ## Running rules without a browser
 

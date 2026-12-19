@@ -158,7 +158,11 @@ export async function monsterTurn(s: Seat, attack: boolean) {
   if (pair) {
     const [m, h] = pair;
     await s.page.getByRole('button', { name: `Act with ${m.label}` }).click();
-    await clickHex(s.page, h.hex);
+    // A click lands on the figure only once the scene has drawn it where the camera now looks; under a slow renderer the first click can miss, so click again until the attack form shows.
+    await expect(async () => {
+      await clickHex(s.page, h.hex);
+      await expect(s.page.getByRole('button', { name: `Attack ${h.label}` })).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 60_000 });
     const before = v.revision;
     await s.page.getByRole('button', { name: `Attack ${h.label}` }).click();
     await expect.poll(async () => (await viewOf(s.page))!.revision).toBeGreaterThan(before);
