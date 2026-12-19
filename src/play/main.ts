@@ -136,7 +136,8 @@ let gmStage: GmStage | null = null;
 /** The table as the guests and the journal have it; the page shows `view`, which is this with the staged edits on top. */
 let liveView: PlayView | null = null;
 let snapNext = false;
-const NOT_STAGED = new Set(['rollback', 'propose', 'dismiss', 'gm-commit', 'gm-batch']);
+/** Play-flow actions go straight to the journal even in GM mode (fixtures open in GM mode); only hand edits wait for Commit. */
+const NOT_STAGED = new Set(['rollback', 'propose', 'dismiss', 'gm-commit', 'gm-batch', 'claim', 'claim-all', 'plan', 'short-rest', 'swap-order', 'use', 'unuse', 'monster', 'monster-mode', 'end-turn', 'result', 'note', 'long-rest', 'hero', 'item', 'section', 'modifier-card', 'attack']);
 
 /** Runs the staged edits on top of the live history again (the table moved on, or an edit was undone). False if one no longer applies. */
 function restage(actions: Action[]): boolean {
@@ -1930,6 +1931,7 @@ function showDragNote(text: string, x: number, y: number, tone: 'ok' | 'bad' | '
 function clearDragNote() { dragNote.hidden = true; stage.classList.remove('drag-off'); }
 scene.onDragState = state => {
   if (!state || !view) { clearDragNote(); return; }
+  showTip(null);
   const f = figureById(view, state.figure);
   if (!state.hex) showDragNote(f?.kind === 'hero' ? 'Off the board: a character cannot be removed' : 'Off the board: release to remove', state.x, state.y, 'off');
   else showDragNote(state.ok ? `Move to (${state.hex.q}, ${state.hex.r})` : 'Not here: the hex is taken', state.x, state.y, state.ok ? 'ok' : 'bad');

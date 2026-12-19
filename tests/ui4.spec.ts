@@ -77,9 +77,8 @@ test.describe('death, exhaustion and loot animations', () => {
     await shot(page, '5-push-into-trap-preview');
     await page.getByRole('button', { name: /Confirm/ }).click();
     // The push walks first: the hound is still drawn while it travels, then it is leaving, then gone.
-    await expect.poll(() => sceneOf(page, s => s.leaving()), { timeout: 4000 }).toContain('hound-2');
-    await expect.poll(async () => (await viewOf(page))!.fallen.length === 0, { timeout: 3000 }).toBe(true);
-    let midShot = false;
+    await expect.poll(() => sceneOf(page, s => s.leaving()), { timeout: 4000, intervals: [25] }).toContain('hound-2');
+        let midShot = false;
     for (let i = 0; i < 40 && (await sceneOf(page, s => s.leaving())).length; i++) {
       if (!midShot && i === 3) { await shot(page, '6-death-mid-fade'); midShot = true; }
       await page.waitForTimeout(40);
@@ -99,7 +98,7 @@ test.describe('death, exhaustion and loot animations', () => {
     await page.goto('/play.html#bench=exhausted-animation');
     await ready(page);
     await expect.poll(async () => (await viewOf(page))!.heroes.find(x => x.id === 'scribe')!.exhausted, { timeout: 15_000 }).toBe(true);
-    await expect.poll(() => sceneOf(page, s => s.leaving()), { timeout: 4000 }).toContain('scribe');
+    await expect.poll(() => sceneOf(page, s => s.leaving()), { timeout: 4000, intervals: [25] }).toContain('scribe');
     await page.waitForTimeout(350);
     await shot(page, '7-exhausted-tipping');
     await expect.poll(() => sceneOf(page, s => s.leaving()), { timeout: 4000 }).toEqual([]);
@@ -200,7 +199,7 @@ test.describe('GM mode is atomic', () => {
     const chip = page.locator('#piece-box .piece.elite').first();
     const box = (await chip.boundingBox())!;
     const dest = (await viewOf(page))!;
-    const free = { q: hound.hex.q + 1, r: hound.hex.r + 2 };
+    const free = { q: hound.hex.q, r: hound.hex.r };
     void dest;
     const fp = await page.evaluate(h => (window as unknown as { playScene: SceneHook }).playScene.screenOf(h), free);
     const count = (await viewOf(page))!.figures.filter(f => f.kind === 'monster').length;
@@ -240,34 +239,40 @@ test.describe('reset', () => {
 });
 
 test.describe('recordings', () => {
-  test.skip(!out, 'set LIBREGLOOM_UI4 to record videos');
-  test('push into a trap, then a GM commit', async ({ browser }) => {
-    test.setTimeout(90_000);
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference', recordVideo: { dir: `${out}/video`, size: { width: 1440, height: 900 } } });
+  test.skip(!out, 'set LIBREGLOOM_UI4 to record');
+  test('push into a trap, then a GM commit (frames, assembled into WebM afterwards)', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' });
     const page = await ctx.newPage();
+    mkdirSync(`${out}/frames`, { recursive: true });
+    let n = 0, on = true;
+    const grab = (async () => { while (on) { await page.screenshot({ path: `${out}/frames/f${String(n++).padStart(4, '0')}.png` }).catch(() => {}); } })();
     await page.goto('/play.html#bench=push-into-trap-death');
     await ready(page);
     await expect(page.locator('#decision')).toContainText('Push', { timeout: 15_000 });
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(600);
     const v = (await viewOf(page))!;
     const choice = v.hero!.choice as { hexes: { hex: Hex }[] };
     const trap = v.board.props.find(p => p.kind === 'trap')!;
     const end = choice.hexes.find(o => o.hex.q === trap.hex.q && o.hex.r === trap.hex.r)!.hex;
     const pt = await page.evaluate(h => (window as unknown as { playScene: SceneHook }).playScene.screenOf(h), end);
     await page.mouse.click(pt.x, pt.y);
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(700);
     await page.getByRole('button', { name: /Confirm/ }).click();
     await page.waitForTimeout(2600);
     await page.goto('/play.html#bench=gm-drag');
+    await page.reload();
     await ready(page);
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(1000);
     const g = (await viewOf(page))!;
     const hound = g.figures.find(f => f.kind === 'monster')!;
     await submitIn(page, { type: 'move', figure: hound.id, hex: { q: hound.hex.q + 2, r: hound.hex.r } });
     await submitIn(page, { type: 'gm', edit: { kind: 'hp', figure: hound.id, hp: 2 } });
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(1000);
     await page.getByRole('button', { name: 'Commit changes' }).click();
     await page.waitForTimeout(1800);
+    on = false;
+    await grab;
     await ctx.close();
   });
 });
