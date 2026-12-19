@@ -11,13 +11,18 @@ export interface RemoteOptions {
 export function remoteLinks(options: RemoteOptions, connected: Connect) {
   let stopped = false;
   let release = () => {};
-  void import('trystero').then(({ joinRoom }) => {
+  // TURN credentials from the site's own /api/ice (functions/api/ice.ts), when it has them: STUN alone cannot connect two
+  // peers behind strict NATs. Any failure or a slow answer leaves the default STUN servers.
+  const turn = fetch('/api/ice', { signal: AbortSignal.timeout(2500) })
+    .then(r => (r.ok ? r.json() : null)).then(j => (Array.isArray(j?.iceServers) ? j.iceServers as RTCIceServer[] : []), () => [] as RTCIceServer[]);
+  void Promise.all([import('trystero'), turn]).then(([{ joinRoom }, turnConfig]) => {
     if (stopped) return;
     const relay = import.meta.env.VITE_TRYSTERO_RELAY;
     const room = joinRoom({
       appId: 'libregloom-table-v1',
       password: options.password,
       identity: options.hostId ? 'none' : 'local',
+      ...(turnConfig.length ? { turnConfig } : {}),
       ...(relay ? { relayConfig: { urls: [relay], redundancy: 1 } } : {}),
     }, options.room);
     const wire = room.makeAction<string>('table-v1');
