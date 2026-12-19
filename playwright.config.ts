@@ -21,9 +21,9 @@ const offline = process.env.LIBREGLOOM_OFFLINE
   ? ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns']
   : [];
 
-// Without drawing a worker is mostly node and chromium script: about one per CPU holds up. The visual project's software WebGL
-// uses every core it gets, so `npm run test:visual` defaults to CPUs/4 workers (LIBREGLOOM_WORKERS or --workers override).
-const defaultWorkers = Math.max(1, Math.min(12, availableParallelism()));
+// Without drawing, 4, 8 and 12 workers on 8 CPUs all finish the suite in about 4 minutes (the longest specs set the wall time), so
+// CPUs/2 is enough; `npm run test:visual` takes 2 (software WebGL uses every core it gets). LIBREGLOOM_WORKERS or --workers override.
+const defaultWorkers = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2)));
 const lowfx = (process.env.LIBREGLOOM_TEST_LOWFX ?? (gpu ? '0' : '1')) === '1' ? '1' : '';
 const relay = process.env.LIBREGLOOM_PUBLIC_RELAYS ? '' : 'ws://127.0.0.1:4189';
 const launchOptions = (draw: boolean) => ({ executablePath: process.env.CHROMIUM_PATH, args: [...(draw ? glArgs : []), ...offline] });

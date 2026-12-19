@@ -19,14 +19,24 @@ The home page links the Salt Vault, the play table and the rules zoo.
 - `npm run build && npm run verify`: the Playwright browser suite. Run
   `npx playwright install chromium` once; on NixOS set `CHROMIUM_PATH` to the
   path from `command -v chromium` inside `nix shell nixpkgs#chromium`.
-  - Speed: the suite runs files and tests in parallel. `LIBREGLOOM_WORKERS=n`
-    (or `--workers n`) sets the worker count; the default is half the cores,
-    at most 6. Software WebGL uses every core it gets, so more workers than
-    CPUs/2 starve each other into timeouts. Software runs use a test-only
-    low-effort renderer (no shadows, a frame every 100 ms; set
-    `LIBREGLOOM_TEST_LOWFX=0` for full effects). `LIBREGLOOM_TEST_GPU=1`
-    renders on the GPU (ANGLE over Vulkan, full effects) and is much faster
-    where a GPU is available.
+  - No drawing: the functional suite runs on a test build whose renderer
+    (`src/gl.ts`, `VITE_TEST_DRAW=0`) never rasterizes and creates no WebGL
+    context, so swiftshader never starts. The scene graph, camera, picking,
+    `screenOf`, tweens and `leaving()` run as normal. A test that reads pixels
+    or tests motion or recordings is tagged `{ tag: '@visual' }`; those run in
+    the `visual` project against a second dev server that really draws
+    (`npm run test:visual` runs just them, 2 workers; software WebGL by default,
+    low-effort: no shadows, a frame every 100 ms, `LIBREGLOOM_TEST_LOWFX=0` for
+    full effects). The default `npm run verify` runs both. Setting
+    `LIBREGLOOM_TEST_DRAW=1`, or any screenshot or recording variable
+    (`LIBREGLOOM_SHOTS`, `LIBREGLOOM_UI2`..`UI4`, `*_SCREENSHOT(S)`), makes every
+    test draw, since those are for people to look at.
+  - Speed: files and tests run in parallel. `LIBREGLOOM_WORKERS=n` (or
+    `--workers n`) sets the worker count; the default is half the cores, at
+    most 8. `LIBREGLOOM_TEST_GPU=1` renders the visual tier on the GPU (ANGLE
+    over Vulkan, full effects; `=egl` for ANGLE over EGL). On the cluster,
+    `tools/cluster-test --gpu intel` gives the job a shared iGPU slot for the
+    visual phase (`--workers` and `--visual-workers` set the two phases).
   - While iterating, run the specs you touched plus `npm run test:smoke` (table,
     hand, decision bar, camp and bench basics, about a minute or two). Run the
     full suite once at the end.

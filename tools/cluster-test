@@ -3,7 +3,7 @@
 #   tools/cluster-test [--shards N] [--cpu N] [--workers N] [--visual-workers N] [--gpu intel] [--net none|world] [--private DIR] [-- playwright args or spec files]
 # Private game imports (never committed) come from --private, $LIBREGLOOM_CACHE or ~/.cache/libregloom and are
 # sent to the job with cc-job --extra; if none are found, the specs that need them skip.
-# The functional suite does not draw (see src/gl.ts), so it takes one worker per CPU by default; the @visual tier uses software WebGL,
+# The functional suite does not draw (see src/gl.ts), so it takes CPU/2 workers by default (4, 8 and 12 on 8 CPU all took about 4 minutes); the @visual tier uses software WebGL,
 # which uses every core it gets, so it runs after it with --visual-workers (default 2).
 # Results land in .cc-job/<job>/out/ (report/index.html, junit.xml, run.log); exit code is nonzero if any shard failed.
 set -u
@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 cd "$(dirname "$0")/.."
-[ "$workers" = 0 ] && workers=$cpu
+[ "$workers" = 0 ] && workers=$(( cpu / 2 > 0 ? cpu / 2 : 1 ))
 ccjob=${CC_JOB:-cc-job}
 gpuargs=(); [ -n "$gpu" ] && gpuargs=(--gpu "$gpu" --env "CC_GPU=${CC_GPU_API:-1}")
 extra=()
