@@ -1,4 +1,5 @@
 import type { Connect, Link } from './link';
+import { relayLinks } from './relay-link';
 
 export interface RemoteOptions {
   room: string;
@@ -9,6 +10,9 @@ export interface RemoteOptions {
 }
 
 export function remoteLinks(options: RemoteOptions, connected: Connect) {
+  // A deployed WebSocket relay (relay/) replaces peer-to-peer when the build names one.
+  const relayUrl = import.meta.env.VITE_RELAY_URL;
+  if (relayUrl) return relayLinks(relayUrl, options, connected);
   let stopped = false;
   let release = () => {};
   // TURN credentials from the site's own /api/ice (functions/api/ice.ts), when it has them: STUN alone cannot connect two
