@@ -72,18 +72,19 @@ test('host and guests meet in camp, drag characters, ready up, play a scenario a
   await card(vessa, VESSA).click();
   const modal = vessa.locator('dialog.char-modal');
   await expect(modal).toContainText('Ability cards');
+  await expect(modal.getByTestId('hand')).toBeVisible();
   await expect(modal).toContainText('Attack modifier deck');
   await expect(modal).toContainText('Hold the Light');
   await shot(vessa, 'modal');
-  const box = modal.locator('[data-perk="lantern-p3"] .box').first();
-  await box.click(); // Vessa has one perk point
-  await expect(modal.locator('[data-perk="lantern-p3"] .box.on')).toHaveCount(1);
-  await expect(modal.locator('.deck')).toContainText('8×');
+  await modal.locator('[data-perk="lantern-p3"] .perk-tile.open').first().click(); // Vessa has one perk point
+  await expect(modal.locator('.perk-shelf [data-perk="lantern-p3"]')).toHaveCount(1);
+  await expect(modal.locator('.deck-row[data-label="+1"]')).toHaveAttribute('data-count', '8');
   await shot(vessa, 'modal-edited');
   await modal.getByTestId('modal-close').click();
   await card(vessa, ORRIN).click();
   await expect(vessa.locator('dialog.char-modal')).toContainText('can change');
-  await expect(vessa.locator('dialog.char-modal input[type=checkbox]').first()).toHaveCount(0);
+  await expect(vessa.locator('dialog.char-modal .cm-card[draggable=true]')).toHaveCount(0);
+  await expect(vessa.locator('dialog.char-modal .inv-tile[draggable=true]')).toHaveCount(0);
   await vessa.keyboard.press('Escape');
 
   // The host picks the scenario; Start says when it is waiting for people.
@@ -122,6 +123,11 @@ test('host and guests meet in camp, drag characters, ready up, play a scenario a
   const before = await host.evaluate(() => (window as unknown as CampWindow).campHost.campaign().members.find(m => m.id === 'lantern-vessa-thornwick')!.xp);
   await host.locator('[data-drawer="table-panel"]').click();
   await host.getByRole('button', { name: 'Scenario won' }).click();
+  // GM mode stages the ruling; leaving it opens the summary, and Commit makes it one journal entry.
+  if ((await host.locator('#gm-toggle').getAttribute('aria-pressed')) === 'true') {
+    await host.locator('#gm-toggle').click();
+    await host.getByRole('button', { name: 'Commit changes' }).click();
+  }
   await expect(vessa.getByTestId('return-to-camp')).toBeVisible();
   await expect(host.getByTestId('return-to-camp')).toBeVisible();
   await shot(host, 'table-won');
@@ -129,12 +135,17 @@ test('host and guests meet in camp, drag characters, ready up, play a scenario a
   await expect(host.getByTestId('camp')).toBeVisible({ timeout: 30_000 });
   await expect(host.getByTestId('camp-result')).toContainText('won');
   await expect(vessa.getByTestId('camp-result')).toContainText('+');
+  // The characters show what they gained, +N beside the stat, until the banner is dismissed.
+  await expect(card(host, VESSA).getByTestId('delta-xp')).toHaveText(/^\+\d+$/);
+  await shot(host, 'camp-return-deltas');
   const after = await host.evaluate(() => (window as unknown as CampWindow).campHost.campaign());
   expect(after.members.find(m => m.id === 'lantern-vessa-thornwick')!.xp).toBeGreaterThan(before);
   expect(after.scenarios['salt-vault']).toBe('completed');
   expect((await session(host)).phase).toBe('camp');
   expect((await session(host)).assign[VESSA]).toBe(1);
   await shot(host, 'camp-return');
+  await host.getByTestId('camp-result').getByRole('button', { name: 'Dismiss' }).click();
+  await expect(card(host, VESSA).getByTestId('delta-xp')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

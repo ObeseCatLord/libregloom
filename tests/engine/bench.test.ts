@@ -445,7 +445,7 @@ test('the camp states are scripts the camp reducer accepts, and the camp flight 
   const { bundledState } = await import('../../src/camp/bundled');
   const members = bundledState().members.map(m => m.id);
   const camps = benchStates.filter((s): s is Extract<typeof s, { kind: 'session' }> => s.kind === 'session' && s.scenario === 'camp');
-  assert.equal(camps.length, 10);
+  assert.equal(camps.length, 12);
   for (const state of camps) {
     const plan = state.camp!;
     let session = newSession('Hiral');
@@ -459,7 +459,9 @@ test('the camp states are scripts the camp reducer accepts, and the camp flight 
       else assert.ok(members.includes(step.open), `${state.id}: ${step.open} is a bundled character`);
     }
   }
-  const flight = bundledFlights.find(f => f.id === 'camp-flight')!;
-  assert.ok(flight.entries.length >= 6 && flight.entries.length <= 10);
-  for (const e of flight.entries) assert.ok(camps.some(s => s.id === e.state), `${e.state} is a camp state`);
+  for (const id of ['camp-flight', 'camp-flight-2']) {
+    const flight = bundledFlights.find(f => f.id === id)!;
+    assert.ok(flight.entries.length >= 6 && flight.entries.length <= 10, id);
+    for (const e of flight.entries) assert.ok(camps.some(s => s.id === e.state), `${e.state} is a camp state`);
+  }
 });

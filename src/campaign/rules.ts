@@ -54,11 +54,13 @@ export const GOLD_PER_COIN = [2, 2, 3, 3, 4, 4, 5, 6] as const;
 
 /** Equip limits per slot. GH rulebook "Items": one head, body, legs; two hands or one two-handed; small items by level. */
 export function equipProblems(items: Pick<ImportedItem, 'slot' | 'name'>[], level: number): string[] {
-  const count = (slot: string) => items.filter(i => i.slot === slot).length;
+  // Editions spell slots differently (OneHand, onehand; SmallItem, small): compare them without case, spaces or dashes.
+  const norm = (slot: string) => slot.toLowerCase().replace(/[\s_-]/g, '');
+  const count = (...slots: string[]) => items.filter(i => slots.includes(norm(i.slot))).length;
   const problems: string[] = [];
-  for (const slot of ['Head', 'Body', 'Legs']) if (count(slot) > 1) problems.push(`More than one ${slot.toLowerCase()} item.`);
-  if (count('OneHand') + 2 * count('TwoHand') > 2) problems.push('More hand items than two hands.');
-  if (count('SmallItem') > smallItemSlots(level)) problems.push(`More than ${smallItemSlots(level)} small items at level ${level}.`);
+  for (const slot of ['head', 'body', 'legs']) if (count(slot) > 1) problems.push(`More than one ${slot} item.`);
+  if (count('onehand') + 2 * count('twohand') > 2) problems.push('More hand items than two hands.');
+  if (count('smallitem', 'small') > smallItemSlots(level)) problems.push(`More than ${smallItemSlots(level)} small items at level ${level}.`);
   return problems;
 }
 
