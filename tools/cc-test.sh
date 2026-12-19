@@ -14,7 +14,7 @@ for e in "$NODE_MODULES_DIR"/* "$NODE_MODULES_DIR"/.bin; do ln -s "$e" "node_mod
 mkdir -p node_modules/.vite
 
 if [ -d private ]; then
-  export LIBREGLOOM_CACHE="$PWD/private"
+  export LIBREGLOOM_CACHE="$PWD/private" LIBREGLOOM_DIGITAL_CACHE="$PWD/private/digital"
   echo "cc-test: private imports: $(ls private | tr '\n' ' ')"
 else
   echo "cc-test: no private imports; specs that need them will skip"
