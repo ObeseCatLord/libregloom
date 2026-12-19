@@ -14,6 +14,7 @@ import { readHalf, describeAct, noBonus, type Bonus, type Command as HeroCommand
 import { heldRules, covers, applyBonus, applyDouble, guards, describeRule, ruleKey, type Held } from '../engine/bonus';
 import { areaLegal, areaTargets, bonusText, choiceFor, commandSub, commandTargets, isAuto, isPositive, payable, placeArea, stepLines, summonDef, type Choice, type HeroTurn } from '../engine/hero-turn';
 import { boardOf } from '../engine/geometry';
+import { replayFrom } from './replay-span';
 import type { BlastAct, TileAct } from '../engine/text-rules';
 import { blastVictims, createHexes, wallAdjacent, DESTROYERS, DESTRUCTION, obstacleAt, propHere, tokenAt, trapAt } from '../engine/tiles';
 import { chosenOption, narrow, pendingOf, remaining, type Direct, type Extra, type MonsterMode, type MonsterStep, type MonsterTurn } from './monster-state';
@@ -2761,8 +2762,11 @@ export function createRules(content: Content) {
       }
       // Rolling back inside a monster turn stops the engine, so the host can rule before it acts again.
       const hold = prior.monsterMode && prior.monsterMode !== 'off' && prior.phase === 'turns' && prior.order[prior.turn]?.kind === 'monster';
-      return { ...clone(prior), proposal: null, branchStart: revision + 1, parentRevision: action.to, ...(hold ? { monsterHold: true } : {}),
+      const back: PlayState = { ...clone(prior), proposal: null, branchStart: revision + 1, parentRevision: action.to, ...(hold ? { monsterHold: true } : {}),
         event: `Host restored revision ${action.to}${state.proposal?.to === action.to ? ` as seat ${state.proposal.seat + 1} proposed` : ''}.` };
+      // A restore is not the ruling it went back to: carrying `batchFrom` along would hide the entries in between from the log.
+      delete back.batchFrom;
+      return back;
     }
     if (action.type === 'propose') {
       if (!history[action.to] || action.to >= revision || typeof action.text !== 'string' || action.text.length > 300) throw Error('Choose an earlier point in the game log.');
@@ -2965,7 +2969,7 @@ export function createRules(content: Content) {
       uses: Object.fromEntries(s.heroes.map(h => [h.id, h.uses ?? {}])),
       initiatives: s.initiatives ?? {},
       monsters: monstersView(s),
-      log: history.map((h, i) => ({ revision: i, text: h.event ?? '', active: active.has(i),
+      log: history.map((h, i) => ({ revision: i, text: h.event ?? '', active: active.has(i), round: h.round, ...(replayFrom(h, i) !== null ? { from: replayFrom(h, i)! } : {}),
         ...(h.batchFrom !== undefined ? { batchFrom: h.batchFrom } : {}),
         ...(history.some((b, r) => b.batchFrom !== undefined && b.batchFrom < i && i < r && active.has(r)) ? { grouped: true } : {}) })),
     };

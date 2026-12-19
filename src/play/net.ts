@@ -71,13 +71,16 @@ type GuestPacket<A> =
   | { type: 'command'; id: string; revision: number; action: A; scope?: 'camp' }
   | { type: 'chat'; text: string }
   /** A player's mark ("something is wrong here", src/feedback): kept by the host, never part of a journal. */
-  | { type: 'mark'; mark: unknown };
+  | { type: 'mark'; mark: unknown }
+  /** A replay (src/play/replay.ts) asks for the table as it was at two revisions; the host answers with those views for this seat. */
+  | { type: 'replay'; id: string; from: number; to: number };
 type HostPacket<V, C> =
   | { type: 'snapshot'; view: V | null; seat: number; ack?: string; error?: string; phase?: Phase; camp?: C; players?: PlayerInfo[]; spectators?: SpectatorInfo[]; openSeats?: OpenSeat[]; autoSeat?: boolean }
   /** The host gave this spectator a seat (the invite is the link that returns to it), or took it back. */
   | { type: 'seated'; seat: number; invite?: string }
   | { type: 'chat'; lines: ChatLine[]; replace?: boolean }
   | { type: 'mark-ack'; id: string }
+  | { type: 'replay'; id: string; before: V | null; after: V | null }
   | { type: 'superseded' } | { type: 'refused' } | { type: 'ping' };
 /** The most a mark may weigh on the wire (JSON characters): a screenshot at most, never a journal. */
 export const MAX_MARK_CHARS = 150_000;
@@ -222,6 +225,17 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
     for (let seat = 0; seat < seatCount(); seat++) publish(seat, seat === ackSeat ? ack : undefined);
     for (const spec of spectators.values()) publishSpec(spec);
   };
+
+  /** The table as it was at two earlier revisions, as this seat sees it, for a replay on that seat's own screen. Nothing is changed. */
+  function answerReplay(link: Link, seat: number, input: { id?: unknown; from?: unknown; to?: unknown }) {
+    const id = typeof input.id === 'string' && input.id.length <= 64 ? input.id : '';
+    if (!id) return;
+    const { from, to } = input;
+    const last = table ? table.history.length - 1 : -1;
+    const ok = typeof from === 'number' && typeof to === 'number' && Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 0 && from < to && to <= last;
+    link.send({ type: 'replay', id, before: ok ? table!.game.view(table!.history.slice(0, (from as number) + 1), seat) : null,
+      after: ok ? table!.game.view(table!.history.slice(0, (to as number) + 1), seat) : null } satisfies HostPacket<V, C>);
+  }
 
   // ---- chat: outside every journal, kept for the session ------------------------------------------------------------
   const saveChat = () => options.chatStore?.save(chat.slice(-MAX_CHAT));
@@ -383,6 +397,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
             } else publishSpec(spec, input.id, 'You are watching. Take an open seat to play.');
           }
           if (input?.type === 'ask-seat') asked(spec, Number.isInteger(input.seat) ? input.seat! : null);
+          if (input?.type === 'replay') answerReplay(link, SPECTATOR, input);
           if (input?.type === 'chat') {
             const text = typeof input.text === 'string' ? input.text.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
             if (text) say(text, SPECTATOR, `${spec.name} (watching)`);
@@ -390,6 +405,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
         } else if (seat !== undefined && guests.get(seat) === link) {
           if (input?.type === 'join') publish(seat);
           if (input?.type === 'leave-seat') { api.unseat(seat); return; }
+          if (input?.type === 'replay') answerReplay(link, seat, input);
           if (input?.type === 'command') {
             if (input.scope === 'camp') void acceptCamp(seat, input.id, input.action);
             else accept({ id: input.id, revision: input.revision, action: input.action, seat });
@@ -564,6 +580,8 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
   /** Camp commands the host has not acknowledged, sent again until it does. */
   const campPending = new Map<string, GuestPacket<A>>();
   let joinRetry: ReturnType<typeof setInterval> | undefined;
+  /** Replay requests waiting for the host's answer, by id. */
+  const replays = new Map<string, (views: { before: V; after: V } | null) => void>();
   // Nobody answering is not an error the transports report: say so after a while.
   let lastHeard = Date.now();
   let lost = false;
@@ -602,6 +620,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
           options.onSeated?.(seat, next.invite);
           return;
         }
+        if (next?.type === 'replay') { const done = replays.get(next.id); if (done) { replays.delete(next.id); done(next.before && next.after ? { before: next.before, after: next.after } : null); } return; }
         if (next?.type === 'mark-ack') { if (typeof next.id === 'string') options.onMarkAck?.(next.id); return; }
         if (next?.type === 'superseded') {
           active = undefined; view = null; linked = false; pending = undefined; campPending.clear();
@@ -688,6 +707,16 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
       return true;
     },
     chat(text: string) { if (linked) active?.send({ type: 'chat', text } satisfies GuestPacket<A>); },
+    /** The table as it was at revisions `from` and `to`, for a replay on this screen; null when the host does not answer. */
+    replay(from: number, to: number): Promise<{ before: V; after: V } | null> {
+      if (!linked || !active) return Promise.resolve(null);
+      const id = crypto.randomUUID();
+      return new Promise(resolve => {
+        const timer = setTimeout(() => { replays.delete(id); resolve(null); }, 8000);
+        replays.set(id, views => { clearTimeout(timer); resolve(views); });
+        active!.send({ type: 'replay', id, from, to } satisfies GuestPacket<A>);
+      });
+    },
     /** True while this person only watches. */
     spectating: () => seat === SPECTATOR,
     /** A spectator asks the host for a seat (a given one, or any that is open). */

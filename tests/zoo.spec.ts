@@ -48,6 +48,7 @@ test('a GM edit survives reload, appears in the log and can be rolled back', asy
   expect((await viewOf(page))!.figures.find(f => f.id === 'monk')!.hp).toBe(4);
   await page.locator('[data-drawer="history-panel"]').click();
   await page.getByRole('button', { name: 'Restore revision 0' }).click();
+  await page.getByRole('button', { name: 'Reset to revision 0' }).click();
   await expect(page.locator('#game-log')).toContainText('Host restored revision 0.');
   expect((await viewOf(page))!.figures.find(f => f.id === 'monk')!.hp).toBe(11);
 });

@@ -31,6 +31,10 @@ import type { PlayState } from './rules';
 import { $, button, h, nodes, svgBox, type Child } from './dom';
 import { paintDecision, type Decision, type DecisionButton } from './decision';
 import { batchChanges, batchGhosts, undoTarget } from './gm-batch';
+import { drawKey, drawToPop, isRestoreView, moveHints, type StepPlan } from './animate';
+import { createReplay, type ReplayState, type ReplayStep } from './replay';
+import { roundSteps, undoneBy } from './replay-span';
+import { confirmReset, guardInput, paintBar } from './replay-ui';
 import { cardEl, linkHalves, monsterCardEl } from './card-view';
 import { itemColumn, peekable, pilesEl, selectParts, type HandCtx } from './hand';
 import { emptyPick, isComplete, pickedIds, within, type Pick as CardPick } from './hand-pick';
@@ -50,6 +54,26 @@ const edition = currentEdition();
 let get = browserFetch(importBase(edition));
 const stage = $('#stage');
 const scene = new PlayScene(stage);
+
+const replay = createReplay({
+  fetch: replayViews,
+  show: paintReplay,
+  settled: boardSettled,
+  sleep: ms => new Promise(r => setTimeout(r, ms)),
+  changed(state: ReplayState | null) {
+    guardInput(Boolean(state));
+    paintBar(state, { stop: () => replay.stop(), pause: () => replay.pause(), resume: () => replay.resume(), prev: () => replay.goto((replay.state()?.index ?? 0) - 1), next: () => replay.goto((replay.state()?.index ?? 0) + 1) });
+  },
+  finish() {
+    // Back to the live table, as it is now: no walking from the replayed state, and no draw pop for what happened meanwhile.
+    if (!liveView) return;
+    drawSeen = drawKey(liveView);
+    snapNext = true;
+    view = overlay(liveView);
+    show(view);
+  },
+});
+Object.assign(window, { playReplay: replay });
 Object.assign(window, { playScene: scene, playView: () => view, playSubmit: (action: Action) => submit(action), playDrawPop: (d: Draw, target: string) => scene.plates.pop(d.attacker, drawPopEl(d, target), 3400) });
 const topView = $<HTMLButtonElement>('#top-view');
 topView.onclick = () => {
@@ -192,7 +216,7 @@ function overlay(live: PlayView): PlayView {
   const staged = hosted.rules.view(gmStage!.history, 0);
   // The log shows the table as it is, and one line for the edits waiting to be committed (never the parts).
   const log = staged.log.slice(0, gmStage!.base + 1);
-  log.push({ revision: staged.revision, text: `GM changes waiting to be committed (${gmStage!.actions.length} edit${gmStage!.actions.length === 1 ? '' : 's'})`, active: true, pending: true } as typeof log[number]);
+  log.push({ revision: staged.revision, round: staged.round, text: `GM changes waiting to be committed (${gmStage!.actions.length} edit${gmStage!.actions.length === 1 ? '' : 's'})`, active: true, pending: true } as typeof log[number]);
   return { ...staged, log };
 }
 /** The one-line summary of what the staged edits changed, with old and new values. */
@@ -213,7 +237,7 @@ function commitStage() {
   const note = ui.gmNote.trim();
   const moved = stagedGhosts();
   // The table goes back to how it was, then the commit plays out: figures glide to their new hexes, new ones appear, removed ones fade.
-  for (const g of moved) { const f = view && figureById(view, g.figure); if (f) scene.hintPath(g.figure, [g.hex, f.hex]); }
+  if (liveView && view) for (const hint of moveHints(liveView, view)) scene.hintPath(hint.figure, hint.path);
   gmStage = null;
   ui.gmNote = '';
   snapNext = true;
@@ -269,7 +293,7 @@ const inviteExits = () => [
 let connLost: number | null = null;
 let connText = '';
 /** The guest's link, for the time the host was last heard. */
-let guestLink: { lostSince(): number | null; retries(): { count: number; at: number } | null; mark?(mark: Mark): boolean } | null = null;
+let guestLink: { lostSince(): number | null; retries(): { count: number; at: number } | null; mark?(mark: Mark): boolean; replay?(from: number, to: number): Promise<{ before: PlayView; after: PlayView } | null> } | null = null;
 /** Marks (production annotate mode): the button, the trail and the way a guest's marks reach the host. */
 let seatName: string | undefined;
 if (!/flight=1/.test(location.hash)) feedback().install({
@@ -579,6 +603,8 @@ function render(next: PlayView | null, message?: string, ended?: boolean) {
   paintBanner();
   if (!next) return;
   liveView = next;
+  // A replay keeps the screen: the live table is held until it ends (the host's engine runs on), and a restore ends it.
+  if (replay.active()) { if (isRestoreView(next)) replay.stop(); else tickMonsters(); return; }
   view = overlay(next);
   show(view);
   applyBenchUi(view);
@@ -838,9 +864,10 @@ let drawSeen: string | undefined;
 /** Names of the figures seen so far: the target of an attack may be gone from the view by the time its draw is shown. */
 const seenNames = new Map<string, string>();
 function popDraw(v: PlayView) {
-  const d = v.lastDraw;
+  const d = drawToPop(v);
   for (const f of v.figures) seenNames.set(f.id, f.label);
-  const key = d && v.log.at(-1)?.text.startsWith(d.text) ? `${v.revision}|${d.text}` : '';
+  const key = drawKey(v);
+  if (replay.active()) return;
   const first = drawSeen === undefined;
   if (key === drawSeen) return;
   drawSeen = key;
@@ -912,7 +939,7 @@ function show(v: PlayView) {
   if (engineRuns && chosen && !chosen.moved && v.monsters.turn?.figure) scene.hintPath(v.monsters.turn.figure, chosen.path);
   const snap = snapNext;
   snapNext = false;
-  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: snap || /^Host restored revision/.test(v.log.at(-1)?.text ?? ''), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v, ui.tiePick), batch: ui.gm ? stagedGhosts() : [] })
+  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: snap || (!replay.active() && isRestoreView(v)), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v, ui.tiePick), batch: ui.gm ? stagedGhosts() : [] })
     .then(() => {
       if (view !== v) return;
       // The figure whose turn it is must not sit behind a panel: pan once when the acting figure changes.
@@ -2054,20 +2081,66 @@ function playHalf(v: PlayView, x: SeatHero, card: CardFace, half: 'top' | 'botto
   showDecision(v);
 }
 
+// ---- replay: any log entry, again, on this screen only ---------------------------------------------------------
+
+/** The table as it was before and after a revision, for this seat: computed here on the host, asked of the host by a guest. */
+async function replayViews(from: number, to: number): Promise<{ before: PlayView; after: PlayView } | null> {
+  if (hosted) {
+    const { history, rules } = hosted;
+    if (!(from >= 0 && from < to && to < history.length)) return null;
+    return { before: rules.view(history.slice(0, from + 1), 0), after: rules.view(history.slice(0, to + 1), 0) };
+  }
+  return (await guestLink?.replay?.(from, to)) ?? null;
+}
+/** Paints one view of a replay: the table as it was, with today's log, so the drawer does not shrink under the player. */
+function paintReplay(v: PlayView, plan: StepPlan) {
+  for (const f of v.figures) seenNames.set(f.id, f.label);
+  for (const hint of plan.hints) scene.hintPath(hint.figure, hint.path);
+  snapNext = plan.snap;
+  view = liveView ? { ...v, log: liveView.log } : v;
+  show(view);
+  if (plan.pop) scene.plates.pop(plan.pop.attacker, drawPopEl(plan.pop, seenNames.get(plan.pop.target) ?? 'the target'), 3400);
+}
+/** Waits for the board to finish drawing and for walks and rises to end (at most a few seconds). */
+async function boardSettled() {
+  const until = Date.now() + 6000;
+  await new Promise(r => setTimeout(r, 40));
+  while (Date.now() < until && (stage.dataset.ready !== 'ready' || scene.moving())) await new Promise(r => setTimeout(r, 40));
+}
+function startReplay(entries: { revision: number; from?: number | null; text: string }[]) {
+  const steps: ReplayStep[] = entries.filter(e => typeof e.from === 'number').map(e => ({ revision: e.revision, from: e.from as number, text: e.text }));
+  if (!steps.length || replay.active()) { if (steps.length) { replay.stop(); replay.start(steps); } return; }
+  replay.start(steps);
+}
+/** A button that stays usable while a replay plays (the replay guard lets `data-replay` through). */
+function replayButton(text: string, id: string, run: () => void, props: Partial<HTMLButtonElement> & { aria?: Record<string, string> } = {}) {
+  const b = button(text, run, props);
+  b.dataset.replay = id;
+  return b;
+}
+/** The host's reset to an earlier revision: the restore action, after a confirm that lists what it undoes. */
+function askReset(v: PlayView, entry: PlayView['log'][number]) {
+  confirmReset({ to: entry.revision, text: entry.text, undone: undoneBy(v.log, entry.revision), run: () => submit({ type: 'rollback', to: entry.revision }) });
+}
+
 function showLog(v: PlayView) {
   const list = $<HTMLOListElement>('#game-log');
   const follow = list.scrollHeight - list.scrollTop - list.clientHeight < 32;
   list.replaceChildren(...v.log.filter(entry => !entry.grouped).map(entry => h('li', { className: `${entry.active ? '' : 'undone'}${entry.batchFrom !== undefined ? ' batch' : ''}`.trim() },
     h('span', { className: 'log-revision', textContent: String(entry.revision) }),
     h('span', { textContent: entry.text }),
-    entry.revision !== v.revision && entry.active ? (isHost
-      ? button('Restore', () => submit({ type: 'rollback', to: entry.revision }), { aria: { label: `Restore revision ${entry.revision}` } })
-      : button('Propose', () => submit({ type: 'propose', to: entry.revision, text: '' }), { aria: { label: `Propose going back to revision ${entry.revision}` } })) : null)));
+    h('span', { className: 'log-actions' },
+      typeof entry.from === 'number' ? replayButton('Replay', String(entry.revision), () => startReplay([entry]), { title: 'Watch this happen again on your screen only', aria: { label: `Replay revision ${entry.revision}` } }) : null,
+      entry.revision !== v.revision && entry.active ? (isHost
+        ? button('Restore', () => askReset(v, entry), { aria: { label: `Restore revision ${entry.revision}` } })
+        : button('Propose', () => submit({ type: 'propose', to: entry.revision, text: '' }), { aria: { label: `Propose going back to revision ${entry.revision}` } })) : null))));
   if (follow) list.scrollTop = list.scrollHeight;
   const back = undoTarget(v.log, v.revision);
   const previous = back === null ? undefined : { revision: back };
+  const round = roundSteps(v.log, v.round);
+  const roundButton = round.length > 1 && !replay.active() ? replayButton('Replay round', 'round', () => startReplay(round), { title: `Watch round ${v.round} again, step by step, on your screen only` }) : null;
   if (isHost && gmStage?.actions.length) { $('#log-tools').replaceChildren(button('Undo last', undoStaged, { title: 'Take back the last GM edit that is waiting to be committed' })); return; }
-  $('#log-tools').replaceChildren(previous ? (isHost
+  $('#log-tools').replaceChildren(roundButton ?? '', previous ? (isHost
     ? button('Undo last', () => submit({ type: 'rollback', to: previous.revision }), { title: `Restore revision ${previous.revision}` })
     : button('Ask to undo last', () => submit({ type: 'propose', to: previous.revision, text: 'undo the last action' }))) : '');
 }
@@ -2216,7 +2289,7 @@ scene.onDrag = (figure, hex) => {
   if (f && canControl(view, f) && ui.gm) submit({ type: 'move', figure, hex });
 };
 // ---- GM drag: the piece lifts and follows the pointer, the hex it would land on lights, off the board removes it ----
-scene.canDrag = id => Boolean(ui.gm && view && figureById(view, id) && canControl(view, figureById(view, id)!));
+scene.canDrag = id => Boolean(ui.gm && !replay.active() && view && figureById(view, id) && canControl(view, figureById(view, id)!));
 /** Whether a hex is free for a piece: floor, no obstacle, nobody else standing there. */
 function hexFree(v: PlayView, hex: Hex, except?: string) {
   const k = hexKey(hex);
@@ -2243,7 +2316,7 @@ function movableToken(p: BoardProp) {
   return ['obstacle', 'difficult', 'hazard'].includes(p.kind) && p.prefab === p.kind;
 }
 const propById = (id: string) => view?.board.props.find(p => p.id === id);
-scene.canDragProp = id => { const p = propById(id); return Boolean(ui.gm && isHost && p && movableToken(p)); };
+scene.canDragProp = id => { const p = propById(id); return Boolean(ui.gm && !replay.active() && isHost && p && movableToken(p)); };
 scene.canDropProp = (id, hex) => {
   const p = propById(id);
   if (!view || !p) return false;
