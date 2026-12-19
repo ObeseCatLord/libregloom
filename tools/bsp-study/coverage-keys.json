@@ -1,0 +1,18 @@
+{
+  "hero-bruiser": true,
+  "hero-cragheart": true,
+  "hero-hatchet": true,
+  "hero-silentknife": true,
+  "hero-spellweaver": true,
+  "hero-tinkerer": true,
+  "hero-wildfury": true,
+  "monster-banditarcher": true,
+  "monster-banditcommander": true,
+  "monster-banditguard": true,
+  "monster-banditscout": true,
+  "monster-cityarcher": true,
+  "monster-cityguard": true,
+  "monster-livingbones": true,
+  "monster-livingcorpse": true,
+  "monster-vermlingscout": true
+}

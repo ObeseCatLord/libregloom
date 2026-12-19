@@ -8,6 +8,8 @@ rules cases headlessly.
 With Node 24, run `npm ci` once, then `npm run dev` and open the URL it prints.
 The home page links the Salt Vault, the play table and the rules zoo.
 
+Working on miniatures or boards? Start with the [art handoff for incidentalstoat and Astra](docs/art/README.md).
+
 ## Checks
 
 - `npm test`: the headless engine suite (`tests/engine/*.test.ts`, Node's
