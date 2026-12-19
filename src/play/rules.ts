@@ -170,7 +170,8 @@ export type Action =
   | { type: 'claim-all'; seat?: number; reason?: string }
   /** `own`: the sender plays this character (the host with no seat taken runs the unclaimed ones), so choosing for it is no ruling. */
   | { type: 'plan'; plan: Plan | null; hero?: string; own?: boolean }
-  | { type: 'short-rest'; redraw?: boolean; hero?: string }
+  /** `lose`: the host names which discard is lost (the draw override); without it the card is drawn at random. `gm`: made in GM mode, so it waits for Commit with the rest of the batch. */
+  | { type: 'short-rest'; redraw?: boolean; hero?: string; lose?: number; gm?: boolean }
   | { type: 'swap-order'; index: number; reason?: string }
   | { type: 'use'; card: number | 'basic'; half: Half; consume?: boolean }
   | { type: 'unuse' }
@@ -195,7 +196,8 @@ export type Action =
   | { type: 'propose'; to: number; text: string }
   | { type: 'dismiss' }
   | { type: 'rollback'; to: number }
-  | { type: 'modifier-card'; figure: string; card: 'bless' | 'curse'; reason?: string }
+  /** Shuffles a bless or curse into the figure's modifier deck; `remove` takes one out of it instead. */
+  | { type: 'modifier-card'; figure: string; card: 'bless' | 'curse'; remove?: boolean; reason?: string }
   | { type: 'summon'; owner: string; summon: string; hex: Hex; reason?: string }
   | { type: 'item'; hero: string; index: number; to: 'use' | 'ready' | 'spent' | 'consumed'; reason?: string }
   | { type: 'section'; section: string; reason?: string }
@@ -229,7 +231,9 @@ export type GmEdit =
   | { kind: 'counter'; id: string; progress: number }
   | { kind: 'round'; round: number }
   | { kind: 'end-round' }
-  | { kind: 'revive'; figure: string; hp: number };
+  | { kind: 'revive'; figure: string; hp: number }
+  /** The ability card a monster group drew this round: a card named from what is left of its deck, or null for another at random. */
+  | { kind: 'ability'; classId: string; card: number | null };
 
 // ---- helpers --------------------------------------------------------------
 
@@ -1226,6 +1230,30 @@ export function createRules(content: Content) {
         need(f.kind === 'monster', 'Only monsters are elite.');
         f.elite = Boolean(edit.elite);
         return `${f.name} is ${f.elite ? 'elite' : 'normal'}.`;
+      }
+      case 'ability': {
+        const deck = s.monsterDecks[edit.classId];
+        need(deck && deck.current !== null && s.phase === 'turns', 'That group has no ability card to change right now.');
+        const at = s.order.findIndex(e => e.kind === 'monster' && e.classId === edit.classId);
+        need(at >= s.turn && !(s.monsterTurn?.classId === edit.classId && s.monsterTurn.round === s.round), `${monsterName(edit.classId)} has already acted this round.`);
+        const old = deck!.current!;
+        let pick = edit.card;
+        if (pick === null) {
+          need(deck!.draw.length > 0, 'There is no other card left in the deck.');
+          const step = next(s.rng); s.rng = step.rng;
+          pick = deck!.draw[Math.floor(step.value * deck!.draw.length)];
+        } else need(pick === old || deck!.draw.includes(pick), 'That card is not left in the deck.');
+        if (pick !== old) {
+          // The card put back takes the place of the one drawn, so the pile keeps its size and the rest of its order.
+          deck!.draw[deck!.draw.indexOf(pick)] = old;
+          deck!.current = pick;
+          const init = s.initiatives?.[edit.classId] ?? content.monsterCards.get(pick)?.initiative ?? 99;
+          s.order.splice(at, 1);
+          const to = s.order.findIndex((e, i) => i >= s.turn && (e.initiative > init || (e.initiative === init && e.kind === 'monster')));
+          s.order.splice(to < 0 ? s.order.length : to, 0, { kind: 'monster', classId: edit.classId, initiative: init });
+          return `${monsterName(edit.classId)} draws ${edit.card === null ? 'another ability card at random' : 'the ability card named'}: initiative ${content.monsterCards.get(old)?.initiative ?? '?'} → ${init}.`;
+        }
+        return `${monsterName(edit.classId)} keeps its ability card.`;
       }
       case 'initiative': {
         need(content.monsters.has(edit.classId) || s.figures.some(f => f.kind === 'monster' && f.classId === edit.classId), 'Unknown monster group.');
@@ -2343,14 +2371,16 @@ export function createRules(content: Content) {
           return s;
         }
         need(hero!.discard.length >= 2 && !hero!.shortRest, 'A short rest needs two cards in your discard pile.');
-        const step = next(s.rng); s.rng = step.rng;
-        const lose = hero!.discard[Math.floor(step.value * hero!.discard.length)];
+        const named = seat === 0 && action.lose !== undefined;
+        need(!named || hero!.discard.includes(action.lose!), 'That card is not in the discard pile.');
+        let lose = action.lose!;
+        if (!named) { const step = next(s.rng); s.rng = step.rng; lose = hero!.discard[Math.floor(step.value * hero!.discard.length)]; }
         const returned = hero!.discard.filter(c => c !== lose);
         hero!.hand.push(...returned);
         hero!.discard = [];
         hero!.lost.push(lose);
         hero!.shortRest = { lost: lose, redrawn: false, returned };
-        s.event = `${hero!.member.name} short rests and loses ${content.cards.get(lose)?.name} at random.`;
+        s.event = `${hero!.member.name} short rests and loses ${content.cards.get(lose)?.name}${named ? ` (named by the host)` : ' at random'}.`;
         return s;
       }
       case 'swap-order': {
@@ -2672,6 +2702,14 @@ export function createRules(content: Content) {
       case 'modifier-card': {
         const f = fig(s, action.figure);
         need(f && f.alive && (action.card === 'bless' || action.card === 'curse'), 'Choose a figure to bless or curse.');
+        if (action.remove) {
+          const deck = deckOf(s, f!);
+          const at = deck.draw.indexOf(action.card);
+          need(at >= 0, `There is no ${action.card} card in ${label(s, f!.id)}'s modifier deck.`);
+          deck.draw.splice(at, 1);
+          s.event = `${actor} takes a ${action.card} card out of ${f!.kind === 'monster' ? 'the monster' : `${label(s, f!.id)}'s`} modifier deck.${action.reason ? ruling(seat, action.reason) : ''}`;
+          return s;
+        }
         s.event = `${actor} ${action.card === 'bless' ? 'blesses' : 'curses'} ${label(s, f!.id)}.${addModifierCard(s, f!, action.card)}${action.reason ? ruling(seat, action.reason) : ''}`;
         return s;
       }
@@ -2899,6 +2937,9 @@ export function createRules(content: Content) {
           classId, name: monsterName(classId), normal: statLine(normal), elite: statLine(elite), hasElite, hasNormal,
           card: card ? { initiative: card.initiative, lines: monsterCardLines(card, hasNormal ? normal : elite, hasNormal && hasElite ? elite : null), deltas: monsterCardDeltas(card), shuffle: card.shuffle } : null,
           draw: deck.draw.length, discard: deck.discard.length,
+          /** What is left to draw, as a set (the host's: the order of the pile stays hidden), for the GM's draw override. */
+          pool: seat === 0 ? deck.draw.flatMap(id => { const c = content.monsterCards.get(id); return c ? [{ id, initiative: c.initiative, text: monsterCardLines(c, hasNormal ? normal : elite, hasNormal && hasElite ? elite : null)[0] ?? '' }] : []; }).sort((a, b) => a.initiative - b.initiative || a.id - b.id) : [],
+          current: deck.current,
         };
       });
     const hiddenMonsters = s.figures.filter(f => f.alive && f.kind === 'monster' && !shown(s, f.room)).length;

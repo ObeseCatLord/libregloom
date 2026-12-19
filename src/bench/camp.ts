@@ -35,7 +35,7 @@ export async function openCampState(plan: CampPlan, timers: ReturnType<typeof se
   const first = guestOnScreen ? 2 : 1;
   const peers: Peer[] = plan.peers.map((name, i) => ({ name, seat: first + i, handle: null }));
   const connect = (peer: Peer) => {
-    peer.handle = joinSession<Action, PlayView, CampView>(seatInvite(code, peer.seat, FAKE_HOST_ID), { name: peer.name, render: nothing, onInfo() {}, onChat() {} });
+    peer.handle = joinSession<Action, PlayView, CampView>(seatInvite(code, peer.seat, FAKE_HOST_ID), { name: peer.name, render: nothing, onInfo() {}, onChat() {}, quiet: true });
   };
   peers.forEach((peer, i) => timers.push(setTimeout(() => connect(peer), 150 + 200 * i)));
   closers.push(() => peers.forEach(p => p.handle?.close()));

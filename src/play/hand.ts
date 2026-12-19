@@ -17,7 +17,7 @@ const PILES: { name: PileName; title: string }[] = [{ name: 'discard', title: 'D
 export interface HandCtx {
   hero: SeatHero;
   pick: Pick;
-  /** Cards may be dragged between the hand and the piles (GM mode, or the player ruled it by hand). */
+  /** Cards may be dragged between the hand and the piles (the host in GM mode only: outside it the piles are read-only). */
   moveCards: boolean;
   gm: boolean;
   /** The choice changed (a drop, a key). */
@@ -26,8 +26,6 @@ export interface HandCtx {
   move(card: number, to: Zone): void;
   /** Redraw after an order change that the table does not know about. */
   repaint(): void;
-  /** Turns "move cards by hand" on or off (outside GM mode). */
-  toggleMove(): void;
   /** A pile whose cards are the choice (a long rest: which discard to lose): a click picks one. */
   choose?: { pile: PileName; chosen: number | null; on(card: CardFace): void };
 }
@@ -194,9 +192,7 @@ export function pilesEl(ctx: HandCtx): HTMLElement {
       h('div', { className: 'pile-rows' }, ...rows)), pile.name, true);
   };
   return h('div', { className: 'piles' },
-    ctx.gm ? h('p', { className: 'piles-note', textContent: 'GM mode: drag cards between the hand and the piles.' })
-      : h('label', { className: 'check piles-move', title: 'For a card an effect moves: losing a card to negate damage, recovering one. Cards then drag between the hand and the piles.' },
-        h('input', { type: 'checkbox', checked: ctx.moveCards, onchange: () => ctx.toggleMove() } as Partial<HTMLInputElement>), ' move cards by hand'),
+    ctx.gm ? h('p', { className: 'piles-note', textContent: 'GM mode: drag cards between the hand and the piles.' }) : null,
     ...PILES.map(mk).filter(Boolean) as Child[]);
 }
 

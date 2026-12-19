@@ -102,7 +102,7 @@ export async function openBench(id: string): Promise<OpenBench> {
       let invite = seatInvite(code, 1, FAKE_HOST_ID);
       if (state.scenario === 'expired-invite') invite = seatInvite(`${code.split('.')[0]}.${crypto.randomUUID()}.${crypto.randomUUID()}.${crypto.randomUUID()}.${code.split('.')[4]}`, 1, FAKE_HOST_ID);
       if (state.scenario === 'seat-reopened') {
-        timers.push(setTimeout(() => { const other = joinTable(invite, () => {}); closers.push(() => other.close()); }, 3000));
+        timers.push(setTimeout(() => { const other = joinTable(invite, () => {}, { quiet: true }); closers.push(() => other.close()); }, 3000));
       }
       return done({ kind: 'guest', invite });
     }
