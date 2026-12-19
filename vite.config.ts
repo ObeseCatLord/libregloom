@@ -55,5 +55,5 @@ function liveBuildLabel(): Plugin {
 export default defineConfig({
   define: { __LIBREGLOOM_BUILD__: JSON.stringify(build) },
   plugins: [privateImport(), liveBuildLabel()],
-  build: { rollupOptions: { input: { table: 'index.html', audition: 'audition.html', campaign: 'campaign.html', zoo: 'zoo.html', party: 'party.html', play: 'play.html', bench: 'bench.html', camp: 'camp.html' } } },
+  build: { rollupOptions: { input: { table: 'index.html', audition: 'audition.html', zoo: 'zoo.html', party: 'party.html', play: 'play.html', bench: 'bench.html', camp: 'camp.html' } } },
 });

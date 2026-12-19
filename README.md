@@ -227,7 +227,7 @@ monsters, plus the `.lvldat` scenario maps), `LanguageExport.csv`, and
 optionally a campaign save for your party. Base and DLC rulesets are merged.
 The result goes to a private, CACHEDIR-tagged cache, by default
 `~/.cache/libregloom/digital`, staged and then swapped in. The dev server
-serves it to [Campaign import](./campaign.html) at `/private/digital/`. It is
+serves it to the play table and the camp at `/private/digital/`. It is
 never built into `dist`. Every player imports from their own copy. Never commit
 or share the cache.
 
