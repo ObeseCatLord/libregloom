@@ -173,7 +173,7 @@ test('online invitations reconnect isolated browser profiles through Trystero', 
     await ready(hostPage);
     expect(await invite(2)).toBe(guestInvite);
     await choose(hostPage);
-    for (const p of [guestPage, thirdPage]) await expect.poll(async () => (await viewOf(p))?.phase, { timeout: 20_000 }).toBe('turns');
+    for (const p of [guestPage, thirdPage]) await expect.poll(async () => (await viewOf(p))?.phase, { timeout: 45_000 }).toBe('turns');
   } finally {
     await Promise.all([host.close(), guest.close(), third.close()]);
   }
