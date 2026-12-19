@@ -39,7 +39,7 @@ export interface CampDeps {
 /** What the network layer exposes to the camp once it exists. */
 export interface CampNet { startTable(table: Table): void; endTable(): void; note(text: string): void; refresh(): void }
 
-/** Campaign actions a seat may send through the camp, and what each needs. */
+/** Campaign actions a player may send through the camp, and what each needs. */
 const EDITS = new Set(['set-hand', 'tick-perk', 'untick-perk', 'equip', 'recruit', 'buy', 'sell', 'level-up', 'rename']);
 /** The host's own corrections and file imports: nobody else may send them. */
 const GM_EDITS = new Set(['gm-member', 'gm-campaign', 'add-member', 'gm-batch']);
@@ -174,6 +174,8 @@ export function openCamp(deps: CampDeps) {
       if (action.type === 'assign' && event) net?.note(event);
     },
     joined(seat, name) { commit(seat, { type: 'join', name }); },
+    /** The host removed a player: their characters go back to the bench. */
+    removed(seat) { try { commit(0, { type: 'remove-player', player: seat }); } catch { /* already gone */ } },
     names() {
       const out: Record<number, string> = {};
       for (const [seat, name] of Object.entries(session.players)) if (seat !== '0') out[Number(seat)] = name;

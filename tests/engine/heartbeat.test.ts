@@ -20,7 +20,8 @@ test('a vanished host is reported by the seat, and the seat recovers when the ho
   useTransport({ local: net.local, remote: net.remote });
   const code = tableCode();
   const away: number[][] = [];
-  const host = hostTable(code, game, [0], { seed: 1, commands: [] }, () => {}, undefined, a => away.push(a));
+  // The guest holds a character, so a silent guest stays in the list (one with nothing to hold is dropped after a while).
+  const host = hostTable(code, game, [0], { seed: 1, commands: [] }, () => {}, undefined, a => away.push(a), { holds: () => true });
   const messages: (string | undefined)[] = [];
   const guest = joinTable(seatInvite(code, 1), (view, message) => { if (view) messages.push(message); });
   try {

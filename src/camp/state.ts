@@ -1,10 +1,11 @@
-// The camp: what a session keeps between scenarios besides the party itself. Who plays which character, who is ready,
-// which scenario is next, and whether the party is in camp or at a table. It is a small journal of its own, replayed
-// the same way as the table's: every change is a command with an author, so the host can reassign anything and a
-// reconnecting seat lands where the session is. The party (characters, perks, items, results) stays in the campaign
+// The camp: what a session keeps between scenarios besides the party itself. Who plays which character, which characters
+// are ready, which scenario is next, and whether the party is in camp or at a table. It is a small journal of its own,
+// replayed the same way as the table's: every change is a command with an author (a player id), so the host can reassign
+// anything and a reconnecting player lands where the session is. Control belongs to characters: each has at most one
+// player, a player may hold several or none, and readiness is the character's. Only characters that are assigned (in play)
+// gate the start; a player holding none never does. The party (characters, perks, items, results) stays in the campaign
 // journal (src/campaign/state.ts); this module has no DOM and no campaign rules.
 export const CAMP_VERSION = 1;
-export const MAX_CAMP_SEATS = 4;
 /** A scenario holds at most four characters. */
 export const MAX_PARTY = 4;
 
@@ -16,11 +17,11 @@ export interface CampResult {
 
 export interface CampSession {
   version: typeof CAMP_VERSION;
-  /** Names by seat, as people gave them (seat 0 is the host). */
+  /** Names by player id, as people gave them (0 is the host). */
   players: Record<string, string>;
-  /** Who plays whom: character id to seat. A character with no entry is on the bench. */
+  /** Who plays whom: character id to player id. A character with no entry is on the bench (nobody controls it, and it is not in play). */
   assign: Record<string, number>;
-  /** Ready marks by seat. */
+  /** Ready marks by character id: only a character in play can be ready. (Saves from before characters were ready by themselves keyed this by player id; `readSave` converts them.) */
   ready: Record<string, boolean>;
   scenario: string | null;
   phase: 'camp' | 'table';
@@ -33,12 +34,14 @@ export interface CampSession {
 }
 
 export type CampAction =
-  /** A seat gave (or changed) its name. */
+  /** A player gave (or changed) their name. */
   | { type: 'join'; name: string }
-  /** Seat `to` plays the character; null puts it on the bench. */
+  /** Player `to` plays the character; null puts it on the bench. */
   | { type: 'assign'; member: string; to: number | null }
-  /** A seat is ready (the host can mark any seat). */
-  | { type: 'ready'; on: boolean; seat?: number }
+  /** One character is ready, or (no `member`) every character a player controls (the sender's own, or `seat`'s: the host can mark anyone's). */
+  | { type: 'ready'; on: boolean; member?: string; seat?: number }
+  /** The host removes a player: the characters they held go back to the bench. */
+  | { type: 'remove-player'; player: number }
   /** The host picks the next scenario. */
   | { type: 'scenario'; id: string | null }
   /** The host starts the table; `anyway` when not everyone is ready. */
@@ -59,15 +62,17 @@ export const newSession = (hostName = 'Host'): CampSession => ({
   version: CAMP_VERSION, players: { '0': hostName }, assign: {}, ready: {}, scenario: null, phase: 'camp', tables: 0, table: null, last: null,
 });
 
+/** Player ids are small integers the host hands out (the host is 0); the same rule the table's engine applies to a command's `seat`. */
+const isPlayerId = (id: unknown): id is number => Number.isInteger(id) && (id as number) >= 0 && (id as number) <= 999;
 const fail = (message: string): never => { throw Error(message); };
 const cleanName = (name: unknown) => (typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, 24) : '');
 
-/** The seats that have a character, in seat order. */
+/** The players that hold a character, in id order. A player with none is only here, and gates nothing. */
 export const seatsWithCharacters = (s: CampSession) => [...new Set(Object.values(s.assign))].sort((a, b) => a - b);
-export const charactersOf = (s: CampSession, seat: number) => Object.keys(s.assign).filter(id => s.assign[id] === seat);
-/** Which seats the start is waiting for: those with a character who are not ready. */
-export function waitingFor(s: CampSession): number[] { return seatsWithCharacters(s).filter(seat => !s.ready[String(seat)]); }
-export interface StartCheck { ok: boolean; everyoneReady: boolean; waiting: number[]; reason?: string }
+export const charactersOf = (s: CampSession, player: number) => Object.keys(s.assign).filter(id => s.assign[id] === player);
+/** Which characters the start is waiting for: those in play that are not ready. */
+export function waitingFor(s: CampSession): string[] { return Object.keys(s.assign).filter(id => !s.ready[id]); }
+export interface StartCheck { ok: boolean; everyoneReady: boolean; waiting: string[]; reason?: string }
 export function startCheck(s: CampSession): StartCheck {
   const waiting = waitingFor(s);
   if (s.phase !== 'camp') return { ok: false, everyoneReady: false, waiting, reason: 'The party is already at a table.' };
@@ -92,7 +97,7 @@ export function applySession(s: CampSession, seat: number, action: CampAction, c
       inCamp();
       if (!ctx.members.includes(action.member)) fail('Unknown character.');
       const to = action.to;
-      if (to !== null && (!Number.isInteger(to) || to < 0 || to >= MAX_CAMP_SEATS)) fail('Unknown player.');
+      if (to !== null && !isPlayerId(to)) fail('Unknown player.');
       const from = s.assign[action.member] ?? null;
       if (from === to) return { session: s, event: '' };
       if (!host) {
@@ -100,13 +105,13 @@ export function applySession(s: CampSession, seat: number, action: CampAction, c
         if (to !== null && to !== seat) fail('Only the host can give a character to someone else.');
         if (from !== null && from !== seat) fail(`${nameOf(from)} holds this character. Only the host can move it.`);
       }
-      if (to !== null && !s.players[String(to)]) fail('That seat has nobody in it yet.');
+      if (to !== null && !s.players[String(to)]) fail('That player has not given a name yet.');
       const assign = { ...s.assign };
       if (to === null) delete assign[action.member]; else assign[action.member] = to;
       if (Object.keys(assign).length > MAX_PARTY) fail(`A scenario holds at most ${MAX_PARTY} characters.`);
-      // A change to someone's party clears their ready mark: they should look again.
+      // A character that changes hands is not ready for its new player: they should look again.
       const ready = { ...s.ready };
-      for (const n of [from, to]) if (n !== null) delete ready[String(n)];
+      delete ready[action.member];
       return {
         session: { ...s, assign, ready },
         event: to === null ? `${label(action.member)} goes back to the bench.` : from === null ? `${nameOf(to)} takes ${label(action.member)}.` : `${nameOf(to)} takes ${label(action.member)} from ${nameOf(from)}.`,
@@ -114,11 +119,31 @@ export function applySession(s: CampSession, seat: number, action: CampAction, c
     }
     case 'ready': {
       inCamp();
+      const on = Boolean(action.on);
+      if (action.member !== undefined) {
+        const holder = s.assign[action.member];
+        if (holder === undefined) fail(`${label(action.member)} is not in play.`);
+        if (!host && holder !== seat) fail(`Only ${nameOf(holder)} or the host can mark ${label(action.member)} ready.`);
+        return { session: { ...s, ready: { ...s.ready, [action.member]: on } }, event: `${label(action.member)} is ${on ? 'ready' : 'not ready'}.` };
+      }
       const who = action.seat ?? seat;
-      if (!Number.isInteger(who) || who < 0 || who >= MAX_CAMP_SEATS) fail('Unknown player.');
+      if (!isPlayerId(who)) fail('Unknown player.');
       if (who !== seat && !host) fail('Only the host can mark someone else ready.');
-      const ready = { ...s.ready, [String(who)]: Boolean(action.on) };
-      return { session: { ...s, ready }, event: `${nameOf(who)} is ${action.on ? 'ready' : 'not ready'}.` };
+      const held = charactersOf(s, who);
+      if (!held.length) return { session: s, event: '' };
+      const ready = { ...s.ready };
+      for (const id of held) ready[id] = on;
+      return { session: { ...s, ready }, event: `${nameOf(who)} is ${on ? 'ready' : 'not ready'}.` };
+    }
+    case 'remove-player': {
+      if (!host) fail('Only the host can remove a player.');
+      const who = action.player;
+      if (!isPlayerId(who) || who === 0) fail('Choose a player to remove.');
+      const name = nameOf(who);
+      const assign = { ...s.assign }, ready = { ...s.ready }, players = { ...s.players };
+      for (const id of charactersOf(s, who)) { delete assign[id]; delete ready[id]; }
+      delete players[String(who)];
+      return { session: { ...s, assign, ready, players }, event: `${name} is no longer in the camp.` };
     }
     case 'scenario': {
       inCamp();
@@ -129,12 +154,13 @@ export function applySession(s: CampSession, seat: number, action: CampAction, c
       if (!host) fail('Only the host starts the scenario.');
       const check = startCheck(s);
       if (!check.ok) fail(check.reason ?? 'Cannot start.');
-      if (!check.everyoneReady && !action.anyway) fail(`Waiting for ${check.waiting.map(nameOf).join(', ')}. Start anyway to go without them.`);
+      const who = (id: string) => `${label(id)} (${nameOf(s.assign[id])})`;
+      if (!check.everyoneReady && !action.anyway) fail(`Waiting for ${check.waiting.map(who).join(', ')}. Start anyway to go without them.`);
       // The table's characters, in the order of their seats then the party's own order.
       const members = ctx.members.filter(id => id in s.assign).sort((a, b) => s.assign[a] - s.assign[b]);
       return {
         session: { ...s, phase: 'table', tables: s.tables + 1, table: { scenario: s.scenario!, members, assign: { ...s.assign } }, last: null },
-        event: check.everyoneReady ? 'The party sets out.' : `The party sets out without ${check.waiting.map(nameOf).join(', ')} being ready.`,
+        event: check.everyoneReady ? 'The party sets out.' : `The party sets out without ${check.waiting.map(who).join(', ')} being ready.`,
       };
     }
     case 'return': {
@@ -158,17 +184,29 @@ export function replaySession(save: CampSave, ctx: CampContext): CampSession {
   return session;
 }
 
-/** A save from storage, or null when it is not one this version knows. */
+/** A session from before characters were ready by themselves had its ready marks under player ids: they become marks on that player's characters. */
+export function migrateSession(s: CampSession): CampSession {
+  const keys = Object.keys(s.ready ?? {});
+  if (!keys.some(k => /^\d+$/.test(k))) return s;
+  const ready: Record<string, boolean> = {};
+  for (const k of keys) {
+    if (/^\d+$/.test(k)) { if (s.ready[k]) for (const id of charactersOf(s, Number(k))) ready[id] = true; } else ready[k] = s.ready[k];
+  }
+  return { ...s, ready };
+}
+
+/** A save from storage, or null when it is not one this version knows. Saves made when people sat in seats load as they were: seat N is player N. */
 export function readSave(raw: string | null): CampSave | null {
   if (!raw) return null;
   try {
     const save = JSON.parse(raw) as CampSave;
     if (save?.version !== CAMP_VERSION || !save.base || !Array.isArray(save.commands)) return null;
+    save.base = migrateSession(save.base);
     return save;
   } catch { return null; }
 }
 
 export const campKey = (room: string) => `libregloom-camp:${room}`;
 export const chatKey = (room: string) => `libregloom-camp-chat:${room}`;
-/** The name a seat gave, kept in this browser so a reload goes straight back into camp. */
-export const nameKey = (room: string, seat: number) => `libregloom-camp-name:${room}:${seat}`;
+/** The name a player gave (by their own link, or an older seat's number), kept in this browser so a reload goes straight back into camp. */
+export const nameKey = (room: string, who: number | string) => `libregloom-camp-name:${room}:${who}`;

@@ -53,7 +53,7 @@ function backgroundHost(code: string, journal: Journal) {
   const fixture = journal.setup.fixture!;
   const { rules } = fixtureTable(fixture, zooDeck);
   const history = rules.replay(journal);
-  return hostTable(code, { seats: history[0].players, apply: rules.apply, view: rules.view }, history, journal, () => {});
+  return hostTable(code, { apply: rules.apply, view: rules.view, allows: rules.allows }, history, journal, () => {});
 }
 
 export async function openBench(id: string): Promise<OpenBench> {
