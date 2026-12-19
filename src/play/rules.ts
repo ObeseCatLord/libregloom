@@ -67,6 +67,8 @@ export interface Used { card: number | 'basic'; half: Half; applied?: boolean }
 export interface Hero {
   id: string; seat: number | null; member: SeatMember; className: string; level: number;
   hand: number[]; discard: number[]; lost: number[]; active: number[];
+  /** What this turn has counted so far (moves made, damage dealt, a kill), for "X" values and kill bonuses; cleared when the round ends. */
+  tally?: { moved: number; dealt: number; killed: boolean };
   xp: number; coins: number; exhausted: boolean; plan: Plan | null; used: Used[]; rested: boolean;
   shortRest: { lost: number; redrawn: boolean; returned?: number[] } | null; deck: Deck;
   /** Frosthaven loot: materials and herbs drawn from the loot deck. */
@@ -1039,6 +1041,7 @@ export function createRules(content: Content) {
     for (const el of elementNames) if (s.elements[el]) s.elements[el]--;
     for (const f of s.figures) { f.shield = 0; f.retaliate = 0; }
     for (const h of s.heroes) {
+      delete h.tally;
       for (const id of [...h.active]) {
         const card = content.cards.get(id);
         const played = h.activeHalves?.[id];
@@ -1650,8 +1653,9 @@ export function createRules(content: Content) {
   }
 
   /** How many times an attack's extra applies to a target: once in the spot it names, or once for each obstacle, objective or negative condition that counts. */
-  function extraCount(s: PlayState, me: Figure, t: Figure, e: Extract<HeroAct, { kind: 'attack' }>['extras'] extends (infer X)[] | undefined ? X : never, here: Record<'allyAdjacent' | 'alone', boolean>): number {
+  function extraCount(s: PlayState, me: Figure, t: Figure, e: Extract<HeroAct, { kind: 'attack' }>['extras'] extends (infer X)[] | undefined ? X : never, here: Record<'allyAdjacent' | 'alone', boolean>, previous: string[] = []): number {
     switch (e.when) {
+      case 'samePrevious': return previous.includes(t.id) ? 1 : 0;
       case 'allyAdjacent': return here.allyAdjacent ? 1 : 0;
       case 'alone': return here.alone ? 1 : 0;
       case 'obstacleAdjacent': {
@@ -1736,14 +1740,22 @@ export function createRules(content: Content) {
     const h = ownerOf(s, ht.hero);
     const me = fig(s, ht.hero);
     if (!h || h.id !== ht.hero || !me) return '';
+    let lead = '';
+    if ((a.kind === 'attack' || a.kind === 'move') && a.x && a.x !== 'pending') {
+      const n = a.x === 'moved' ? h.tally?.moved ?? 0 : h.tally?.dealt ?? 0;
+      a.value += n; lead += ` X is ${n} (${a.x === 'moved' ? 'hexes moved' : 'damage dealt'} this turn).`;
+    }
+    if (a.kind === 'move' && a.bonusIf && h.tally?.killed) {
+      a.value += a.bonusIf.move; h.xp += a.bonusIf.xp; lead += ` +${a.bonusIf.move} Move and ${a.bonusIf.xp} XP for the kill this round.`;
+    }
     const held = heldRules(content, h, { card: ht.card, half: ht.half }).filter(x => x.rule.kind === 'bonus' && !x.rule.when && covers(x.rule, a, me.conditions));
-    if (!held.length) return '';
+    if (!held.length) return lead;
     const notes: string[] = [];
     for (const x of held) { const note = applyBonus(a as Extract<HeroAct, { kind: 'attack' | 'move' | 'heal' }>, x.rule as Extract<Held['rule'], { kind: 'bonus' }>); if (note) notes.push(`${x.name}: ${note}`); }
     for (const x of held) if ((x.rule as Extract<Held['rule'], { kind: 'bonus' }>).add.double) { applyDouble(a as Extract<HeroAct, { kind: 'attack' | 'move' | 'heal' }>); notes.push(`${x.name}: double the value`); }
     const counted = held.filter(x => x.left !== null);
     if (counted.length) (ht.pending ??= {})[i] = counted.map(x => ({ card: x.card, half: x.half, index: x.index }));
-    return ` ${notes.join('; ')}.`;
+    return `${lead} ${notes.join('; ')}.`;
   }
   /** Spends the uses of bonuses that applied to abilities now done. */
   function settleRules(s: PlayState, ht: HeroTurn): string {
@@ -1763,6 +1775,7 @@ export function createRules(content: Content) {
     const h = ownerOf(s, ht.hero)!;
     let text = '';
     if (a.kind === 'damage') return heroDamage(s, ht, a);
+    if (a.kind === 'hurt') { for (const id of ids) { const v = fig(s, id); if (v?.alive) text += damage(s, v, a.amount, ht.source); } return text; }
     if (a.kind === 'blast') return heroBlast(s, ht, a);
     if (a.kind === 'rule' && a.rule.kind === 'favorite' && typeof ht.card === 'number' && h.id === ht.hero) h.favorite = { card: ht.card, at: 'card' };
     if (a.kind === 'rule') return ` ${content.cards.get(ht.card as number)?.name ?? 'The card'} ${describeRule(a.rule)}.`;
@@ -1883,6 +1896,18 @@ export function createRules(content: Content) {
       if (i < 0) break;
       const a = ht.acts[i];
       if (a.kind === 'command' && a.count === 'all' && (ht.commanded?.length ?? 0) > 0 && !commandTargets(content, s, ht, a).length) { ht.done[i] = 'done'; ht.commanded = []; continue; }
+      if (a.kind === 'if') {
+        // The conditional ability: its actions follow only when the attack before it killed.
+        if (ht.killed) {
+          const then = a.then.map(x => structuredClone(x) as HeroAct);
+          ht.acts.splice(i + 1, 0, ...then); ht.done.splice(i + 1, 0, ...then.map(() => 'todo' as const));
+          for (const o of ht.consumes) if (o.at > i) o.at += then.length;
+          if (ht.activated) ht.activated.splice(i + 1, 0, ...then.map(() => false));
+          text += ' The attack killed: the rest of the ability follows.';
+        } else text += ' The attack killed nobody: the rest of the ability is not performed.';
+        ht.done[i] = 'done';
+        continue;
+      }
       text += activateRules(s, ht, i);
       if (!isAuto(a)) break;
       text += heroEffect(s, ht, a, [ht.hero]);
@@ -1909,6 +1934,7 @@ export function createRules(content: Content) {
       if (b.xp) { h.xp += b.xp; text += ` +${b.xp} XP.`; }
       return text;
     }
+    if (a?.kind === 'attack' && b.advantage) a.advantage = true;
     if (a?.kind === 'attack') {
       a.value += b.attack; a.pierce += b.pierce; a.push += b.push; a.pull += b.pull;
       if (b.range && !a.melee) a.range += b.range;
@@ -1997,6 +2023,7 @@ export function createRules(content: Content) {
         run({ type: 'move', figure: ht!.hero, hex: opt!.hex, route: opt!.path, springs });
         if (!live(cur)) break;
         live(cur)!.trail = opt!.path.slice(1);
+        { const mh = ownerOf(cur, ht!.hero); if (mh && mh.id === ht!.hero) { mh.tally ??= { moved: 0, dealt: 0, killed: false }; mh.tally.moved += opt!.path.length - 1; } }
         const left = c.value - opt!.cost;
         if (door && left > 0 && fig(cur, ht!.hero)?.alive) { live(cur)!.left = left; text += ` ${left} move point${left === 1 ? '' : 's'} left.`; } else finish('done');
         break;
@@ -2018,7 +2045,7 @@ export function createRules(content: Content) {
         }
         need(targets.length, 'There is nobody to attack there.');
         const me = fig(s, ht!.hero)!;
-        const strong = me.conditions.includes('strengthen') ? 1 : 0;
+        const strong = me.conditions.includes('strengthen') || (a as { advantage?: boolean }).advantage ? 1 : 0;
         const weak = me.conditions.includes('muddle') || c.disadvantage ? 1 : 0;
         const mode = strong && weak ? 'normal' : strong ? 'advantage' : weak ? 'disadvantage' : 'normal';
         // Extras for a target in a given spot (next to the attacker's allies, alone): the card's own and those of bonuses in play.
@@ -2027,6 +2054,7 @@ export function createRules(content: Content) {
         const spotRules = ownHero && ownHero.id === ht!.hero ? heldRules(content, ownHero, { card: ht!.card, half: ht!.half }).filter(x => x.rule.kind === 'bonus' && x.rule.when && covers(x.rule, fa, me.conditions)) : [];
         const spotUsed: Held[] = [];
         const standing: { id: string; hex: Hex }[] = [];
+        let killedNow = false;
         // The Favorite token: thrown with a ranged attack on one target, or already on a target the card's sentence asks about.
         const mine = ownHero && ownHero.id === ht!.hero ? ownHero : undefined;
         const token = mine ? normFavorite(s, mine) : undefined;
@@ -2044,8 +2072,8 @@ export function createRules(content: Content) {
           if (!fig(cur, id)?.alive) continue;
           const af = a as Extract<HeroAct, { kind: 'attack' }>;
           const here = spotsOf(cur, fig(cur, ht!.hero)!, fig(cur, id)!);
-          let value = af.value; let pierce = af.pierce; const conds: string[] = [...af.conditions]; let hit = 0; let xpGain = 0;
-          for (const e of af.extras ?? []) { const n = extraCount(cur, fig(cur, ht!.hero)!, fig(cur, id)!, e, here); if (n) { value += e.attack * n; xpGain += e.xp * n; conds.push(...e.conditions); hit++; } }
+          let value = af.value; let pierce = af.pierce; const conds: string[] = [...af.conditions]; let hit = 0; let xpGain = 0; let morePush = 0;
+          for (const e of af.extras ?? []) { const n = extraCount(cur, fig(cur, ht!.hero)!, fig(cur, id)!, e, here, ht!.prevAttack); if (n) { value += e.attack * n; xpGain += e.xp * n; conds.push(...e.conditions); morePush += (e.push ?? 0) * n; hit++; } }
           standing.push({ id, hex: { ...fig(cur, id)!.hex } });
           if (id === throwAt) value += thrownBonus;
           if (typeof af.map?.favorite === 'object' && token?.at === 'figure' && token.id === id) { value += af.map.favorite.attack; xpGain += af.map.favorite.xp; }
@@ -2053,7 +2081,9 @@ export function createRules(content: Content) {
           if (bothHere) xpGain += 1;
           for (const x of spotRules) {
             const r = x.rule as Extract<Held['rule'], { kind: 'bonus' }>;
-            if (!(r.when === 'wallAdjacent' ? wallAdjacent(boardOf(content, cur), fig(cur, id)!.hex) : here[r.when!])) continue;
+            const shieldOf = r.plusShield ? (figureStats(cur, fig(cur, id)!)?.shield ?? 0) + fig(cur, id)!.shield : 0;
+            if (!(r.when === 'wallAdjacent' ? wallAdjacent(boardOf(content, cur), fig(cur, id)!.hex) : r.when === 'shielded' ? shieldOf > 0 : here[r.when as 'allyAdjacent' | 'alone'])) continue;
+            value += shieldOf;
             value += r.add.attack; pierce += r.add.pierce; conds.push(...r.add.conditions);
             if (r.add.double) value *= 2;
             if (x.left !== null && !spotUsed.includes(x)) spotUsed.push(x);
@@ -2062,18 +2092,20 @@ export function createRules(content: Content) {
           if (xpGain && ownHero) { ownHero.xp += xpGain; text += ` ${owner.member.name} gains ${xpGain} XP.`; }
           run({ type: 'attack', attacker: ht!.hero, target: id, value, pierce, conditions: [...new Set(conds)].filter(x => (conditionNames as readonly string[]).includes(x)) as Condition[], mode: modeHere, curse: af.curse });
           const t = fig(cur, id);
+          { const th = ownerOf(cur, ht!.hero); if (th && th.id === ht!.hero) { th.tally ??= { moved: 0, dealt: 0, killed: false }; th.tally.dealt += cur.lastDraw?.damage ?? 0; if (t && !t.alive) { th.tally.killed = true; killedNow = true; } } else if (t && !t.alive) killedNow = true; }
           const nulled = cur.lastDraw?.chosen.includes('null');
           // "The acting enemy suffers damage equal to the damage suffered by the target."
           if (ht!.by?.reflect && cur.lastDraw && cur.lastDraw.damage > 0 && fig(cur, ht!.hero)?.alive) text += damage(cur, fig(cur, ht!.hero)!, cur.lastDraw.damage, 'reflected');
           if (af.xpEach) { const gains = ownerOf(cur, ht!.hero); if (gains) gains.xp += af.xpEach; }
           if (t?.alive && !nulled) {
-            if (af.push) live(cur)!.forces.push({ target: id, how: 'push', amount: af.push, ...(af.map?.smash ? { smash: af.map.smash } : {}) });
+            if (af.push + morePush) live(cur)!.forces.push({ target: id, how: 'push', amount: af.push + morePush, ...(af.map?.smash ? { smash: af.map.smash } : {}) });
             if (af.pull) live(cur)!.forces.push({ target: id, how: 'pull', amount: af.pull });
           }
         }
         if (!live(cur)) break;
         const af = a as Extract<HeroAct, { kind: 'attack' }>;
         const lt = live(cur)!;
+        lt.killed = killedNow; lt.prevAttack = targets;
         if (spotUsed.length) (lt.pending ??= {})[idx] = [...(lt.pending?.[idx] ?? []), ...spotUsed.map(x => ({ card: x.card, half: x.half, index: x.index }))];
         if (af.xpEach) text += ` +${af.xpEach} XP for each target.`;
         const keeper = ownerOf(cur, ht!.hero);
@@ -2101,7 +2133,7 @@ export function createRules(content: Content) {
         break;
       }
       case 'targets': {
-        need(a && ['heal', 'defence', 'condition', 'force', 'command'].includes(a.kind) && !ht!.forces.length, 'There is no action that names targets now.');
+        need(a && ['heal', 'defence', 'condition', 'force', 'command', 'hurt'].includes(a.kind) && !ht!.forces.length, 'There is no action that names targets now.');
         const c = choiceFor(content, s, ht!) as Extract<Choice, { kind: 'targets' }>;
         const picked = c.count === 'all' ? c.targets : [...new Set(step.targets)];
         need(picked.length >= 1 && (c.count === 'all' || picked.length <= c.count), `Choose ${c.count === 'all' ? 'the targets' : `1 to ${c.count} targets`}.`);

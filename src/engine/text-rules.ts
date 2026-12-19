@@ -21,7 +21,9 @@ export type BonusRule = {
   /** How many abilities it covers (from the sentence): `null` when it lasts the round or while the card is in play. */
   count: number | null;
   /** Only against a target in this spot (checked per target, at the attack). */
-  when?: 'allyAdjacent' | 'alone' | 'wallAdjacent';
+  when?: 'allyAdjacent' | 'alone' | 'wallAdjacent' | 'shielded';
+  /** "+(X+2) Attack, where X is the Shield value of the target": the attack added is `add.attack` plus the target's Shield. */
+  plusShield?: boolean;
   add: RuleAdd;
 };
 /** Damage the character would suffer: negated outright, or met with shield and retaliate for the attack. */
@@ -31,9 +33,9 @@ export type GuardRule =
   | { kind: 'disadvantage'; count: null }
   /** Experience the next time the character's retaliate hurts an attacker. */
   | { kind: 'retaliateXp'; count: number | null };
-export type TargetSpot = 'allyAdjacent' | 'alone' | 'obstacleAdjacent' | 'wallAdjacent' | 'negativeCondition' | 'objective';
+export type TargetSpot = 'allyAdjacent' | 'alone' | 'obstacleAdjacent' | 'wallAdjacent' | 'negativeCondition' | 'objective' | 'samePrevious';
 /** `each`: the attack and experience come once for every obstacle, objective or condition that counts ("for each"). */
-export type TargetExtra = { when: TargetSpot; attack: number; xp: number; conditions: string[]; each?: boolean };
+export type TargetExtra = { when: TargetSpot; attack: number; xp: number; conditions: string[]; each?: boolean; /** Forced movement the extra adds ('the same enemy as the previous attack ability': Push 2). */ push?: number };
 /** A character token kept on a card: +attack to a ranged attack by moving it to the target (Hatchet's Favorite). */
 export type FavoriteRule = { kind: 'favorite'; count: null; attack: number };
 export type TextRule = BonusRule | GuardRule | FavoriteRule;
@@ -45,6 +47,7 @@ export type TextRule = BonusRule | GuardRule | FavoriteRule;
  */
 export type TileAct = {
   kind: 'tile'; do: 'create' | 'destroy' | 'designate';
+  /** `token`: a character token placed in an empty hex (not an overlay tile): the Enhancement Field. */
   what: 'obstacle' | 'trap' | 'destruction';
   count: number; range: number; adjacent: boolean;
   /** A trap's damage (absent: the scenario's trap damage) and the conditions it applies. */
@@ -74,7 +77,17 @@ export type Reading =
   | { kind: 'attackMap'; map: AttackMap }
   /** The move may skip the traps it crosses; the loot of each hex it entered. */
   | { kind: 'moveFlag'; spare?: true; ignoreDifficult?: true }
-  | { kind: 'lootEntered' };
+  | { kind: 'lootEntered' }
+  /** "advantage" printed under an attack. */
+  | { kind: 'advantage' }
+  /** "Target a different enemy within Range 2 of the target of the previous Attack ability". */
+  | { kind: 'attackNear'; range: number }
+  /** "Add +2 Move and gain Experience if you killed an enemy this round." */
+  | { kind: 'moveIf'; move: number; xp: number }
+  /** "where X is the number of hexes you have moved this turn". */
+  | { kind: 'xIs'; what: 'moved' | 'dealt' }
+  /** "One adjacent enemy that is adjacent to a wall suffers 2 damage." */
+  | { kind: 'hurt'; amount: number; wall: boolean };
 
 const words: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, tree: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
 const count = (w: string) => words[w.toLowerCase()] ?? (/^\d+$/.test(w) ? Number(w) : NaN);
@@ -226,6 +239,21 @@ export function readSentence(raw: string, active: 'Round' | 'Persistent' | null)
   }
   if (/^If the target has your Favorite token, return the token to its card$/i.test(t)) return [{ kind: 'attackMap', map: { favorite: 'return' } }];
   if ((f = t.match(/^Add \+(\d+) Attack and gain Experience if the target has your Favorite token$/i))) return [{ kind: 'attackMap', map: { favorite: { attack: Number(f[1]), xp: 1 } } }];
+
+  if (/^advantage$/i.test(t)) return [{ kind: 'advantage' }];
+  if ((f = t.match(/^Target a different enemy within Range (\d+) of the target of the previous Attack ability$/i))) return [{ kind: 'attackNear', range: Number(f[1]) }];
+  if ((f = t.match(/^Add \+(\d+) Move and gain Experience if you killed an enemy this round$/i))) return [{ kind: 'moveIf', move: Number(f[1]), xp: 1 }];
+  if ((f = t.match(/^where X is the (number of hexes you have moved|amount of damage you have dealt) this turn$/i))) return [{ kind: 'xIs', what: /moved/i.test(f[1]) ? 'moved' : 'dealt' }];
+  // "One adjacent enemy that is adjacent to a wall suffers 2 damage."
+  if ((f = t.match(/^One adjacent (?:normal or elite )?enemy( that is adjacent to a wall)? suffers (\d+) damage$/i))) return [{ kind: 'hurt', amount: Number(f[2]), wall: Boolean(f[1]) }];
+  // "Add Push 2, muddle and gain Experience if this attack targets the same enemy as the previous Attack ability."
+  if ((f = t.match(/^Add Push (\d+), (\w+) and gain Experience if this attack targets the same enemy as the previous Attack ability$/i)) && conds.includes(f[2].toLowerCase())) {
+    return [{ kind: 'extras', bothAdvantage: false, extras: [{ when: 'samePrevious', attack: 0, xp: 1, conditions: [f[2].toLowerCase()], push: Number(f[1]) }] }];
+  }
+  // "On your next melee attack targeting an enemy that has Shield, add +(X+2)Attack, where X is the Shield value of the target."
+  if ((f = t.match(/^On your next (melee )?attack targeting an enemy that has Shield, add \+\(X\+(\d+)\)\s*Attack, where X is the Shield value of the target$/i)) && active) {
+    return [{ kind: 'rule', rule: { kind: 'bonus', to: 'attack', count: 1, when: 'shielded', plusShield: true, ...(f[1] ? { melee: true } : {}), add: { ...noAdd(), attack: Number(f[2]) } } }];
+  }
 
   if (/^Loot each hex you (?:entered|enter) with (?:the move ability|this movement)$/i.test(t)) return [{ kind: 'lootEntered' }];
   if (/^This movement is unaffected by difficult terrain$/i.test(t)) return [{ kind: 'moveFlag', ignoreDifficult: true }];

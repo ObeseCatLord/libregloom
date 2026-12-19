@@ -13,7 +13,7 @@ import { describeAct, elementList } from './hero-read';
 import { add, boardOf, distance, enemies, figure, forced, neighbors, reachable, tileMap, revealed, type Board, type Reach } from './geometry';
 import type { AreaPattern } from './fixture';
 import { Grid } from './ai-grid';
-import { createHexes, designateHexes, destroyHexes } from './tiles';
+import { createHexes, designateHexes, destroyHexes, wallAdjacent } from './tiles';
 import { heldRules } from './bonus';
 import type { TextRule } from './text-rules';
 import { Sight } from './ai-sight';
@@ -58,6 +58,9 @@ export type HeroTurn = {
   tiles?: { created: Hex[]; destroyed: Hex[]; designated: Hex[] };
   /** Hexes where an attack's targets stood, to place obstacles once the attack (and its push) is done. */
   vacated?: Hex[];
+  /** Whom the last attack of this half targeted ("the previous Attack ability"), and whether it killed anyone. */
+  prevAttack?: string[];
+  killed?: boolean;
 };
 /** A commanded ability's terms (rulebook p. 30-31). */
 export type Commanded = {
@@ -78,7 +81,7 @@ export type AreaChoice = {
 export type Choice =
   | { kind: 'move'; mode: 'walk' | 'jump' | 'fly' | 'teleport'; value: number; hexes: MoveOpt[] }
   | { kind: 'attack'; value: number; range: number; count: number | 'all'; targets: string[]; every: boolean; area?: AreaChoice; disadvantage: boolean; note?: string; /** The attack the character's token adds when moved to the target (a ranged attack; with several targets the player says which takes it). */ favorite?: number }
-  | { kind: 'targets'; what: 'heal' | 'defence' | 'condition' | 'force' | 'command'; count: number | 'all'; targets: string[]; /** For a command: why nobody is on offer. */ note?: string }
+  | { kind: 'targets'; what: 'heal' | 'defence' | 'condition' | 'force' | 'command' | 'hurt'; count: number | 'all'; targets: string[]; /** For a command: why nobody is on offer. */ note?: string }
   | { kind: 'force'; target: string; how: 'push' | 'pull'; amount: number; hexes: { hex: Hex; path: Hex[]; notes: string[] }[] }
   | { kind: 'summon'; hexes: Hex[] }
   /** A tile action: pick hexes to create tiles in, an obstacle to destroy, a destruction token to designate. `hurt`: the character may suffer this much instead. */
@@ -213,7 +216,12 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
         return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets: [], every: true, area, disadvantage, note };
       }
       const reachable = disarmed ? [] : inReach(board, sight, ht.hero, a.melee ? a.reach ?? 1 : Math.max(1, a.range), 'enemy', a.melee && !a.reach);
-      const targets = a.onlyLast ? reachable.filter(id => (ht.by?.last ?? ht.last ?? []).includes(id)) : reachable;
+      let targets = a.onlyLast ? reachable.filter(id => (ht.by?.last ?? ht.last ?? []).includes(id)) : reachable;
+      if (a.near) {
+        // "Target a different enemy within Range N of the target of the previous Attack ability."
+        const was = (ht.prevAttack ?? []).map(id => figure(board, id)).filter((f): f is NonNullable<typeof f> => Boolean(f));
+        targets = was.length ? targets.filter(id => !was.some(w => w.id === id) && was.some(w => distance(w.hex, figure(board, id)!.hex) <= a.near!.range)) : [];
+      }
       const keeper = s.heroes.find(x => x.id === ht.hero);
       const favorite = keeper && keeper.favorite?.at === 'card' && ranged(a) ? heldRules(content, keeper, { card: ht.card, half: ht.half }).map(x => x.rule).find((r): r is Extract<TextRule, { kind: 'favorite' }> => r.kind === 'favorite')?.attack : undefined;
       return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets, every: a.targets === 'all', disadvantage, note, ...(favorite ? { favorite } : {}) };
@@ -248,7 +256,11 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
       const hexes = a.do === 'create' ? createHexes(content, s, ht.hero, a) : a.do === 'destroy' ? destroyHexes(content, s, ht.hero, a, ht.trail) : designateHexes(content, s, ht.hero, a);
       return { kind: 'hexes', what: a.do, tile: a.what, count: a.count, hexes, ...(a.orHurt ? { hurt: a.orHurt } : {}), ...(hexes.length ? {} : { note: a.do === 'create' ? 'No empty hex fits (an obstacle may not cut the map in two).' : a.do === 'destroy' ? 'Nothing to destroy there.' : 'No destruction token in reach.' }) };
     }
-    case 'loot': case 'damage': case 'rule': case 'blast': return null;
+    case 'hurt': {
+      const ids = board.figures.filter(f => enemies(f, me) && distance(f.hex, me.hex) === 1 && (!a.wall || wallAdjacent(board, f.hex))).map(f => f.id);
+      return { kind: 'targets', what: 'hurt', count: a.targets, targets: ids, ...(ids.length ? {} : { note: 'No adjacent enemy stands against a wall.' }) };
+    }
+    case 'loot': case 'damage': case 'rule': case 'blast': case 'if': return null;
     case 'manual': return { kind: 'manual', text: a.text };
   }
 }
@@ -270,6 +282,7 @@ export function applyBoost(acts: HeroAct[], b: Bonus): void {
     if (b.reach && attack.melee) attack.reach = Math.max(attack.reach ?? 1, b.reach);
     for (const c of b.conditions) { if (c === 'curse') attack.curse = true; else if (!isPositive(c) && !attack.conditions.includes(c)) attack.conditions.push(c); }
   }
+  if (attack && b.advantage) attack.advantage = true;
   if (move) move.value += b.move;
   const heal = acts.find((x): x is Extract<HeroAct, { kind: 'heal' }> => x.kind === 'heal');
   if (heal) heal.value += b.heal;

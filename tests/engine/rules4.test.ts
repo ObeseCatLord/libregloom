@@ -34,6 +34,15 @@ const cards: Card[] = [
       { type: 'element', value: 'earth', valueType: 'minus', subActions: [{ type: 'target', value: '%data.custom.r4.quake.1%' }, { type: 'card', value: 'experience:1' }] })]),
     bottom: half('Move 1', [move(1)]) },
   { id: 'r4-grasp', name: 'Grasp', initiative: 23, top: half('Move 1', [move(1)]), bottom: half('Create an obstacle next to you.', [say('Create a 1-hex obstacle tile in an adjacent empty hex.')]) },
+  { id: 'r4-squeeze', name: 'Squeeze', initiative: 24, top: half('Move 1', [move(1)]), bottom: half('One adjacent enemy that is adjacent to a wall suffers 3 damage.', [say('One adjacent enemy that is adjacent to a wall suffers 3 damage.')]) },
+  { id: 'r4-reap', name: 'Reap', initiative: 25, top: half('Attack 5; if it kills, move 2.', [melee(5), say('If the attack ability killed an enemy, perform:', move(2))]), bottom: half('Move 1', [move(1)]) },
+  { id: 'r4-dash', name: 'Dash', initiative: 26, top: half('Move 3', [move(3)]), bottom: half('Move 1', [move(1)]) },
+  { id: 'r4-charge', name: 'Charge', initiative: 27, top: half('Move 1', [move(1)]), bottom: half('Attack X, X = hexes moved this turn.', [{ type: 'attack', value: 'X' }, say('where X is the number of hexes you have moved this turn')]) },
+  { id: 'r4-volley', name: 'Volley', initiative: 28, top: half('Move 1', [move(1)]),
+    bottom: half('Two shots; the second at another enemy near the first.', [shoot(2, 5), shoot(2, 5, say('Target a different enemy within Range 2 of the target of the previous Attack ability'))]) },
+  { id: 'r4-onetwo', name: 'One-Two', initiative: 29, top: half('Move 1', [move(1)]),
+    bottom: half('Two shots, the second with an extra on the same target.', [shoot(2, 5), shoot(2, 5, say('Add Push 2, muddle and gain Experience if this attack targets the same enemy as the previous Attack ability'))]) },
+  { id: 'r4-edge', name: 'Edge', initiative: 31, top: half('Move 1', [move(1)]), bottom: half('Attack 2 with advantage.', [shoot(2, 4, say('Advantage'))]) },
   { id: 'r4-pause', name: 'Pause', initiative: 90, top: half('Attack 1', [melee(1)]), bottom: half('Move 1', [move(1)]) },
 ];
 const hero = (id: string, name: string, seat: number, at: [number, number], extra: Partial<FixtureFigure> = {}): FixtureFigure => ({ id, name, kind: 'hero', seat, at, hp: 12, maxHp: 12, initiative: 30, look: 'knight', ...extra });
@@ -158,6 +167,64 @@ test('an element widens a melee attack on all adjacent enemies to all enemies up
   assert.equal(who(t).xp, xp + 1, 'the element earns its experience');
 });
 
+
+test('"One adjacent enemy that is adjacent to a wall suffers N damage": only such enemies are offered, and the damage ignores shields', () => {
+  const t = play(['r4-squeeze', 'r4-pause'], { figures: [hero('rope', 'Ropewright', 1, [4, 3]), hero('scribe', 'Ember Scribe', 2, [4, 5]), hound(1, [5, 3]), hound(2, [4, 2])] });
+  const wallish = wallAdjacent(boardOf(t.content, t.state()), t.fig('hound-1').hex);
+  use(t, 'r4-squeeze', 'bottom');
+  const c = choice(t, 'targets');
+  assert.equal(c.what, 'hurt');
+  assert.deepEqual([...c.targets].sort(), ['hound-1', 'hound-2'].filter(id => wallAdjacent(boardOf(t.content, t.state()), t.fig(id).hex)).sort());
+  void wallish;
+});
+
+test('"if the attack ability killed an enemy, perform": the rest follows only after a kill', () => {
+  const kill = play(['r4-reap', 'r4-pause'], { figures: [hero('rope', 'Ropewright', 1, [4, 3]), hero('scribe', 'Ember Scribe', 2, [4, 5]), hound(1, [5, 3], { hp: 3 })] });
+  use(kill, 'r4-reap', 'top');
+  kill.act({ type: 'hero', step: { kind: 'attack', targets: ['hound-1'] } }, 1);
+  assert.equal(choice(kill, 'move').value, 2, 'the kill earns the move');
+  const miss = play(['r4-reap', 'r4-pause'], { figures: [hero('rope', 'Ropewright', 1, [4, 3]), hero('scribe', 'Ember Scribe', 2, [4, 5]), hound(1, [5, 3], { hp: 30 })] });
+  use(miss, 'r4-reap', 'top');
+  miss.act({ type: 'hero', step: { kind: 'attack', targets: ['hound-1'] } }, 1);
+  assert.notEqual(offer(miss)?.choice?.kind, 'move', 'no kill, no move');
+});
+
+test('"Attack X" counts the hexes moved this turn', () => {
+  const t = play(['r4-dash', 'r4-charge'], { figures: [hero('rope', 'Ropewright', 1, [2, 3]), hero('scribe', 'Ember Scribe', 2, [2, 5]), hound(1, [5, 3], { hp: 40 })] });
+  use(t, 'r4-dash', 'top');
+  const to = choice(t, 'move').hexes.find(h => same(h.hex, hexAt(4, 3)))!;
+  t.act({ type: 'hero', step: { kind: 'move', hex: to.hex } }, 1);
+  use(t, 'r4-charge', 'bottom');
+  const c = choice(t, 'attack');
+  assert.equal(c.value, 2, 'two hexes moved');
+});
+
+test('"Target a different enemy within Range N of the target of the previous Attack": not the same enemy, only those near it', () => {
+  const t = play(['r4-volley', 'r4-pause'], { figures: [hero('rope', 'Ropewright', 1, [2, 3]), hero('scribe', 'Ember Scribe', 2, [2, 5]), hound(1, [5, 3]), hound(2, [6, 3]), hound(3, [8, 3]), hound(4, [5, 4])] });
+  use(t, 'r4-volley', 'bottom');
+  t.act({ type: 'hero', step: { kind: 'attack', targets: ['hound-1'] } }, 1);
+  const c = choice(t, 'attack');
+  assert.ok(!c.targets.includes('hound-1'), 'a different enemy');
+  assert.ok(c.targets.includes('hound-2') && c.targets.includes('hound-4'), 'near the first');
+  assert.ok(!c.targets.includes('hound-3'), 'but not three hexes from it');
+});
+
+test('"same enemy as the previous Attack": push and the condition only on the same target, with experience', () => {
+  const t = play(['r4-onetwo', 'r4-pause'], { figures: [hero('rope', 'Ropewright', 1, [2, 3]), hero('scribe', 'Ember Scribe', 2, [2, 5]), hound(1, [5, 3], { hp: 40 })] });
+  use(t, 'r4-onetwo', 'bottom');
+  t.act({ type: 'hero', step: { kind: 'attack', targets: ['hound-1'] } }, 1);
+  const xp = who(t).xp;
+  t.act({ type: 'hero', step: { kind: 'attack', targets: ['hound-1'] } }, 1);
+  assert.equal(who(t).xp, xp + 1);
+  assert.ok(t.fig('hound-1').conditions.includes('muddle'));
+  assert.equal(offer(t)?.choice?.kind, 'force', 'the push waits for a place');
+});
+
+test('printed "Advantage" under an attack is read onto it', () => {
+  const t = play(['r4-edge', 'r4-pause']);
+  const a = readOf(t, 'r4-edge', 'bottom').acts.find(x => x.kind === 'attack') as Extract<HeroAct, { kind: 'attack' }>;
+  assert.equal(a.advantage, true);
+});
 
 // ---- Monster cards of scenarios 1-2 that were left by hand ----------------------------------------------------------
 

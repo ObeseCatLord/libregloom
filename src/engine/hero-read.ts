@@ -13,7 +13,7 @@ import { parseArea } from './area';
 import { readSentence, type AttackMap, type BlastAct, type TargetExtra, type TextRule, type TileAct } from './text-rules';
 
 export type HeroAct =
-  | { kind: 'move'; value: number; mode: 'walk' | 'jump' | 'fly' | 'teleport'; /** "Move +X" granted to a summon: added to its own move. */ plus?: boolean; /** The movement must end next to the character who commands it. */ endNear?: boolean; /** The character may choose not to spring the traps the move crosses. */ spare?: boolean; /** Difficult terrain costs nothing extra. */ ignoreDifficult?: boolean }
+  | { kind: 'move'; value: number; mode: 'walk' | 'jump' | 'fly' | 'teleport'; /** "Move +X" granted to a summon: added to its own move. */ plus?: boolean; /** The movement must end next to the character who commands it. */ endNear?: boolean; /** The character may choose not to spring the traps the move crosses. */ spare?: boolean; /** Difficult terrain costs nothing extra. */ ignoreDifficult?: boolean; /** "Add +2 Move and gain Experience if you killed an enemy this round." */ bonusIf?: { when: 'killedRound'; move: number; xp: number }; /** "Move X": the value is a count kept this turn, added when the move starts. */ x?: 'moved' | 'dealt' | 'pending' }
   | {
     kind: 'attack'; value: number; range: number; targets: number | 'all'; pierce: number; conditions: string[]; curse: boolean;
     push: number; pull: number; area?: AreaPattern;
@@ -28,6 +28,9 @@ export type HeroAct =
     /** "Targeting the target of the poison": only the figure the half's previous action named. */ onlyLast?: boolean;
     /** What the attack does to the map: obstacles where targets stood, obstacles smashed by a push. */ map?: AttackMap;
     /** A melee attack on all adjacent enemies that a consumed element widens to all enemies up to this many hexes away. */ reach?: number;
+    /** The attack has advantage whatever the figures' conditions say ("advantage" printed under it, or bought with a consume). */ advantage?: boolean;
+    /** "Target a different enemy within Range N of the target of the previous Attack ability": the previous target's reach replaces the attack's own. */ near?: { range: number };
+    /** "Attack X": the value is a count kept this turn, added when the attack starts. */ x?: 'moved' | 'dealt' | 'pending';
   }
   | { kind: 'force'; how: 'push' | 'pull'; amount: number; range: number; targets: number | 'all' }
   | { kind: 'heal'; value: number; range: number; targets: number | 'all'; self: boolean; ally: boolean }
@@ -43,6 +46,10 @@ export type HeroAct =
   | TileAct | BlastAct
   /** Another figure performs an ability the character chooses (rulebook p. 30: grant to an ally or summon, control an enemy). */
   | Command
+  /** One figure suffers damage (not an attack: no modifier card, shield does not help): "one adjacent enemy that is adjacent to a wall suffers 2 damage". */
+  | { kind: 'hurt'; amount: number; range: number; targets: number | 'all'; wall: boolean; text: string }
+  /** Performed only if the previous attack ability killed an enemy: what follows is then added to the half. */
+  | { kind: 'if'; when: 'attackKilled'; then: HeroAct[]; text: string }
   | { kind: 'manual'; what: string; text: string };
 
 /**
@@ -70,7 +77,7 @@ export type Command = {
   text: string;
 };
 
-export type Bonus = { attack: number; range: number; target: number; move: number; heal: number; shield: number; pierce: number; push: number; pull: number; damage: number; conditions: string[]; xp: number; /** Damage the commanded figure suffers ("the controlled enemy suffers 2 damage"). */ hurt: number; /** Conditions the commanded figure gains once it has acted ("stun the acting enemy"). */ inflict: string[]; /** "All enemies up to N hexes away instead": a melee attack on all adjacent enemies reaches this far (still no disadvantage: the ability stays what the card printed). */ reach?: number };
+export type Bonus = { attack: number; range: number; target: number; move: number; heal: number; shield: number; pierce: number; push: number; pull: number; damage: number; conditions: string[]; xp: number; /** Damage the commanded figure suffers ("the controlled enemy suffers 2 damage"). */ hurt: number; /** Conditions the commanded figure gains once it has acted ("stun the acting enemy"). */ inflict: string[]; /** "All enemies up to N hexes away instead": a melee attack on all adjacent enemies reaches this far (still no disadvantage: the ability stays what the card printed). */ reach?: number; /** "Consume fire: Advantage". */ advantage?: boolean };
 export const noBonus = (): Bonus => ({ attack: 0, range: 0, target: 0, move: 0, heal: 0, shield: 0, pierce: 0, push: 0, pull: 0, damage: 0, conditions: [], xp: 0, hurt: 0, inflict: [] });
 /** An element a half may consume for more: `elements` lists the ones that pay for it (several: any one of them; `any`: any element). */
 export type ConsumeOpt = { elements: string[]; any: boolean; bonus: Bonus; extra: HeroAct[]; /** Index of the action it improves (-1: none). */ at: number; text: string };
@@ -109,6 +116,8 @@ function finish(r: HalfRead, manualKinds: { kind: string }[]): HalfRead {
       case 'tile': return `${a.do} ${a.what}`;
       case 'blast': return 'tile damage';
       case 'command': return a.how === 'grant' ? 'grant' : 'control';
+      case 'hurt': return 'damage';
+      case 'if': return 'conditional';
       case 'manual': return a.what;
     }
   };
@@ -349,6 +358,7 @@ function consumeBonus(a: GAction, base: HeroAct[], rows: string[] = []): { bonus
         const far = m ? ({ two: 2, three: 3, four: 4 } as Record<string, number>)[m[1].toLowerCase()] ?? Number(m[1]) : NaN;
         if (Number.isFinite(far) && far >= 2) { bonus.reach = far; continue; }
       }
+      if (s.type === 'custom' && /^advantage$/i.test((s.text ?? '').trim())) { bonus.advantage = true; continue; }
       const hurt = s.type === 'custom' ? (s.text ?? '').match(/^The controlled (?:enemy|ally) suffers (\d+) damage$/i) : null;
       if (hurt) { bonus.hurt += Number(hurt[1]); continue; }
       const inflict = s.type === 'custom' ? (s.text ?? '').match(/^(\w+) the (?:acting|controlled) (?:enemy|ally)$/i) : null;
@@ -378,6 +388,14 @@ function readGhsAction(a: GAction, out: HeroAct[], moved: { ref: HeroAct | null 
     return;
   }
   if (conditional.has(a.type)) { manual(a.type === 'grant' ? 'grant' : 'alternative', a.text); return; }
+  // "Attack X" / "Move X": the sentence that says what X counts follows (src/engine/text-rules.ts).
+  if ((a.type === 'attack' || a.type === 'move') && a.value === 'X' && !a.valueType) {
+    const before = out.length;
+    readGhsAction({ ...a, value: 0 }, out, moved, ctx);
+    const act = out[before];
+    if (act && (act.kind === 'attack' || act.kind === 'move')) act.x = 'pending';
+    return;
+  }
   switch (a.type) {
     case 'card': case 'concatenationSpacer': return;
     case 'attack': {
@@ -477,6 +495,12 @@ function readGhsAction(a: GAction, out: HeroAct[], moved: { ref: HeroAct | null 
       return; // infuse: read with the half
     }
     case 'custom': {
+      // "If the attack ability killed an enemy, perform: Invisible, Self"
+      if (/^If the attack ability killed an enemy, perform:?/i.test(a.text ?? '') && subs.length) {
+        const then: HeroAct[] = [];
+        for (const n of abilityNodes(subs)) readGhsAction(n, then, { ref: null });
+        if (then.length && then.every(x => x.kind !== 'manual')) { out.push({ kind: 'if', when: 'attackKilled', then, text: (a.text ?? '').replace(/\s+/g, ' ') }); return; }
+      }
       const cmd = readCommand(a, out, ctx);
       if (cmd) return;
       // "Create two obstacles in hexes within Range 3, Consume earth: ...": the sentence is read as a tile action and the consume improves it.
@@ -523,6 +547,32 @@ export function commandHeader(raw: string): Header | null {
     return { how: 'grant', who: 'summon', range: 0, count: 1, optional: false };
   }
   return null;
+}
+
+/** An attack's area drawn beside it (in the grid or concatenation that holds both) belongs to that attack: it is joined in, so the attack reads as an area attack. */
+export function joinAreas(nodes: GAction[]): GAction[] {
+  const firstAttack = (list: GAction[]): GAction | undefined => {
+    for (const n of list) {
+      if (n.type === 'attack') return n;
+      const inner = n.subActions && wrappers.has(n.type) ? firstAttack(n.subActions) : undefined;
+      if (inner) return inner;
+    }
+    return undefined;
+  };
+  return nodes.map(n => {
+    if (!n.subActions) return n;
+    let subs = joinAreas(n.subActions);
+    const areas = subs.filter(x => x.type === 'area');
+    if (areas.length === 1 && wrappers.has(n.type)) {
+      const attack = firstAttack(subs.filter(x => x.type !== 'area'));
+      if (attack && !(attack.subActions ?? []).some(x => x.type === 'area')) {
+        const joined = { ...attack, subActions: [...(attack.subActions ?? []), areas[0]] };
+        const swap = (list: GAction[]): GAction[] => list.filter(x => x.type !== 'area').map(x => (x === attack ? joined : x.subActions && wrappers.has(x.type) ? { ...x, subActions: swap(x.subActions) } : x));
+        subs = swap(subs);
+      }
+    }
+    return { ...n, subActions: subs };
+  });
 }
 
 /** Joins a header that ends in a colon with the ability that follows it ("Grant one ally within Range 3:" then a Shield 1), through the whole tree. */
@@ -650,7 +700,10 @@ export function refine(acts: HeroAct[], active: HalfRead['active']): HeroAct[] {
     if (a.kind !== 'manual' || (a.what !== 'text' && a.what !== 'alternative')) { out.push(a); return; }
     const reading = readSentence(a.text, active);
     const atk = attackFor(i);
-    if (!reading || (reading.some(x => x.kind === 'xpEach' || x.kind === 'extras' || x.kind === 'attackMap') && !atk) || (reading.some(x => x.kind === 'moveFlag') && !out.some(y => y.kind === 'move') && !acts.slice(0, i).some(y => y.kind === 'move'))) { out.push(a); return; }
+    const lastMove = () => [...out].reverse().find((y): y is Extract<HeroAct, { kind: 'move' }> => y.kind === 'move') ?? acts.slice(0, i).reverse().find((y): y is Extract<HeroAct, { kind: 'move' }> => y.kind === 'move');
+    const pendingX = () => [...out].reverse().find((y): y is Extract<HeroAct, { kind: 'attack' | 'move' }> => (y.kind === 'attack' || y.kind === 'move') && y.x === 'pending');
+    if (!reading || (reading.some(x => x.kind === 'xpEach' || x.kind === 'extras' || x.kind === 'attackMap' || x.kind === 'advantage' || x.kind === 'attackNear') && !atk) || (reading.some(x => x.kind === 'moveFlag') && !out.some(y => y.kind === 'move') && !acts.slice(0, i).some(y => y.kind === 'move'))
+      || (reading.some(x => x.kind === 'moveIf') && !lastMove()) || (reading.some(x => x.kind === 'xIs') && !pendingX())) { out.push(a); return; }
     for (const x of reading) {
       if (x.kind === 'damage') out.push({ kind: 'damage', amount: x.amount, who: x.who, text: a.text });
       else if (x.kind === 'rule') out.push({ kind: 'rule', rule: x.rule, text: a.text });
@@ -658,17 +711,23 @@ export function refine(acts: HeroAct[], active: HalfRead['active']): HeroAct[] {
       else if (x.kind === 'lootEntered') out.push({ kind: 'loot', range: 0, entered: true });
       else if (x.kind === 'moveFlag') { const mv = [...out].reverse().find((y): y is Extract<HeroAct, { kind: 'move' }> => y.kind === 'move') ?? acts.slice(0, i).reverse().find((y): y is Extract<HeroAct, { kind: 'move' }> => y.kind === 'move'); if (mv) { if (x.spare) mv.spare = true; if (x.ignoreDifficult) mv.ignoreDifficult = true; } else out.push(a); }
       else if (x.kind === 'attackMap') atk!.map = { ...(atk!.map ?? {}), ...x.map };
+      else if (x.kind === 'advantage') atk!.advantage = true;
+      else if (x.kind === 'attackNear') atk!.near = { range: x.range };
+      else if (x.kind === 'moveIf') lastMove()!.bonusIf = { when: 'killedRound', move: x.move, xp: x.xp };
+      else if (x.kind === 'xIs') pendingX()!.x = x.what;
+      else if (x.kind === 'hurt') out.push({ kind: 'hurt', amount: x.amount, range: 1, targets: 1, wall: x.wall, text: a.text });
       else if (x.kind === 'xpEach') atk!.xpEach += 1;
       else if (x.kind === 'extras') { atk!.extras = [...(atk!.extras ?? []), ...x.extras]; if (x.bothAdvantage) atk!.bothAdvantage = true; }
     }
   });
-  return out;
+  // An "X" the half never explained is no number the table can use.
+  return out.map(a => ((a.kind === 'attack' || a.kind === 'move') && a.x === 'pending' ? { kind: 'manual', what: a.kind, text: `${a.kind === 'attack' ? 'Attack' : 'Move'} X (value not understood)` } as HeroAct : a));
 }
 
 /** A Secretariat card half, from its action tree. `flags` are the card's own: lost, persistent and round markers outside the tree. */
 export function readGhsHalf(half: CardHalf): HalfRead {
   const r = empty();
-  const tree = joinHeaders((half.actions ?? []) as GAction[]);
+  const tree = joinAreas(joinHeaders((half.actions ?? []) as GAction[]));
   const marks = { xp: 0, lost: false, round: false, persistent: false, slots: [] as number[] };
   cardMarks(tree, marks);
   const moved = { ref: null as HeroAct | null };
@@ -784,6 +843,8 @@ export function describeAct(a: HeroAct): string {
     case 'tile': return a.text.replace(/\s+/g, ' ');
     case 'blast': return a.text;
     case 'command': return a.text.replace(/\s+/g, ' ').replace(/:\s*,/, ':');
+    case 'hurt': return a.text;
+    case 'if': return a.text;
     case 'manual': return a.text;
   }
 }
