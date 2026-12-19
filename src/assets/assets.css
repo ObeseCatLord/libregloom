@@ -1,0 +1,25 @@
+/* Game files panel and the guest's receiving chip. Built on the table's tokens (src/style.css). */
+.gf { display: grid; gap: 8px; }
+.gf h3 { margin: 0; font: 600 12px var(--font-display); color: var(--brass-end); text-transform: uppercase; letter-spacing: .09em; }
+.gf-note { margin: 0; font-size: 12px; color: var(--ink-muted); }
+.gf-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.gf-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 7px 9px; border: 1px solid var(--border-inner); border-radius: 6px; background: rgba(10,14,20,.6); }
+.gf-name { font-weight: 600; overflow-wrap: anywhere; }
+.gf-meta { grid-column: 1; font-size: 11px; color: var(--ink-muted); }
+.gf-row .tag { grid-column: 2; grid-row: 1; justify-self: end; }
+.gf-ver { grid-column: 1; font: 10px var(--font-mono, monospace); color: var(--ink-muted); }
+.gf-row .btn { grid-column: 2; grid-row: 2 / span 2; justify-self: end; }
+.gf-row .btn.danger { border-color: var(--el-crimson); color: var(--el-crimson); }
+.gf-empty { padding: 8px 9px; color: var(--ink-muted); border: 1px dashed var(--border-inner); border-radius: 6px; font-size: 12px; }
+.gf-status { margin: 0; min-height: 1.3em; font-size: 12px; color: var(--ink-secondary); }
+.gf-status.err { color: var(--el-crimson); }
+.gf-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.gf-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+/* the guest's chip while the host's files arrive */
+.gf-chip { position: fixed; left: 14px; bottom: 14px; z-index: 60; width: 260px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-panel);
+  background: var(--panel-face, rgba(14,19,27,.92)); box-shadow: var(--shadow-panel); color: var(--ink-primary); font: 12px/1.35 var(--font-body); display: grid; gap: 5px; }
+.gf-chip[hidden] { display: none; }
+.gf-chip .bar { height: 5px; border-radius: 3px; background: #0a0e14; border: 1px solid var(--border-inner); overflow: hidden; }
+.gf-chip .bar > span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--brass-start), var(--brass-end)); transition: width .2s; }
+.gf-chip .gf-sub { color: var(--ink-muted); font-size: 11px; }
+.gf-chip.err { border-color: var(--el-crimson); }

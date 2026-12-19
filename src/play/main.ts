@@ -378,7 +378,8 @@ async function bootBench(id: string) {
     else if (boot.kind === 'lobby') {
       if (boot.fault === 'import') get = () => Promise.reject(new Error('No import here.'));
       await lobby();
-    } else $('#message').textContent = boot.text;
+    } else if (boot.kind === 'assets') (await import('../bench/assets')).mountAssetsState();
+    else $('#message').textContent = boot.text;
   } catch (error) {
     console.error(error);
     endFlow('That state did not open', (error as Error).message, [{ label: 'Open the bench', run: () => { location.href = './bench.html'; }, primary: true }]);
@@ -496,8 +497,9 @@ async function lobby() {
     picker.value = edition;
     panel.hidden = true;
     stage.dataset.ready = 'missing';
-    endFlow(`No private import of ${editionName(edition)} found`, `The table needs the game files you import yourself. Run "${importCommand(edition)}", then reload. Or pick another game.`, [
-      { label: 'Reload', run: () => location.reload(), primary: true },
+    endFlow(`No private import of ${editionName(edition)} found`, `This browser has no ${editionName(edition)} game files. Import the ones you own under "Game files" on the camp page (on a dev machine: run "${importCommand(edition)}"). To join a friend's table, use their link: you need nothing of your own. Or pick another game.`, [
+      { label: 'Open Game files', run: () => { location.href = './camp.html'; }, primary: true },
+      { label: 'Reload', run: () => location.reload() },
       { label: 'Copy the command', run: () => { void navigator.clipboard?.writeText(importCommand(edition)); } }]);
     document.querySelector('#flow-end .row')?.append(picker);
   }

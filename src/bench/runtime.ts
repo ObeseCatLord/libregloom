@@ -3,6 +3,10 @@
 // overlay. main.ts calls `openBench` before it boots and `rendered` after each draw.
 import { zooDeck } from '../content/zoo';
 import { fixtureTable } from '../engine/table';
+import type { AssetPacket } from '../assets/transfer';
+import { hostAssets } from '../assets/session';
+import { MemoryStore, useAssetStore } from '../assets/store';
+import { seedArt } from './assets';
 import { hostTable, joinTable, playKey, roomOf, seatInvite, tableCode, useTransport } from '../play/net';
 import { createRules, type Action, type Journal } from '../play/rules';
 import { buildJournal, journalOf, NET_MODES, splitLeadIn, type BenchSession, type BenchState, type BenchUi, type NetMode } from './state';
@@ -17,6 +21,7 @@ export type BenchBoot =
   | { kind: 'guest'; invite: string }
   | CampBoot | CampGuestBoot
   | { kind: 'lobby'; fault?: 'import' }
+  | { kind: 'assets' }
   | { kind: 'message'; text: string };
 
 export interface OpenBench {
@@ -49,11 +54,11 @@ function journalFor(session: BenchSession): Journal | null {
 }
 
 /** A host that runs in the page without a screen, so the visible guest talks to the real host code over the fake wire. */
-function backgroundHost(code: string, journal: Journal) {
+function backgroundHost(code: string, journal: Journal, extra: { onAsset?: (packet: AssetPacket, reply: (packet: AssetPacket) => void) => void } = {}) {
   const fixture = journal.setup.fixture!;
   const { rules } = fixtureTable(fixture, zooDeck);
   const history = rules.replay(journal);
-  return hostTable(code, { seats: history[0].players, apply: rules.apply, view: rules.view }, history, journal, () => {});
+  return hostTable(code, { seats: history[0].players, apply: rules.apply, view: rules.view }, history, journal, () => {}, undefined, undefined, extra);
 }
 
 export async function openBench(id: string): Promise<OpenBench> {
@@ -94,6 +99,15 @@ export async function openBench(id: string): Promise<OpenBench> {
       return done({ kind: 'host', code: storeTable(journal!) });
     }
     case 'missing-import': return done({ kind: 'lobby', fault: 'import' });
+    case 'assets-panel': useAssetStore(await seedArt(new MemoryStore(), { panel: true })); return done({ kind: 'assets' });
+    case 'assets-receive': {
+      // The host keeps a small art pack; the guest has an empty store of its own and receives it over the (slow, then dropping) link.
+      const code = tableCode(true);
+      const host = backgroundHost(code, journal!, hostAssets(await seedArt(new MemoryStore()), { dev: false }));
+      closers.push(() => host.close());
+      useAssetStore(new MemoryStore());
+      return done({ kind: 'guest', invite: seatInvite(code, 1, FAKE_HOST_ID) });
+    }
     case 'wrong-code': return done({ kind: 'guest', invite: 'this-is-not-an-invitation' });
     case 'guest-joins': case 'expired-invite': case 'host-drops': case 'host-silent': case 'seat-reopened': {
       const code = tableCode(true);

@@ -11,6 +11,7 @@ import { FLOOR_TOP } from '../art/floor';
 import { drawBoard, frameBoard, ring, standFigure, tileGeometry, type Pickable } from '../art/scenario-board';
 import { ArtBoard, ART_LIFT, type ArtFigure } from '../art/skin/board';
 import { artFor, library, type ArtKey } from '../art/skin/library';
+import { transferStatus } from '../assets/status';
 import type { FigureView, PlayView } from './rules';
 import type { Ghost, PlanMarks } from './plan-marks';
 import { Plate, Plates } from './plates';
@@ -239,6 +240,10 @@ export class PlayScene {
     // A client that is going to get the scenario's art waits for it: the plain board is not shown for a second and then replaced.
     await this.waitForArt(view);
     const art = this.useArt(view);
+    // A scenario with authored art never shows the stand-in board: without the art there is a plain statement of what is missing.
+    const wanted = artFor(view.art);
+    if (wanted && !art && !this.artPendingFor(wanted)) { this.missingArt(wanted); return; }
+    this.missingArt(null);
     const key = JSON.stringify([view.board.rooms.map(r => r.revealed), view.board.props.map(p => [p.id, p.open]), view.board.starts, art ? `${art.key}:${library.revision}` : '']);
     const loads: Promise<unknown>[] = [];
     // Floor a figure can walk over, and which tiles are new since the last draw.
@@ -638,7 +643,9 @@ export class PlayScene {
     if (!this.artPendingFor(key) && library.pack.state !== 'loading') { this.holding(false); return; }
     this.holding(true);
     await new Promise<void>(resolve => {
-      const timer = setTimeout(() => { this.artGaveUp.add(key); done(); }, this.artWaitMs);
+      // While the host's files are still arriving over the session link the wait goes on; only a stall (or no host answer) ends it.
+      const arm = (): ReturnType<typeof setTimeout> => setTimeout(() => { if (transferStatus.pending()) { timer = arm(); return; } this.artGaveUp.add(key); done(); }, this.artWaitMs);
+      let timer = arm();
       const check = () => {
         this.useArt(view);
         if (this.artPendingFor(key) || (library.pack.state === 'loading' && !this.artGaveUp.has(key))) return;
@@ -650,6 +657,24 @@ export class PlayScene {
     this.holding(false);
   }
   private artChanged() { for (const check of [...this.artWaiters]) check(); }
+  private missingEl: HTMLElement | null = null;
+  /** The statement that stands in for a board whose art is not on this client (null clears it). */
+  private missingArt(key: ArtKey | null) {
+    if (!key) { this.missingEl?.remove(); this.missingEl = null; if (this.stage.dataset.art === 'missing') this.stage.dataset.art = 'ready'; return; }
+    this.dropArt();
+    this.board.clear(); this.pickables = []; this.boardKey = '';
+    const guest = transferStatus.get().state !== 'none';
+    const why = library.why(key);
+    this.missingEl ??= Object.assign(document.createElement('div'), { className: 'art-missing', role: 'status' });
+    this.missingEl.replaceChildren(
+      Object.assign(document.createElement('strong'), { textContent: guest ? "The host's game files haven't arrived" : 'This browser has no game files for this scenario' }),
+      Object.assign(document.createElement('span'), { textContent: guest
+        ? (transferStatus.get().note || 'They are sent over the session link when you join. Ask the host to check their Game files, then rejoin.')
+        : 'Import the board art under Game files on the camp page. Friends who join receive it from you.' }),
+      ...(why ? [Object.assign(document.createElement('small'), { textContent: why })] : []));
+    this.stage.dataset.art = 'missing';
+    this.stage.append(this.missingEl);
+  }
   private holdingArt = false;
   private holding(on: boolean) {
     if (on === this.holdingArt) return;

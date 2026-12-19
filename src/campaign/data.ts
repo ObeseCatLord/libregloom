@@ -67,7 +67,7 @@ export async function fetchImport(base = IMPORT_BASE): Promise<ImportFiles> {
     if (!response.ok) {
       if (optional) return null;
       const edition = editionOfBase(base);
-      throw Error(`${path} is missing from the ${editionName(edition)} import (${response.status}). Run "${importCommand(edition)}", then reload.`);
+      throw Error(`${path} is missing from the ${editionName(edition)} import (${response.status}). Import the ${editionName(edition)} game files in the camp's "Game files" (on a dev machine: run "${importCommand(edition)}"), then reload.`);
     }
     return response.json() as Promise<V>;
   };

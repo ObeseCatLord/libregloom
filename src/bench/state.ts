@@ -101,6 +101,7 @@ export interface NetEvent { at: number; mode: NetMode }
 export type SessionScenario =
   | 'host-invite' | 'guest-joins' | 'wrong-code' | 'expired-invite' | 'host-drops' | 'host-silent' | 'seat-reopened'
   | 'saved-table' | 'old-save' | 'unreplayable-save' | 'missing-import'
+  | 'assets-panel' | 'assets-receive'
   | 'camp';
 
 /** One beat of a camp script, `at` ms after the state opens. `who` 0 is the host, k the k-th scripted peer. */

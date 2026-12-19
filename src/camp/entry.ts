@@ -5,6 +5,7 @@ import './camp.css';
 import { EDITIONS, currentEdition, editionName, importCommand } from '../edition';
 import { fetchImport } from '../campaign/data';
 import { importBase } from '../edition';
+import { gameFilesPanel } from '../assets/ui';
 import { tableCode } from '../play/net';
 import { newCampaignKind } from './new-campaign';
 import { campKey, newSession, type CampSave } from './state';
@@ -26,7 +27,7 @@ async function pitch() {
   message.textContent = '';
   if (!bundled.checked) {
     try { await fetchImport(importBase(edition)); } catch (error) {
-      message.textContent = `${(error as Error).message} (Run "${importCommand(edition)}" first, or try the bundled demo party.)`;
+      message.textContent = `${(error as Error).message} Import the ${editionName(edition)} game files under "Game files" below (on a dev machine: run "${importCommand(edition)}"), or try the bundled demo party.`;
       return;
     }
   }
@@ -37,7 +38,7 @@ async function pitch() {
   location.href = `./play.html?edition=${edition}#host=${code}&camp=1`;
 }
 
-main.replaceChildren(h('form', { class: 'camp-card entry', onsubmit: (e: Event) => { e.preventDefault(); void pitch(); } },
+main.replaceChildren(h('div', { class: 'entry-stack' }, h('form', { class: 'camp-card entry', onsubmit: (e: Event) => { e.preventDefault(); void pitch(); } },
   h('h2', {}, 'Pitch a camp'),
   h('p', { class: 'muted' }, 'The camp is where your party gathers: pick who plays which character, choose the next scenario, and go to the table together.'),
   h('label', {}, 'Your name', name),
@@ -46,4 +47,5 @@ main.replaceChildren(h('form', { class: 'camp-card entry', onsubmit: (e: Event) 
   h('label', { class: 'check' }, bundled, ` Use the bundled demo party (no import needed; ${editionName(edition)} is ignored)`),
   h('label', { class: 'check' }, online, ' Online (friends on other networks)'),
   message,
-  h('div', { class: 'row' }, h('button', { type: 'submit', class: 'btn primary' }, 'Pitch camp'))));
+  h('div', { class: 'row' }, h('button', { type: 'submit', class: 'btn primary' }, 'Pitch camp'))),
+  h('div', { class: 'camp-card entry' }, gameFilesPanel())));
