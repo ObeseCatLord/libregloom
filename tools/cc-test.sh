@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs inside a cc-job pod (see tools/cluster-test): Playwright suite against the image's chromium.
 #   tools/cc-test.sh [--shard i/n] [playwright args or spec files...]
-# Uses CC_JOB_CPU workers, private game imports from /w/private if they were sent (otherwise the specs
+# Uses CC_TEST_WORKERS workers (default CC_JOB_CPU), private game imports from /w/private if they were sent (otherwise the specs
 # that need them skip), and leaves the HTML report, junit.xml and the run log in /w/out/.
 set -eu
 cd "$(dirname "$0")/.."
@@ -25,5 +25,5 @@ export LIBREGLOOM_OFFLINE=1
 export PLAYWRIGHT_HTML_OUTPUT_DIR="$PWD/out/report" PLAYWRIGHT_HTML_OPEN=never
 export PLAYWRIGHT_JUNIT_OUTPUT_FILE="$PWD/out/junit.xml"
 set +e
-{ npx playwright test --workers "${CC_JOB_CPU:-1}" --reporter=list,html,junit --output out/test-results "$@" 2>&1; echo $? > out/rc; } | tee out/run.log
+{ npx playwright test --workers "${CC_TEST_WORKERS:-${CC_JOB_CPU:-1}}" --reporter=list,html,junit --output out/test-results "$@" 2>&1; echo $? > out/rc; } | tee out/run.log
 exit "$(cat out/rc)"
