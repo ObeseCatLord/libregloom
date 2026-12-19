@@ -863,8 +863,11 @@ function show(v: PlayView) {
       const engineFig = engine?.figure && (v.monsters.mode ?? 'off') !== 'off' ? figureById(v, engine.figure) : undefined;
       // Waiting on the table to resolve a card by hand names no one figure: every figure of the group is the table's to play, so bring each into view.
       const group = engine?.manual && v.current?.kind === 'monster' ? v.figures.filter(f => f.kind === 'monster' && f.alive && onTurn(v, f)) : [];
-      const framing = group.length ? group : [engineFig ?? (actor && onTurn(v, actor) ? actor : undefined)].filter(f => f !== undefined);
-      const key = framing.map(f => f.id).join('+') + (engine?.manual ? ':hand' : '');
+      let framing = group.length ? group : [engineFig ?? (actor && onTurn(v, actor) ? actor : undefined)].filter(f => f !== undefined);
+      // Choosing cards: the cards lie over the left of the board, so the character whose hand is open comes into the clear once a round.
+      const choosing = !framing.length && v.phase === 'select' ? me(v) : undefined;
+      if (choosing) framing = [figureById(v, choosing.id)].filter(f => f !== undefined);
+      const key = (choosing ? `select${v.round}:` : '') + framing.map(f => f.id).join('+') + (engine?.manual ? ':hand' : '');
       if (framing.length && key !== ui.framed) { ui.framed = key; for (const f of framing) scene.keepClear(f.hex, clearRect()); }
       stage.dataset.ready = 'ready';
     });

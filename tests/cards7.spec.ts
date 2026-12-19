@@ -262,6 +262,11 @@ test.describe('camp: the same cards and symbols', () => {
     await card.locator('.gc-part[data-tip="attack"]').first().hover();
     await expect(tip.locator('.gt-name')).toHaveText('Attack');
     await expect(tip).toBeVisible();
+    await shot(page, '14-camp-card-tooltip');
+    await modal.locator('.cm-card').nth(1).hover();
+    await expect(modal.locator('.cm-peek .gcard.full')).toBeVisible();
+    await inside(modal.locator('.cm-peek .gcard.full'), 'camp peek');
+    await shot(page, '15-camp-peek');
     // The null card is the null set.
     await page.mouse.move(700, 4);
     await expect(modal.locator('.deck-row .dk-label')).toHaveText(['∅', '−2', '−1', '+0', '+1', '+2', '×2']);

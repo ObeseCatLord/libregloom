@@ -148,6 +148,13 @@ test.describe('two selections', () => {
     await expect(tabs.nth(0)).toHaveClass(/\bon\b/);
     // Inspect another hero by clicking its figure.
     const f = v.figures.find(x => x.id === third.id)!;
+    // The cards lie over the left of the board: pan the figure clear of them first, as a player would.
+    await page.evaluate(h => {
+      const left = document.querySelector('#you')!.getBoundingClientRect().right + 40;
+      (window as unknown as { playScene: { keepClear(h: Hex, s: object): void } }).playScene.keepClear(h, { left, top: 140, right: innerWidth - 360, bottom: innerHeight - 200 });
+    }, f.hex);
+    await page.waitForFunction(() => !(window as unknown as { playScene: { moving(): boolean } }).playScene.moving());
+    await page.waitForTimeout(500);
     await clickHex(page, f.hex);
     await expect(page.locator('#inspect h2')).toContainText(third.name);
     await expect(page.locator('.hero-tab.inspected')).toHaveText(new RegExp(third.name));

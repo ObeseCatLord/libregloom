@@ -87,7 +87,7 @@ body.play:has(#inspect:not([hidden])) #hud-drawers { right: 74px; }
 #table-panel #seats { position: static; padding: 0; display: flex; flex-direction: column; gap: 6px; background: none; border: 0; box-shadow: none; }
 #table-panel #seats:empty { display: none; }
 #table-panel .host-tools { display: grid; gap: 6px; }
-body.play .zoo-panel { top: var(--edge); right: auto; left: 320px; width: 228px; z-index: 19; }
+body.play .zoo-panel { top: var(--edge); right: auto; left: 320px; width: 228px; z-index: 22; }
 
 /* ---- stats popups beside a figure ---- */
 #prop-pop { right: auto; top: 0; left: 0; width: 290px; max-height: calc(100vh - 220px); z-index: 26; }
@@ -534,7 +534,7 @@ body.dragging-card .card-peek { display: none; }
 .mod-chip.curse { color: #c78ae0; } .mod-chip.bless, .mod-chip.x2 { color: var(--brass-end); } .mod-chip.zero { color: #b8c4d8; }
 .mod-chip .mc-val { font-weight: 700; font-size: 13px; line-height: 1; }
 .mod-chip .mc-roll { color: #f5d366; font-size: 12px; }
-.mod-chip .mc-ic, .mod-chip .gc-ic { display: inline-flex; width: 14px; height: 14px; flex: none; }
+.mod-chip .mc-ic, .mod-chip .gc-ic { display: inline-flex; width: 16px; height: 16px; flex: none; }
 .mod-chip .mc-ic .icon, .mod-chip .mc-ic .ic, .mod-chip .gc-ic .icon, .mod-chip .gc-ic .ic { width: 100%; height: 100%; display: block; }
 .mod-chip .gc-part { display: inline-flex; align-items: center; gap: 1px; } .mod-chip .gc-val { font-size: 11px; color: #e9d9a8; }
 .mod-chip .gc-text { font-size: 10px; } .mod-chip .mc-prose { color: var(--brass-end); }
