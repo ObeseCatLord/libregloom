@@ -83,3 +83,12 @@ heroFixtures.push(turn('hero-commands', 'Character commands', 'Lend a Hand lets 
   open(8, 4),
   [hero('rope', 'Ropewright', 0, [2, 1]), hero('scribe', 'Ember Scribe', 1, [2, 2]), hound(1, [3, 2], { hp: 20 }), hound(2, [6, 3], { hp: 20 })],
   [lend]));
+
+// Tiles (rulebook p. 31): a card that creates an obstacle; the table lights the empty hexes next to the character and places the pick.
+const grasp: Card = { id: 'hero-grasp', name: 'Grasp', initiative: 23,
+  top: { text: 'Move 1.', action: { move: 1 } },
+  bottom: { text: 'Create a 1-hex obstacle tile in an adjacent empty hex.', actions: [{ type: 'custom', value: '', text: 'Create a 1-hex obstacle tile in an adjacent empty hex.' }] } };
+heroFixtures.push(turn('hero-tiles', 'Character tiles', 'Grasp creates an obstacle in an empty hex next to the Ropewright: the table lights the legal hexes (not the hound\'s, not the Scribe\'s), and the click places the obstacle on the board.',
+  open(8, 4),
+  [hero('rope', 'Ropewright', 0, [2, 1]), hero('scribe', 'Ember Scribe', 1, [2, 2]), hound(1, [3, 1], { hp: 20 })],
+  [grasp]));
