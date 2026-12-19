@@ -975,7 +975,7 @@ export function createRules(content: Content) {
       }
       if (entry.kind === 'monster') {
         const card = content.monsterCards.get(s.monsterDecks[entry.classId]?.current ?? -1);
-        for (const e of infuses ? [card?.data?.Infuse ?? []].flat() : []) {
+        for (const e of infuses ? [card?.data?.Infuse ?? [], ...(ran?.infuse ?? [])].flat() : []) {
           const el = String(e).toLowerCase() as Element;
           if (el in s.elements) { s.elements[el] = 2; text += ` ${monsterName(entry.classId)} infuses ${el}.`; }
         }
@@ -1346,6 +1346,24 @@ export function createRules(content: Content) {
           text += summonMonster(st, t, actor, d.classId, d.elite, d.hex);
           break;
         }
+        case 'damage': {
+          need(extra.kind === 'damage' && d.amount === extra.amount && d.targets.length > 0, 'That is not the damage on the card.');
+          for (const id of d.targets) { const f = fig(st, id); if (f?.alive) text += damage(st, f, d.amount, 'card'); }
+          break;
+        }
+        case 'loot': {
+          need(extra.kind === 'loot' && d.range === extra.range, 'That is not the loot on the card.');
+          const taken = st.props.filter(p => !p.gone && p.kind === 'loot' && distance(actor.hex, p.hex) <= d.range);
+          for (const p of taken) p.gone = true;
+          text += ` ${label(st, actor.id)} loots ${taken.length} money token${taken.length === 1 ? '' : 's'}.`;
+          break;
+        }
+        case 'trap': {
+          need(extra.kind === 'trap' && d.damage === extra.damage && distance(actor.hex, d.hex) === 1 && !occupant(st, d.hex) && !blocking(st, d.hex), 'Set the trap in an empty hex next to the figure.');
+          st.props.push({ id: `t${st.props.length}`, kind: 'trap', prefab: 'Trap', hex: d.hex, hexes: [d.hex], room: roomsAt(d.hex)[0] ?? actor.room, rotation: 0, gone: false, open: false, value: d.damage });
+          text += ` ${label(st, actor.id)} sets a ${d.damage}-damage trap at (${d.hex.q}, ${d.hex.r}).`;
+          break;
+        }
       }
       const t2 = next.monsterTurn!;
       if (d.do === 'force' && radial) { const q = t2.queue![0] as Extra & { kind: 'force' }; q.done = [...(q.done ?? []), d.target]; }
@@ -1407,6 +1425,7 @@ export function createRules(content: Content) {
           s.elements[el as Element] = 0; (mt.consumed ??= []).push(el);
           consumedText += ` ${monsterName(classId)} consumes ${el}.`;
         }
+        for (const x of step.call.infuse ?? []) if ((mt.consumed ?? []).includes(x.after) && !(mt.infuse ?? []).includes(x.element)) (mt.infuse ??= []).push(x.element);
         const before = structuredClone(step.call.extras?.before ?? []);
         mt.queue = before; mt.afterQueued = false;
         // A push or a summon changes the board before the figure moves: plan again afterwards, and ask nothing until then.
@@ -2067,7 +2086,7 @@ export function createRules(content: Content) {
           : action.forced && Array.isArray(action.path) ? [...action.path.slice(1).map(hexKey).filter(k => k !== key), key] : [key];
         for (const k of crossed) {
           const trap = s.props.find(p => !p.gone && p.kind === 'trap' && hexKey(p.hex) === k);
-          if (trap && f!.kind !== 'summon' && f!.alive && !(action.forced && f!.flying)) { trap.gone = true; s.event += ` Trap sprung.${damage(s, f!, trapDamage(s), 'trap')}`; }
+          if (trap && f!.kind !== 'summon' && f!.alive && !(action.forced && f!.flying)) { trap.gone = true; s.event += ` Trap sprung.${damage(s, f!, trap.value ?? trapDamage(s), 'trap')}`; }
         }
         s.event += checkResult(s);
         return s;
@@ -2200,7 +2219,7 @@ export function createRules(content: Content) {
         const f = fig(s, action.figure); const p = s.props.find(x => x.id === action.prop);
         need(f && p && !p.gone && p.kind === 'trap', 'No trap there.');
         p!.gone = true;
-        s.event = `Trap sprung on ${label(s, f!.id)}.${damage(s, f!, trapDamage(s), 'trap')}${ruling(seat, action.reason)}${checkResult(s)}`;
+        s.event = `Trap sprung on ${label(s, f!.id)}.${damage(s, f!, p!.value ?? trapDamage(s), 'trap')}${ruling(seat, action.reason)}${checkResult(s)}`;
         return s;
       }
       case 'long-rest': {

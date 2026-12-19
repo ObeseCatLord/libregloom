@@ -71,6 +71,21 @@ export function kindOf(a: MonsterAbility): string {
   return `other (${Object.keys(a).filter(k => !inert.has(k)).slice(0, 3).join('+')})`;
 }
 
+/** An ability that is only a sentence: damage the figure suffers or deals around it, loot, a trap. */
+export function textExtra(raw: string): Extra | null {
+  const t = raw.trim().replace(/\.$/, '');
+  let m: RegExpMatchArray | null;
+  if ((m = t.match(/^Suffer (\d+) damage$/i)) || (m = t.match(/^Deal (\d+) damage, Self$/i))) return { kind: 'damage', amount: Number(m[1]), who: 'self' };
+  if ((m = t.match(/^All adjacent allies and enemies suffer (\d+) damage$/i))) return { kind: 'damage', amount: Number(m[1]), who: 'adjacent' };
+  if ((m = t.match(/^Loot (\d+)$/i))) return { kind: 'loot', range: Number(m[1]) };
+  if ((m = t.match(/^Create one (\d+) damage trap in an adjacent empty hex closest to an enemy$/i))) return { kind: 'trap', damage: Number(m[1]) };
+  return null;
+}
+const infuseText = (a: MonsterAbility): string | null => {
+  const m = typeof a.Text === 'string' ? a.Text.trim().match(/^Infuse (fire|ice|air|earth|light|dark)$/i) : null;
+  return m ? m[1].toLowerCase() : null;
+};
+
 /** What a consumed element adds. `forcePush` and `forcePull` go to a standalone push the card has, the others to its attack. */
 type Bonus = { attack: number; range: number; target: number; push: number; pull: number; pierce: number; conditions: string[]; heal: number; forcePush: number; forcePull: number };
 const noBonus = (): Bonus => ({ attack: 0, range: 0, target: 0, push: 0, pull: 0, pierce: 0, conditions: [], heal: 0, forcePush: 0, forcePull: 0 });
@@ -145,6 +160,10 @@ export function readParts(card: MonsterCard, st: Stats, flying: boolean, ctx: Re
     const keys = Object.keys(a).filter(k => !inert.has(k));
     const kind = kindOf(a);
     const fail = () => { lines.push(line(name, a)); return { kind, auto: false }; };
+    if (keys.length === 1 && keys[0] === 'Text' && typeof a.Text === 'string') {
+      const e = textExtra(a.Text);
+      if (e) { extras.push({ idx, extra: e, when: 'any' }); return { kind: e.kind, auto: true }; }
+    }
     if (a.TextOnly || (typeof a.MultiPassAttack === 'boolean' && a.MultiPassAttack) || a.ConditionalOverrides !== undefined || a.SubAbilities !== undefined || a.Targeting !== undefined) return fail();
     if (num(a.Move) !== undefined) {
       if (keys.some(k => !moveKeys.has(k)) || move !== null) return fail();
@@ -210,10 +229,23 @@ export function readParts(card: MonsterCard, st: Stats, flying: boolean, ctx: Re
   // ---- consumes: a bonus to the card's own actions, or an ability that only an element allows ----
   const bonus = noBonus();
   const lateExtras: Extra[] = [];
+  const wildInfused: { after: string; element: string }[] = [];
   for (const [, c] of Object.entries(data?.Consumes ?? {})) {
     const els = [c.Elements ?? ''].flat().map(e => String(e).toLowerCase());
     const label = `Consume ${els.join(', ')}`;
     const element = els.length === 1 && elementList.includes(els[0]) ? els[0] : null;
+    // "Consume any element: infuse ice": the group consumes whichever element is ready (the strongest first) and infuses the one named after its turn.
+    const wildInfuse = els.length === 1 && els[0] === 'wild' ? Object.values(c.Abilities ?? {}).map(infuseText) : [];
+    if (wildInfuse.length && wildInfuse.every(Boolean) && !Object.keys((c as { AbilityOverrides?: object }).AbilityOverrides ?? {}).length) {
+      items.push({ kind: 'consume wild', auto: true, line: label, part: 'consume' });
+      const ready = elementList.filter(e => ctx.elementReady(e));
+      if (ready.length) {
+        const pick = ready.find(e => ctx.consumed.includes(e)) ?? ready[0];
+        if (!ctx.consumed.includes(pick) && !consumed.includes(pick)) consumed.push(pick);
+        wildInfused.push(...wildInfuse.map(e => ({ after: pick, element: e as string })));
+      }
+      continue;
+    }
     const mine = noBonus(); const inner: Extra[] = []; let ok = Boolean(element); let any = false;
     const overrides = (c as { AbilityOverrides?: Record<string, Record<string, unknown>> }).AbilityOverrides;
     for (const [n, o] of Object.entries(overrides ?? {})) {
@@ -235,8 +267,10 @@ export function readParts(card: MonsterCard, st: Stats, flying: boolean, ctx: Re
       if (a.Add === true && keys.length === 1 && num(a[keys[0]]) !== undefined && ['Attack', 'Range', 'Target', 'Push', 'Pull', 'Pierce'].includes(keys[0])) {
         const k = keys[0].toLowerCase() as 'attack' | 'range' | 'target' | 'push' | 'pull' | 'pierce';
         mine[k] += num(a[keys[0]])!;
+      } else if (!a.Add && (num(a.Push) !== undefined || num(a.Pull) !== undefined) && attack && a.Range === undefined && keys.every(k => k === 'Push' || k === 'Pull' || k === 'Filter') && filtersOf(a).join() === 'enemy') {
+        mine.push += num(a.Push) ?? 0; mine.pull += num(a.Pull) ?? 0;
       } else if (!a.Add && typeof a.Heal === 'number' && a.Filter === 'Self' && keys.every(k => healKeys.has(k))) mine.heal += a.Heal;
-      else if (!a.Add && conditionOf(a) && !positiveConditions.includes(conditionOf(a)!) && keys.filter(k => !scopeKeys.has(k) && k !== 'Text' && !conditionKeys.includes(k.toLowerCase())).length === 0 && (a.Text === undefined || targetsAll.test(String(a.Text)) || /^Enemies Range/.test(String(a.Text)))) mine.conditions.push(conditionOf(a)!);
+      else if (!a.Add && conditionOf(a) && !positiveConditions.includes(conditionOf(a)!) && !(a.Range !== undefined && a.Target !== undefined && !attack) && keys.filter(k => !scopeKeys.has(k) && k !== 'Text' && !conditionKeys.includes(k.toLowerCase())).length === 0 && (a.Text === undefined || targetsAll.test(String(a.Text)) || /^Enemies Range/.test(String(a.Text)))) mine.conditions.push(conditionOf(a)!);
       else {
         // An ability only the element gives: the same kinds a card shows on its own.
         const before = lines.length; const start = extras.length;
@@ -312,7 +346,7 @@ export function readParts(card: MonsterCard, st: Stats, flying: boolean, ctx: Re
   return {
     call: {
       move: move ?? 0, ...(heal ? { heal } : {}), mode, flying, attack: atk, text,
-      ...(ordered.before.length || ordered.after.length ? { extras: ordered } : {}), ...(consumed.length ? { consume: consumed } : {}),
+      ...(ordered.before.length || ordered.after.length ? { extras: ordered } : {}), ...(consumed.length ? { consume: consumed } : {}), ...(wildInfused.length ? { infuse: wildInfused } : {}),
     },
     manual: [], items: items2,
   };
@@ -326,5 +360,8 @@ export function describe(e: Extra): string {
     case 'condition': return `${e.condition} ${e.who === 'self' ? 'self' : `${e.who} within ${e.range}`}`;
     case 'defence': return `${[e.shield ? `shield ${e.shield}` : '', e.retaliate ? `retaliate ${e.retaliate}` : ''].filter(Boolean).join(' ')} allies within ${e.range}`;
     case 'summon': return `summon ${e.elite ? 'elite ' : ''}${e.classId}`;
+    case 'damage': return e.who === 'self' ? `suffer ${e.amount} damage` : `${e.amount} damage to all adjacent`;
+    case 'loot': return `loot ${e.range}`;
+    case 'trap': return `${e.damage}-damage trap`;
   }
 }

@@ -24,6 +24,8 @@ export type MonsterCall = {
   extras?: { before: Extra[]; after: Extra[] };
   /** Elements to consume when this figure starts the group's turn (they are strong or waning). */
   consume?: string[];
+  /** Elements infused when the group's turn ends, if the element named was consumed ("consume any element: infuse ice"). */
+  infuse?: { after: string; element: string }[];
   /** A short line for the log: "Move 3, Attack 2 range 3". */
   text: string;
 };
@@ -43,7 +45,13 @@ export type Extra =
   /** Shield and retaliate for allies within range (and the figure itself when `self`). */
   | { kind: 'defence'; shield: number; retaliate: number; range: number; self: boolean }
   /** Summon a monster of a class next to the figure. */
-  | { kind: 'summon'; classId: string; elite: boolean };
+  | { kind: 'summon'; classId: string; elite: boolean }
+  /** Damage the figure suffers itself, or that every figure next to it (either side) suffers; shields do not help. */
+  | { kind: 'damage'; amount: number; who: 'self' | 'adjacent' }
+  /** Loot: removes the money tokens within range. */
+  | { kind: 'loot'; range: number }
+  /** A trap of the given damage in an empty hex next to the figure, the one closest to an enemy. */
+  | { kind: 'trap'; damage: number };
 
 /** What an extra comes to on the board right now, worked out by the driver; the table applies it, or asks the players when the rules leave a tie. */
 export type Direct =
@@ -52,6 +60,9 @@ export type Direct =
   | { do: 'defence'; shield: number; retaliate: number; targets: string[] }
   | { do: 'force'; how: 'push' | 'pull'; amount: number; target: string; path: Hex[] }
   | { do: 'summon'; classId: string; elite: boolean; hex: Hex }
+  | { do: 'damage'; amount: number; targets: string[] }
+  | { do: 'loot'; range: number }
+  | { do: 'trap'; damage: number; hex: Hex }
   | { do: 'skip'; why: string };
 export type Outcome = Direct | { do: 'pick'; what: string; options: (PendingOption & { then: Direct })[] };
 
@@ -82,6 +93,8 @@ export interface MonsterTurn {
   choice?: { what: string; extra: string; options: (PendingOption & { then: Direct })[] };
   /** Elements this group consumed at the start of its turn, which every figure of the group benefits from. */
   consumed?: string[];
+  /** Elements this group infuses when its turn ends, beyond those printed on the card. */
+  infuse?: string[];
   /** Whether any figure of the group has performed an ability (the group's elements are infused only then). */
   acted?: boolean;
 }

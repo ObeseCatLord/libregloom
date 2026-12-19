@@ -84,6 +84,31 @@ export function planExtra(content: Content, rules: AiRuleSetId, s: PlayState, ac
         options: longest.map(r => { const end = r.path.at(-1)!; return { value: hexKey(end), label: `(${end.q}, ${end.r})${r.notes.length ? `, ${r.notes.join(', ')}` : ''}`, hex: end, ids: [], then: goes(r.path) }; }),
       };
     }
+    case 'damage': {
+      // Not a targeted ability: performed even with no enemy in range (GH2E FAQ, monster infusions and consumptions).
+      if (e.who === 'self') return { do: 'damage', amount: e.amount, targets: [actor.id] };
+      const near = live.filter(f => f.id !== actor.id && distance(actor.hex, f.hex) === 1);
+      return near.length ? { do: 'damage', amount: e.amount, targets: near.sort(byId).map(f => f.id) } : { do: 'skip', why: 'nobody is adjacent' };
+    }
+    case 'loot': {
+      const coins = s.props.filter(p => !p.gone && p.kind === 'loot' && distance(actor.hex, p.hex) <= e.range);
+      return coins.length ? { do: 'loot', range: e.range } : { do: 'skip', why: 'no money token within range' };
+    }
+    case 'trap': {
+      const tiles = tileMap(board);
+      const open = neighbors.map(d => ({ q: actor.hex.q + d.q, r: actor.hex.r + d.r })).filter(h => {
+        const t = tiles.get(hexKey(h));
+        return t && (board.revealed.includes(t.room) || t.door === 'open') && !t.terrain && t.door !== 'closed' && !live.some(f => hexKey(f.hex) === hexKey(h))
+          && !s.props.some(p => !p.gone && p.hexes.some(x => hexKey(x) === hexKey(h)) && p.kind !== 'loot');
+      });
+      if (!open.length) return { do: 'skip', why: 'no empty hex next to it' };
+      const close = (h: Hex) => (foes.length ? Math.min(...foes.map(f => distance(h, f.hex))) : 0);
+      const best = Math.min(...open.map(close));
+      const tied = open.filter(h => close(h) === best).sort((a, b) => hexKey(a).localeCompare(hexKey(b)));
+      const then = (hex: Hex): Direct => ({ do: 'trap', damage: e.damage, hex });
+      if (tied.length === 1) return then(tied[0]);
+      return { do: 'pick', what: 'where the trap is set', options: tied.map(h => ({ value: hexKey(h), label: `(${h.q}, ${h.r}), ${best} from an enemy`, hex: h, then: then(h) })) };
+    }
     case 'summon': {
       const tiles = tileMap(board);
       const open = neighbors.map(d => ({ q: actor.hex.q + d.q, r: actor.hex.r + d.r })).filter(h => {
