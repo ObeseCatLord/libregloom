@@ -344,13 +344,13 @@ Playing a card half applies what it does to the character: shield and
 retaliate on self (for the round, or while a persistent card stays
 active), heals and positive conditions on self, bless, Loot X (every token
 and treasure within range of where the character ends the turn), and
-element consumption with its bonuses (untick **consume elements** to keep
-them). Effects inside a card's prose ("If an enemy has died this round,
+element consumption with its bonuses (the decision bar asks whether to consume
+before the half is played; consuming is optional). Effects inside a card's prose ("If an enemy has died this round,
 perform: Heal 1") and in identity forms or boxes stay with the players. A
 half that already took effect cannot be taken back; restore an earlier
 revision from the log instead. Its attack opens in the
 resolver with value, range, target, pierce, conditions and curse filled in.
-Persistent lost halves stay active before going to the lost pile. Items
+Persistent lost halves stay active before going to the lost pile. Cards are chosen by dragging them into the primary and secondary zones (a click fills the first empty zone), the hand and the discard and lost piles reorder by dragging, and a short or long rest asks to confirm first. Items
 ride along from the party: use them (use circles are counted), they become
 spent or consumed by their type, a long rest refreshes spent items, impair
 blocks them, and items with -1 icons add -1 cards to the deck.

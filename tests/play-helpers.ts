@@ -50,6 +50,9 @@ export async function openTable(context: BrowserContext, page: Page, scenario: s
 export async function step(page: Page, control: ReturnType<Page['getByRole']>) {
   const before = (await viewOf(page))!.revision;
   await control.click();
+  // A half that could consume an element asks first; the old unchecked box meant "do not consume".
+  const skip = page.getByRole('button', { name: 'Play without consuming' });
+  if (await skip.isVisible().catch(() => false)) await skip.click();
   await expect.poll(async () => (await viewOf(page))!.revision).toBeGreaterThan(before);
 }
 
@@ -77,7 +80,7 @@ export async function chooseCards(seats: Seat[], shot?: string) {
     const me = v.heroes.find(h => h.seat === s.seat)!;
     if (me.exhausted) continue;
     const hand = me.hand!;
-    if (hand.length < 2) { await s.page.getByRole('button', { name: 'Long rest' }).click(); continue; }
+    if (hand.length < 2) { await s.page.getByRole('button', { name: 'Long rest' }).click(); await s.page.getByRole('button', { name: 'Confirm long rest' }).click(); continue; }
     await s.page.getByRole('button', { name: `Select ${hand[0].name}` }).click();
     await expect(s.page.getByRole('button', { name: `Select ${hand[0].name}` })).toHaveAttribute('aria-pressed', 'true');
     await s.page.getByRole('button', { name: `Select ${hand[1].name}` }).click();
