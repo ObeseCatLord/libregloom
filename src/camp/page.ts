@@ -7,6 +7,7 @@ import { seedFromImport, type CampaignJournal } from '../campaign/state';
 import { browserFetch, loadContent } from '../play/content';
 import { importBase } from '../edition';
 import type { Mark } from '../feedback/store';
+import { guestAssets, hostAssets } from '../assets/session';
 import { type OpenSeat, hostSession, isOnline, joinSession, parseInvite, roomOf, seatInvite, spectatorInvite, type Render, type SessionInfo } from '../play/net';
 import { createRules, type Action, type Journal, type PlayState, type PlayView } from '../play/rules';
 import { bundledJournal, bundledReopen, bundledRules, bundledTable } from './bundled';
@@ -179,6 +180,7 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
     onHostIdentity: id => { identity = id; hooks.identity(id); ui.paint(); },
     onMark: (seat, mark) => hooks.mark?.(seat, mark),
     onPresence: away => hooks.presence(away),
+    ...hostAssets(),
   });
   camp.attach(net);
   // A table that opens on the page: the page learns how to send it commands.
@@ -210,6 +212,7 @@ export async function joinCamp(invite: string, hooks: PageHooks) {
   };
   const ui = createCamp(io);
   let atTable = false;
+  const assets = guestAssets();
   guest = joinSession<Action, PlayView, CampView>(invite, {
     name,
     render: (v, message, ended) => { hooks.render(v, message, ended); if (v) { atTable = true; ui.phase('table', { result: v.result, title: v.title }); } },
@@ -223,7 +226,9 @@ export async function joinCamp(invite: string, hooks: PageHooks) {
     // The host gave this spectator a seat (or took it back): the address follows, so a reload comes back to where they are.
     onSeated: (seat, next) => { if (next) { if (seat >= 0) localStorage.setItem(nameKey(room, seat), name); location.replace(`${location.pathname}${location.search}#seat=${next}&camp=1`); } },
     onMarkAck: id => hooks.markAck?.(id),
+    ...assets.options,
   });
+  assets.attach(guest);
   hooks.guest(guest);
   hooks.back(() => io.send({ type: 'return' }));
   ui.phase('camp');

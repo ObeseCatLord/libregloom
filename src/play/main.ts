@@ -4,6 +4,7 @@
 import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
 import { ago } from './clock';
+import { guestAssets, hostAssets } from '../assets/session';
 import { heartbeat, joinSession, LOST, hostTable, isOnline, playKey, roomOf, seatInvite, spectatorInvite, SPECTATOR, tableCode, type OpenSeat } from './net';
 import { readScenarioFile, scenarioFile, scenarioFileName } from './scenario-file';
 import { leaveButton, peoplePanel, watchBanner, type PeopleInfo, type PeopleIO } from '../camp/people';
@@ -534,6 +535,7 @@ async function bootHost(code: string) {
       seatHeld: seat => Boolean(hosted?.history.at(-1)?.heroes.some(x => x.seat === seat)),
       onSpectators: info => { peopleInfo = info; peopleIO = peopleFor(code, table); if (view) showSeats(view); },
       onMark: (seat, mark) => feedback().receive(seat, mark),
+      ...hostAssets(),
     });
   commitSubmit = action => { table.submit(action); };
   submit = gmGate(action => { table.submit(action); });
@@ -553,10 +555,12 @@ function bootGuest(invite: string) {
         name = localStorage.getItem(key) ?? '';
         if (!name && parsed.seat === SPECTATOR) { name = await askName({ title: 'Watch the table', button: 'Watch', note: 'Your friends see this name. You can sit in an open seat once you are in.' }); localStorage.setItem(key, name); }
       }
-      const guest = joinSession<Action, PlayView>(invite, { render, name, onMarkAck: id => feedback().ack(id),
+      const assets = guestAssets();
+      const guest = joinSession<Action, PlayView>(invite, { render, name, onMarkAck: id => feedback().ack(id), ...assets.options,
         onSeated: (seat, next) => { if (next) location.replace(`${location.pathname}${location.search}#seat=${next}`); void seat; },
         onSeats: info => guestSeats(info.seat, info.openSeats, guest) });
       guestLink = guest;
+      assets.attach(guest);
       guestSeats(guest.seat, [], guest);
       submit = action => { if (guest.spectating()) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else { feedback().action(action); if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
       $('#message').textContent = 'Connecting to the host…';

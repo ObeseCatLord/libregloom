@@ -1,6 +1,7 @@
 // Bench states over a private import. The states are only names (an edition, a scenario number, class ids): the
 // table is built from the import this machine serves, at the moment the state opens. Where there is no import the
 // state opens the lobby's "No private import" page instead, so nothing here carries game data.
+import { assetFetch } from '../assets/fetch';
 import { buildRules, fetchImport, type CampaignRules } from '../campaign/data';
 import { importedJournal, seatMembers } from '../camp/table';
 import { newCampaignKind, recruitParty } from '../camp/new-campaign';
@@ -28,7 +29,7 @@ export const privateStates: (BenchTable | BenchSession)[] = [
 
 /** Whether this machine serves an import of the edition. */
 export async function hasImport(edition: string): Promise<boolean> {
-  try { return (await fetch(`${importBase(edition)}manifest.json`)).ok; } catch { return false; }
+  try { return (await assetFetch(`${importBase(edition)}manifest.json`)).ok; } catch { return false; }
 }
 
 /** The journal of an import source, or null when there is no import to build it from. */
