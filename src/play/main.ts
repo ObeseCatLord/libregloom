@@ -1560,7 +1560,7 @@ function attackSection(v: PlayView, f: FigureView): HTMLElement | null {
     h('div', { className: 'atk-pair' }, h('label', {}, 'Attacker', attackerSel), h('label', {}, 'Target', targetSel)),
     h('div', { className: 'row' }, h('label', {}, 'Atk', value), h('label', {}, 'Pierce', pierce), mode),
     isHost && ui.gm ? h('div', { className: 'atk-force' }, h('div', { className: 'section-micro-label', textContent: 'GM: the modifier card drawn' }), h('div', { className: 'row' }, ...picks)) : null,
-    deck ? h('p', { className: 'help atk-deck', data: { deck: deck.key }, tabIndex: 0, textContent: `Draws from ${deck.title.toLowerCase()}: ${deck.deck.draw} of ${deck.deck.draw + deck.deck.discard.length} left (hover for the cards)` }) : null,
+    deck ? h('p', { className: 'help atk-deck', data: { deck: deck.key }, tabIndex: 0, textContent: `Draws from ${deck.title.replace(/^Monster/, "the monsters'")}: ${deck.deck.draw} of ${deck.deck.draw + deck.deck.discard.length} left (hover for the cards)` }) : null,
     h('button', { type: 'submit', className: 'primary atk-go', textContent: `Attack ${target.label}`, title: `${attacker.label} attacks ${target.label}` }),
     h('details', { className: 'attack-extra', open: ui.atkExtra, ontoggle: (e: Event) => { ui.atkExtra = (e.target as HTMLDetailsElement).open; } } as Partial<HTMLDetailsElement>, h('summary', { textContent: `Also inflicts${ui.attack.conditions.size || ui.attack.curse ? ` (${ui.attack.conditions.size + Number(ui.attack.curse)})` : ''}` }),
       h('div', { className: 'attack-conds' }, ...conditionNames.map(c => h('label', { className: 'check' },
