@@ -174,9 +174,11 @@ export function readParts(card: MonsterCard, st: Stats, flying: boolean, ctx: Re
     }
     if (num(a.Attack) !== undefined) {
       const filter = a.Filter ?? 'Enemy';
+      // "Enemy One All" (Secretariat's special target): every target of the attack is the one focus, so it is hit once for each.
+      const sameTarget = typeof a.Text === 'string' && /^Enemy One All$/i.test(a.Text.trim());
       const adjacentText = typeof a.Text === 'string' && targetsAll.test(a.Text);
       const known = [...names(a.Conditions), ...names(a.Condition)];
-      if (keys.some(k => !attackKeys.has(k)) || filter !== 'Enemy' || attack || (a.Text !== undefined && !adjacentText) || known.some(c => c !== 'curse' && !(conditionNames as readonly string[]).includes(c))) return fail();
+      if (keys.some(k => !attackKeys.has(k)) || filter !== 'Enemy' || (a.Text !== undefined && !adjacentText && !sameTarget) || known.some(c => c !== 'curse' && !(conditionNames as readonly string[]).includes(c))) return fail();
       const value = Math.max(0, a.AttackIsBase ? num(a.Attack)! : st.attack + num(a.Attack)!);
       const delta = num(a.Range);
       let range = a.RangeIsBase ? delta ?? 0 : delta === undefined ? st.range : st.range > 0 ? st.range + delta : 0;
@@ -187,7 +189,20 @@ export function readParts(card: MonsterCard, st: Stats, flying: boolean, ctx: Re
       if (adjacentText) { if (range) return fail(); targets = 'all'; }
       const conditions = [...new Set([...names(st.conditions), ...known.filter(c => c !== 'curse')])];
       if (conditions.some(c => !(conditionNames as readonly string[]).includes(c))) return fail();
+      if (attack) {
+        // A second attack ability: made on the same focus, from the same spot, so it must share the first one's reach and targets.
+        const first = attack as NonNullable<MonsterCall['attack']>;
+        if (a.AreaEffect !== undefined || t !== undefined || adjacentText || sameTarget || first.aoe || first.repeat || range !== first.range) return fail();
+        const conditions2 = [...new Set([...names(st.conditions), ...known.filter(c => c !== 'curse')])];
+        if (conditions2.some(c => !(conditionNames as readonly string[]).includes(c))) return fail();
+        (first.then ??= []).push({ value, pierce: st.pierce + (num(a.Pierce) ?? 0), conditions: conditions2, curse: known.includes('curse') || names(st.conditions).includes('curse'),
+          ...(num(a.Push) ? { push: num(a.Push) } : {}), ...(num(a.Pull) ? { pull: num(a.Pull) } : {}) });
+        order += 'A'; maIdx.push(idx);
+        return { kind, auto: true };
+      }
       let aoe: AreaPattern | undefined;
+      let repeat = 0;
+      if (sameTarget) { if (a.AreaEffect !== undefined || adjacentText) return fail(); repeat = typeof targets === 'number' ? targets : 1; targets = 1; }
       if (a.AreaEffect !== undefined) {
         const parsed = parseArea(a.AreaEffect);
         // A pattern with the attacker's hex is centred on the attacker, whatever range the monster has; one without is placed within range.
@@ -199,7 +214,7 @@ export function readParts(card: MonsterCard, st: Stats, flying: boolean, ctx: Re
       const push = num(a.Push) ?? 0; const pull = num(a.Pull) ?? 0;
       attack = {
         value, range, targets, pierce: st.pierce + (num(a.Pierce) ?? 0), conditions, curse: known.includes('curse') || names(st.conditions).includes('curse'),
-        ...(aoe ? { aoe } : {}), ...(push ? { push } : {}), ...(pull ? { pull } : {}),
+        ...(aoe ? { aoe } : {}), ...(push ? { push } : {}), ...(pull ? { pull } : {}), ...(repeat > 1 ? { repeat } : {}),
       };
       order += 'A'; maIdx.push(idx);
       return { kind, auto: true };
@@ -312,7 +327,8 @@ export function readParts(card: MonsterCard, st: Stats, flying: boolean, ctx: Re
     else {
       a.value = Math.max(0, a.value + bonus.attack);
       if (bonus.range) { a.range = Math.max(0, (a.range || 1) + bonus.range); if (a.range === 1) a.range = 0; }
-      if (bonus.target && a.targets !== 'all') a.targets += bonus.target;
+      if (bonus.target && a.repeat) a.repeat += bonus.target;
+      else if (bonus.target && a.targets !== 'all') a.targets += bonus.target;
       a.pierce += bonus.pierce;
       a.conditions = [...new Set([...a.conditions, ...bonus.conditions.filter(c => (conditionNames as readonly string[]).includes(c))])];
       if (bonus.conditions.includes('curse')) a.curse = true;
@@ -340,7 +356,7 @@ export function readParts(card: MonsterCard, st: Stats, flying: boolean, ctx: Re
   const text = [
     heal ? `Heal ${heal}` : '',
     move ? `Move ${move}${mode === 'walk' ? '' : ` (${mode})`}` : '',
-    atk ? `Attack ${atk.value}${atk.range ? `, range ${atk.range}` : ''}${atk.targets !== 1 ? `, target ${atk.targets}` : ''}${atk.aoe ? ', area' : ''}${atk.pierce ? `, pierce ${atk.pierce}` : ''}${atk.conditions.length ? `, ${atk.conditions.join(' ')}` : ''}${atk.curse ? ', curse' : ''}${atk.push ? `, push ${atk.push}` : ''}${atk.pull ? `, pull ${atk.pull}` : ''}` : '',
+    atk ? `Attack ${atk.value}${atk.range ? `, range ${atk.range}` : ''}${atk.targets !== 1 ? `, target ${atk.targets}` : ''}${atk.repeat ? `, ${atk.repeat} times on one enemy` : ''}${atk.then?.length ? `, then ${atk.then.map(x => `attack ${x.value}${x.pierce ? ` pierce ${x.pierce}` : ''}`).join(', then ')}` : ''}${atk.aoe ? ', area' : ''}${atk.pierce ? `, pierce ${atk.pierce}` : ''}${atk.conditions.length ? `, ${atk.conditions.join(' ')}` : ''}${atk.curse ? ', curse' : ''}${atk.push ? `, push ${atk.push}` : ''}${atk.pull ? `, pull ${atk.pull}` : ''}` : '',
     ...[...ordered.before, ...ordered.after].map(describe),
   ].filter(Boolean).join(', ');
   return {

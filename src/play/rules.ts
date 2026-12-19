@@ -1537,17 +1537,35 @@ export function createRules(content: Content) {
         const weak = a.conditions.includes('muddle') || rangedAdjacent;
         const mode = strong && weak ? 'normal' : strong ? 'advantage' : weak ? 'disadvantage' : undefined;
         const conditions = atk.conditions.filter(c => (conditionNames as readonly string[]).includes(c)) as Condition[];
-        const next = act(s, 0, { type: 'attack', attacker: a.id, target: target!.id, value: atk.value, pierce: atk.pierce, conditions, curse: atk.curse, ...(mode ? { mode } : {}) });
+        // Every attack the card lists is made on this one target, one after the other (rulebook p. 40): the first, again for each of a "one enemy, all targets" attack, then the card's further attacks.
+        const rounds: { value: number; pierce: number; conditions: Condition[]; curse: boolean; push?: number; pull?: number }[] = [
+          ...Array.from({ length: atk.repeat ?? 1 }, () => ({ value: atk.value, pierce: atk.pierce, conditions, curse: atk.curse, push: atk.push, pull: atk.pull })),
+          ...(atk.then ?? []).map(x => ({ value: x.value, pierce: x.pierce, conditions: x.conditions.filter(c => (conditionNames as readonly string[]).includes(c)) as Condition[], curse: x.curse, push: x.push, pull: x.pull })),
+        ];
+        let next = s;
+        let dropped = 0;
+        const log: string[] = [];
+        const forces: Extra[] = [];
+        for (const [i, r] of rounds.entries()) {
+          const live = fig(next, target!.id); const me = fig(next, a.id);
+          // A focus that fell leaves the rest of the card's attacks to the focus rules (a new focus): they are not made here.
+          if (!live?.alive || !me?.alive) { dropped = rounds.length - i; break; }
+          next = act(next, 0, { type: 'attack', attacker: a.id, target: target!.id, value: r.value, pierce: r.pierce, conditions: r.conditions, curse: r.curse, ...(mode ? { mode } : {}) });
+          log.push(next.event ?? '');
+          const hit = fig(next, target!.id);
+          if (hit?.alive && fig(next, a.id)?.alive) {
+            // Forced movement on the card's attack happens to each target it hit, before the next attack.
+            if (r.push) forces.push({ kind: 'force', how: 'push', amount: r.push, target: hit.id });
+            if (r.pull) forces.push({ kind: 'force', how: 'pull', amount: r.pull, target: hit.id });
+          }
+        }
+        next.event = log.join(' ');
         const t = next.monsterTurn!;
         (t.attacked ??= []).push(target!.id);
         t.acted = true;
-        // Forced movement on the card's attack happens to each target it hit, before the next attack.
-        const hit = fig(next, target!.id);
-        if (hit?.alive && fig(next, a.id)?.alive) {
-          const forces: Extra[] = [...(atk.push ? [{ kind: 'force' as const, how: 'push' as const, amount: atk.push, target: hit.id }] : []), ...(atk.pull ? [{ kind: 'force' as const, how: 'pull' as const, amount: atk.pull, target: hit.id }] : [])];
-          if (forces.length) t.queue = [...forces, ...(t.queue ?? [])];
-        }
+        if (forces.length) t.queue = [...forces, ...(t.queue ?? [])];
         next.event += settle(next, t);
+        if (dropped) next.event += ` ${dropped} more attack${dropped === 1 ? '' : 's'} on the card went unmade: the focus fell.`;
         return next;
       }
       case 'manual': {

@@ -19,6 +19,8 @@ export type MonsterCall = {
     value: number; range: number; targets: number | 'all'; pierce: number; conditions: string[]; curse: boolean;
     /** An area attack's pattern. */ aoe?: AreaPattern;
     /** Forced movement on each target the attack hits (the card's own plus any consumed element's), after the hit. */ push?: number; pull?: number;
+    /** "One enemy, all targets": the figure's targets are all the same enemy, so it attacks that enemy this many times in a row (rulebook p. 40: a monster may make all its attacks on one focus). */ repeat?: number;
+    /** More attack abilities on the card (all performed on the same focus, after this one). */ then?: { value: number; pierce: number; conditions: string[]; curse: boolean; push?: number; pull?: number }[];
   } | null;
   /** What else the card does, in card order: before the figure moves and attacks, and after. */
   extras?: { before: Extra[]; after: Extra[] };

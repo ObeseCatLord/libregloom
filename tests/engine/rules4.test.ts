@@ -12,7 +12,12 @@ import { boardOf } from '../../src/engine/geometry';
 import { coversBorder, destroyHexes, wallAdjacent } from '../../src/engine/tiles';
 import type { TileAct } from '../../src/engine/text-rules';
 import type { GAction } from '../../src/import/ghs';
-import { cardId, offer, onHeroTurn, table } from './helpers';
+import { cardId, offer, onHeroTurn, onMonsterTurn, table } from './helpers';
+import { runMonsters } from '../../src/engine/monster-turn';
+import { readParts } from '../../src/engine/card-read';
+import { Labels, readMonsterCard } from '../../src/import/ghs';
+import type { MonsterCard } from '../../src/play/content';
+import { monsterStats } from '../../src/play/text';
 
 const say = (text: string, ...subs: GAction[]): GAction => ({ type: 'custom', value: '', text, ...(subs.length ? { subActions: subs } : {}) });
 const melee = (n: number, ...subs: GAction[]): GAction => ({ type: 'attack', value: n, subActions: subs });
@@ -153,4 +158,83 @@ test('an element widens a melee attack on all adjacent enemies to all enemies up
   assert.equal(who(t).xp, xp + 1, 'the element earns its experience');
 });
 
-void ({} as HeroAct);
+
+// ---- Monster cards of scenarios 1-2 that were left by hand ----------------------------------------------------------
+
+type McCard = NonNullable<NonNullable<Fixture['ai']>['card']>;
+const mfig = (id: string, kind: 'hero' | 'monster', at: [number, number], extra: Record<string, unknown> = {}) =>
+  ({ id, name: id.replace(/-/g, ' '), kind, at, hp: 10, ...(kind === 'monster' ? { group: 'Pack', initiative: 40 } : { seat: 0 }), ...extra }) as Fixture['figures'][number];
+const grid = (cols: number, rows: number) => Array.from({ length: rows }, () => Array(cols).fill('.').join(' '));
+const withCard = (id: string, map: string[], figures: Fixture['figures'], card: McCard): Fixture =>
+  ({ schema: 1, id: `test/${id}`, title: id, category: 'Test', look: id, map, figures, ai: { figure: 'pack-1', action: {}, card } });
+const runAll = (t: T) => runMonsters(t.content, t.rules, t.state, a => t.act(a));
+const playOut = (t: T) => {
+  for (let guard = 0; guard < 60; guard++) {
+    runAll(t);
+    const pending = t.rules.view(t.history, 0).monsters.turn?.pending;
+    if (!pending) return;
+    t.act({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: pending.options[0].value } });
+  }
+  throw Error('the turn did not finish');
+};
+const mlog = (t: T) => t.rules.view(t.history, 0).log.map(l => l.text);
+const stats = (t: T, target = 1) => ({ ...monsterStats(t.content.monsters.get('pack')!, 1, 1), target });
+const ctx = { elementReady: () => false, consumed: [] as string[], players: 1, resolveClass: () => null };
+const readCard = (t: T, abilities: Record<string, Record<string, unknown>>, target = 1) =>
+  readParts({ id: 1, file: 'x', initiative: 1, shuffle: false, data: { Abilities: abilities } } as MonsterCard, stats(t, target), false, ctx);
+
+test('importer: an attack and its area written side by side in a concatenation become one area attack', () => {
+  const doc = { actions: [{ type: 'move', value: 0, valueType: 'plus' }, { type: 'concatenation', value: ':2', subActions: [{ type: 'attack', value: 1, valueType: 'minus' }, { type: 'area', value: '(0,1,active)|(1,0,target)|(1,1,target)|(2,0,target)' }] }] };
+  const card = readMonsterCard(doc, 1, 'pack', new Labels({}));
+  const abilities = Object.values(card.data.Abilities) as Record<string, unknown>[];
+  assert.equal(abilities.length, 2, 'a move and one attack, not a text line besides');
+  assert.equal(abilities[1].Attack, -1);
+  assert.equal(abilities[1].AreaEffect, '(0,1,active)|(1,0,target)|(1,1,target)|(2,0,target)');
+  assert.equal(abilities[1].Text, undefined);
+});
+
+test('a monster card with two attack abilities: both are made on the focus, one after the other, the second with its own pierce', () => {
+  const t0 = onMonsterTurn(table(withCard('two', grid(6, 3), [mfig('rope', 'hero', [3, 1], { hp: 30 }), mfig('pack-1', 'monster', [2, 1], { move: 2, attack: 2 })],
+    { Abilities: { A: { Attack: -1 }, B: { Attack: -1, Pierce: 2 } } })), 'pack');
+  const read = readCard(t0, { A: { Attack: -1 }, B: { Attack: -1, Pierce: 2 } });
+  assert.ok(read.call, 'the card runs by itself');
+  assert.deepEqual(read.call!.attack!.then?.map(x => [x.value, x.pierce]), [[1, 2]]);
+  assert.ok(read.items.every(i => i.auto));
+  const t = rig(t0);
+  const hp = t.fig('rope').hp;
+  playOut(t);
+  const text = mlog(t).join(' ').match(/attacks rope/g) ?? [];
+  assert.equal(text.length, 2, `two attacks on the one focus:\n${mlog(t).join('\n')}`);
+  assert.equal(t.fig('rope').hp, hp - 2, 'attack 1 twice with +0 draws');
+});
+
+test('two attack abilities with another range or an area stay by hand', () => {
+  const t = table(withCard('odd', grid(6, 3), [mfig('rope', 'hero', [3, 1]), mfig('pack-1', 'monster', [2, 1], { move: 1, attack: 1 })], { Abilities: { A: { Attack: 0 } } }));
+  assert.equal(readCard(t, { A: { Attack: 0 }, B: { Attack: 0, Range: 3, RangeIsBase: true } }).call, null);
+  assert.equal(readCard(t, { A: { Attack: 0 }, B: { Attack: 0, Target: 2 } }).call, null);
+  assert.equal(readCard(t, { A: { Attack: 0 }, B: { Attack: 0, AreaEffect: '0,0,G|2,0,R' } }).call, null);
+});
+
+test('"Enemy One All": every target of the attack is the one focus, so it is hit once for each', () => {
+  const abilities = { A: { Move: 0 }, B: { Attack: 0, Target: 3, Text: 'Enemy One All' } };
+  const t0 = onMonsterTurn(table(withCard('same', grid(6, 3), [mfig('rope', 'hero', [3, 1], { hp: 30 }), mfig('scribe', 'hero', [2, 0], { hp: 30, seat: 1 }), mfig('pack-1', 'monster', [2, 1], { move: 2, attack: 1 })], { Abilities: abilities })), 'pack');
+  const read = readCard(t0, abilities);
+  assert.equal(read.call?.attack?.repeat, 3, 'the figure has three targets');
+  assert.equal(read.call?.attack?.targets, 1, 'but one enemy to attack');
+  assert.ok(read.items.every(i => i.auto));
+  assert.equal(readCard(t0, { A: { Move: 0 }, B: { Attack: 0, Text: 'Enemy One All' } }).call?.attack?.repeat, undefined, 'one target: an ordinary attack');
+  assert.equal(readCard(t0, { A: { Move: 0 }, B: { Attack: 0, Text: 'Enemy One All' } }, 2).call?.attack?.repeat, 2, 'the group\'s own target count');
+  const t = rig(t0);
+  playOut(t);
+  const by = mlog(t).join(' ').match(/attacks (rope|scribe)/g) ?? [];
+  assert.equal(by.length, 3, mlog(t).join('\n'));
+  assert.equal(new Set(by).size, 1, 'always the same enemy');
+});
+
+test('an area attack read from a concatenation is run: the monster hits every figure in the pattern', () => {
+  const abilities = { A: { Move: 0 }, B: { Attack: -1, AreaEffect: '(0,1,active)|(1,0,target)|(1,1,target)|(2,0,target)' } };
+  const t0 = table(withCard('area', grid(6, 3), [mfig('rope', 'hero', [3, 1], { hp: 30 }), mfig('pack-1', 'monster', [2, 1], { move: 1, attack: 2 })], { Abilities: abilities }));
+  const read = readCard(t0, abilities);
+  assert.ok(read.call?.attack?.aoe, 'an area attack');
+  assert.ok(read.items.every(i => i.auto));
+});

@@ -320,6 +320,8 @@ for (const edition of ['digital', 'gh', 'jotl', 'gh2e', 'fh']) {
               const foe = history.at(-1)!.figures.find(f => f.kind === 'monster' && f.alive && history.at(-1)!.revealed.includes(f.room));
               if (foe) submit({ type: 'attack', attacker: h.id, target: foe.id, value: history.at(-1)!.pendingAttack?.value ?? 2 });
             } else if (h.discard.length) submit({ type: 'long-rest', lose: h.discard[0] });
+            // The attack may have exhausted the character (retaliate) and with them the round: there is no turn left to end.
+            if (history.at(-1)!.phase !== 'turns') continue;
             if (!submit({ type: 'end-turn' })) break;
           } else {
             // A monster turn the engine left to the table (a card it cannot run): the table ends it by hand.

@@ -15,7 +15,7 @@ import type {
 } from './digital';
 
 // 3 added the action tree of character card halves (CardHalf.actions).
-export const GHS_IMPORTER_VERSION = 3;
+export const GHS_IMPORTER_VERSION = 4;
 
 export interface GAction {
   type: string; value?: unknown; valueType?: string; valueObject?: unknown; subActions?: GAction[]; small?: boolean;
@@ -676,6 +676,19 @@ export function readMonsterCard(doc: Json, id: number, deck: string, labels: Lab
     return text ? { Text: text } : null;
   };
   let n = 0;
+  // An attack and its area are written side by side in a concatenation (the area is not one of the attack's own parts): join them, or the area stays a line of text.
+  const joinAreas = (actions: GAction[]): GAction[] => actions.map(a => {
+    const subs = a.subActions ? joinAreas(a.subActions) : undefined;
+    if (a.type === 'concatenation' && subs) {
+      const area = subs.filter(x => x.type === 'area');
+      const attacks = subs.filter(x => x.type === 'attack');
+      if (area.length === 1 && attacks.length === 1) {
+        const rest = subs.filter(x => x.type !== 'area' && x !== attacks[0]);
+        return { ...a, subActions: [{ ...attacks[0], subActions: [...(attacks[0].subActions ?? []), area[0]] }, ...rest] };
+      }
+    }
+    return subs ? { ...a, subActions: subs } : a;
+  });
   const walk = (actions: GAction[]) => {
     for (const a of actions) {
       if (a.type === 'element' && a.valueType !== 'minus') { infuse.push(...String(a.value).split(':')); continue; }
@@ -697,7 +710,7 @@ export function readMonsterCard(doc: Json, id: number, deck: string, labels: Lab
       }
     }
   };
-  walk((doc.actions ?? []) as GAction[]);
+  walk(joinAreas((doc.actions ?? []) as GAction[]));
   return {
     id, file: `${deck}/${doc.cardId ?? id}`, name: String(doc.name ?? deck), initiative: Number(doc.initiative ?? 99), shuffle: doc.shuffle === true,
     data: { Abilities: abilities, ...(Object.keys(consumes).length ? { Consumes: consumes } : {}), ...(infuse.length ? { Infuse: infuse } : {}) },
