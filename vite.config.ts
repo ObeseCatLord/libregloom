@@ -18,10 +18,12 @@ function privateImport(): Plugin {
       if (!m || m[1] === 'src') { res.statusCode = 404; res.end(); return; }
       const root = m[1] === 'digital' ? digital : join(caches, m[1]);
       const path = normalize(join(root, m[2]));
-      if (!path.startsWith(root + sep) || !path.endsWith('.json') || !existsSync(path) || !statSync(path).isFile()) {
+      // The GH2E art is compiled JSON plus the owner's optional model pack, a ZIP.
+      const zip = m[1] === 'gh2e-art' && m[2] === '/standees.zip';
+      if (!path.startsWith(root + sep) || !(path.endsWith('.json') || zip) || !existsSync(path) || !statSync(path).isFile()) {
         res.statusCode = 404; res.end(); return;
       }
-      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Type', zip ? 'application/zip' : 'application/json');
       res.setHeader('Cache-Control', 'no-store');
       createReadStream(path).on('error', next).pipe(res);
     });
