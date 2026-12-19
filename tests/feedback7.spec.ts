@@ -25,7 +25,7 @@ async function visibleFree(page: Page, v: PlayView, n: number) {
   const spots: { hex: Hex; x: number; y: number }[] = [];
   for (const hex of freeHexes(v)) {
     const at = await sceneAt(page, hex);
-    if (at.x < 340 || at.x > 1050 || at.y < 150 || at.y > 520) continue;
+    if (at.x < 520 || at.x > 1050 || at.y < 150 || at.y > 520) continue;
     if (spots.every(s => Math.hypot(s.x - at.x, s.y - at.y) > 90)) spots.push({ hex, ...at });
     if (spots.length === n) break;
   }

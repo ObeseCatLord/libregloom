@@ -195,7 +195,9 @@ body.play:has(#inspect:not([hidden])) .piece-box { right: 328px; bottom: 170px; 
 }
 #decision-wrap[data-open="false"] { display: none; }
 /* With the cards beside the hand (choosing, or playing), the bar moves right so it never covers the hand list or the piles under the cards. */
-body:has(#tray[data-mode="pick"]) #decision-wrap, body:has(#tray[data-mode="played"]) #decision-wrap { left: calc(50% + 170px); width: min(760px, calc(100vw - 680px)); min-width: 420px; }
+/* With the wide card tray out, the bar sits in the space between it and the right edge, clear of the Mark button, and of the figure panel when that is open. */
+body:has(#tray[data-mode="pick"]) #decision-wrap, body:has(#tray[data-mode="played"]) #decision-wrap { left: 510px; right: 120px; transform: none; width: auto; max-width: 760px; min-width: 420px; margin-inline: auto; }
+body.play:has(#tray[data-mode="pick"]):has(#inspect:not([hidden])) #decision-wrap, body.play:has(#tray[data-mode="played"]):has(#inspect:not([hidden])) #decision-wrap { right: 330px; }
 #decision-wrap > * { pointer-events: auto; }
 #decision-notes { max-height: min(42vh, 360px); overflow-y: auto; padding: 8px 10px; display: grid; gap: 8px; }
 #decision-notes[hidden] { display: none; }

@@ -132,18 +132,20 @@ export class MarkStore {
   private sync() {
     const other = this.read();
     if (!other) return;
-    const mine = new Set(this.saved.marks.map(m => m.id));
-    const theirs = other.marks.filter(m => !mine.has(m.id));
-    if (theirs.length) this.saved.marks = [...this.saved.marks, ...theirs].sort((a, b) => a.at.localeCompare(b.at));
+    // The same mark in both: the host's copy (it says who sent it) wins over the sender's own, whichever tab holds it.
+    const byId = new Map(other.marks.map(m => [m.id, m]));
+    const merged = this.saved.marks.map(m => { const o = byId.get(m.id); byId.delete(m.id); return o && o.from && !m.from ? o : m; });
+    this.saved.marks = [...merged, ...byId.values()].sort((a, b) => a.at.localeCompare(b.at));
   }
   list(): readonly Mark[] { this.sync(); return this.saved.marks; }
   errors(): readonly ErrorRecord[] { return this.saved.errors; }
   get(id: string) { return this.saved.marks.find(m => m.id === id); }
   /** Keeps a mark (a mark with an id already here is left alone). Returns whether it was new. */
   add(mark: Mark): boolean {
+    // New to this tab is what counts: another tab of the same browser (a guest beside its host) may have stored its own copy already.
+    if (this.saved.marks.some(m => m.id === mark.id)) return false;
     this.sync();
-    if (this.get(mark.id)) return false;
-    this.saved.marks.push(mark);
+    this.saved.marks = [...this.saved.marks.filter(m => m.id !== mark.id), mark];
     this.write();
     return true;
   }
