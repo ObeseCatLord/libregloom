@@ -225,4 +225,3 @@ export const findFlight = (id: string) => [...bundledFlights, ...savedFlights()]
 export function missingStates(flight: Flight, known: (id: string) => boolean) {
   return flight.entries.filter(e => !known(e.state)).map(e => e.state);
 }
-export const knownBundled = (id: string) => Boolean(benchState(id));

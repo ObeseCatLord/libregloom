@@ -7,6 +7,7 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { hexKey, hexToWorld, type Hex } from '../hex';
 import { buildFigure, kitModel, obstacleModel, pick, settingOf, type Setting } from './kit';
 import { Torchlight } from './torchlight';
+import { hazardLook as hazardGround } from './prop-look';
 
 export interface BoardRoom { id: string; name: string; revealed: boolean; tiles: Hex[]; walls: Hex[] }
 export interface BoardProp { id?: string; kind: string; prefab: string; hex: Hex; hexes: Hex[]; rotation: number; room: string; open?: boolean }
@@ -26,6 +27,8 @@ const stone = (color: string, roughness = .92) => {
   return materialCache.get(color)!;
 };
 const hiddenMaterial = new T.MeshStandardMaterial({ color: '#23251f' });
+/** Invisible, but a click and a hover still land on it. */
+const pickProxy = new T.MeshBasicMaterial({ visible: false });
 const startMaterial = new T.MeshStandardMaterial({ color: '#3f8a80', emissive: '#1d5a52', emissiveIntensity: .35 });
 const wallGeometry = new T.CylinderGeometry(.97, 1, 1, 6);
 const capGeometry = new T.CylinderGeometry(.9, .97, .12, 6);
@@ -160,6 +163,15 @@ export async function drawBoard(group: T.Group, torches: Torchlight, spec: Board
     holder.rotation.y = -prop.rotation * Math.PI / 180;
     group.add(holder);
     pickables.push({ object: holder, hex: prop.hex, kind: 'prop', id: prop.id, text: `${prop.prefab} (${prop.kind}${prop.open ? ', open' : ''}) in ${prop.room}` });
+    // A token answers the pointer on every hex it covers, loaded model or not (a flat trap or a heap of coins is a thin thing to hit).
+    if (prop.kind !== 'door') {
+      const height = ({ trap: .3, loot: .3, difficult: .3, chest: .75, obstacle: 1 } as Record<string, number>)[prop.kind] ?? .4;
+      for (const hex of prop.hexes ?? [prop.hex]) {
+        const proxy = new T.Mesh(new T.CylinderGeometry(.8, .8, height, 6), pickProxy);
+        proxy.position.y = height / 2;
+        holder.add(local(proxy, hex, prop, x, z));
+      }
+    }
     const p = prop.prefab;
     if (prop.kind === 'door') {
       const gate = await placedKit('kenney-gate', 1.7, true);
@@ -193,6 +205,7 @@ export async function drawBoard(group: T.Group, torches: Torchlight, spec: Board
     else if (/coals/i.test(p)) holder.add(hazardLook.coals());
     else if (/thorn/i.test(p)) holder.add(hazardLook.thorns());
     else if (prop.kind === 'plate') holder.add(hazardLook.plate());
+    else if (prop.kind === 'hazard') holder.add(hazardGround());
     else if (/visualeffect/i.test(p)) return;
     else holder.add(hazardLook.prop());
     if (stale()) holder.removeFromParent();

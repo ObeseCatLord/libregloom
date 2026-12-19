@@ -6,6 +6,7 @@ import { loadJournal, saveJournal } from '../campaign/store';
 import { seedFromImport, type CampaignJournal } from '../campaign/state';
 import { browserFetch, loadContent } from '../play/content';
 import { importBase } from '../edition';
+import type { Mark } from '../feedback/store';
 import { type OpenSeat, hostSession, isOnline, joinSession, parseInvite, roomOf, seatInvite, spectatorInvite, type Render, type SessionInfo } from '../play/net';
 import { createRules, type Action, type Journal, type PlayState, type PlayView } from '../play/rules';
 import { bundledJournal, bundledReopen, bundledRules, bundledTable } from './bundled';
@@ -27,7 +28,11 @@ export interface PageHooks {
   /** The host's table opened (with a way to send commands to it) or closed (null). */
   host(handle: HostHandle | null): void;
   /** A guest's link to the host, for the table's connection banner. */
-  guest(handle: { submit(action: Action): boolean; lostSince(): number | null; retries(): { count: number; at: number } | null }): void;
+  guest(handle: { submit(action: Action): boolean; lostSince(): number | null; retries(): { count: number; at: number } | null; mark?(mark: Mark): boolean }): void;
+  /** A seat's mark (production annotate mode) reached the host. */
+  mark?(seat: number, mark: unknown): void;
+  /** The host kept a mark this guest sent. */
+  markAck?(id: string): void;
   identity(identity: string): void;
   presence(away: number[]): void;
   edition(edition: string): void;
@@ -172,6 +177,7 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
       save: lines => localStorage.setItem(chatKey(room), JSON.stringify(lines)),
     },
     onHostIdentity: id => { identity = id; hooks.identity(id); ui.paint(); },
+    onMark: (seat, mark) => hooks.mark?.(seat, mark),
     onPresence: away => hooks.presence(away),
   });
   camp.attach(net);
@@ -216,6 +222,7 @@ export async function joinCamp(invite: string, hooks: PageHooks) {
     onChat: (lines, replace) => ui.chatLines(lines, replace),
     // The host gave this spectator a seat (or took it back): the address follows, so a reload comes back to where they are.
     onSeated: (seat, next) => { if (next) { if (seat >= 0) localStorage.setItem(nameKey(room, seat), name); location.replace(`${location.pathname}${location.search}#seat=${next}&camp=1`); } },
+    onMarkAck: id => hooks.markAck?.(id),
   });
   hooks.guest(guest);
   hooks.back(() => io.send({ type: 'return' }));

@@ -1490,3 +1490,8 @@ dialog.flow-end button { font-size: 14px; padding: 8px 16px; }
 body.gm-mode #gm-toggle { background: rgba(255, 138, 61, .22); border-color: #ff8a3d; }
 .bench-bar { position: fixed; top: 72px; right: 396px; z-index: 50; display: flex; gap: 6px; }
 .bench-bar .tool-btn { background: rgba(10, 14, 20, .94); }
+
+/* The table is held back for its art: a quiet line in the middle of the dark stage, not the plain board for a second. */
+.art-loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 4; font: 500 15px/1 var(--font-display, Cinzel, serif); letter-spacing: .08em; color: var(--ink-secondary, #aab4c3); animation: art-loading-pulse 1.4s ease-in-out infinite; }
+@keyframes art-loading-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .art-loading { animation: none; } }

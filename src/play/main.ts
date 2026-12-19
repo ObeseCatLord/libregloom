@@ -43,6 +43,8 @@ import { installTooltips } from '../ui/tooltip';
 import '../style.css';
 import './play.css';
 import './layout.css';
+import { feedback } from '../feedback';
+import type { Mark } from '../feedback/store';
 
 const edition = currentEdition();
 let get = browserFetch(importBase(edition));
@@ -201,6 +203,7 @@ const wasFigure = (id: string) => gmStage && hosted ? hosted.history[gmStage.bas
 /** Wraps the host's own submit: in GM mode every edit is staged, not sent. */
 const gmGate = (send: (action: Action) => void) => (action: Action) => {
   if (action.type === 'rollback') dropStage();
+  feedback().action(action);
   if (isHost && ui.gm && hosted && !NOT_STAGED.has(action.type)) stageEdit(action); else send(action);
 };
 function commitStage() {
@@ -266,7 +269,16 @@ const inviteExits = () => [
 let connLost: number | null = null;
 let connText = '';
 /** The guest's link, for the time the host was last heard. */
-let guestLink: { lostSince(): number | null; retries(): { count: number; at: number } | null } | null = null;
+let guestLink: { lostSince(): number | null; retries(): { count: number; at: number } | null; mark?(mark: Mark): boolean } | null = null;
+/** Marks (production annotate mode): the button, the trail and the way a guest's marks reach the host. */
+let seatName: string | undefined;
+if (!/flight=1/.test(location.hash)) feedback().install({
+  view: () => view, role: () => (isHost ? 'host' : guestLink ? 'guest' : 'solo'), seat: () => view?.seat ?? null, name: () => seatName,
+  room: () => (hostCode ? roomOf(hostCode) : undefined),
+  journal: () => { try { const raw = hostCode ? localStorage.getItem(playKey(roomOf(hostCode))) : null; return raw ? { name: roomOf(hostCode), value: JSON.parse(raw) } : null; } catch { return null; } },
+  send: mark => Boolean(guestLink?.mark?.(mark)),
+  pick: (x, y) => { const p = scene.pickAt(x, y); return p ? { hex: p.hex, figure: p.figure, prop: p.prop } : null; },
+});
 /** When each of the host's seats went away (epoch ms). */
 const awaySince = new Map<number, number>();
 function paintBanner() {
@@ -299,7 +311,7 @@ const campHooks: PageHooks = {
   files(f) { partyFiles = f; },
   seats(seat, openSeats, guest) { guestSeats(seat, openSeats, guest); },
   host(handle) {
-    isHost = true; inCamp = true;
+    isHost = true; inCamp = true; seatName = undefined;
     if (!handle || !handle.table) { hostSubmit = null; hosted = null; return; }
     hostCode = handle.code;
     const table = handle.table;
@@ -313,8 +325,10 @@ const campHooks: PageHooks = {
   },
   guest(link) {
     guestLink = link;
-    submit = action => { if (watching.spectating) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else if (!link.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
+    submit = action => { if (watching.spectating) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else { feedback().action(action); if (!link.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
   },
+  mark: (seat, mark) => feedback().receive(seat, mark),
+  markAck: id => feedback().ack(id),
   identity(identity) { hostIdentity = identity; if (view) show(view); },
   presence(away) {
     for (const seat of away) if (!awaySince.has(seat)) awaySince.set(seat, Date.now() - heartbeat.lostMs);
@@ -519,6 +533,7 @@ async function bootHost(code: string) {
     }, {
       seatHeld: seat => Boolean(hosted?.history.at(-1)?.heroes.some(x => x.seat === seat)),
       onSpectators: info => { peopleInfo = info; peopleIO = peopleFor(code, table); if (view) showSeats(view); },
+      onMark: (seat, mark) => feedback().receive(seat, mark),
     });
   commitSubmit = action => { table.submit(action); };
   submit = gmGate(action => { table.submit(action); });
@@ -538,12 +553,12 @@ function bootGuest(invite: string) {
         name = localStorage.getItem(key) ?? '';
         if (!name && parsed.seat === SPECTATOR) { name = await askName({ title: 'Watch the table', button: 'Watch', note: 'Your friends see this name. You can sit in an open seat once you are in.' }); localStorage.setItem(key, name); }
       }
-      const guest = joinSession<Action, PlayView>(invite, { render, name,
+      const guest = joinSession<Action, PlayView>(invite, { render, name, onMarkAck: id => feedback().ack(id),
         onSeated: (seat, next) => { if (next) location.replace(`${location.pathname}${location.search}#seat=${next}`); void seat; },
         onSeats: info => guestSeats(info.seat, info.openSeats, guest) });
       guestLink = guest;
       guestSeats(guest.seat, [], guest);
-      submit = action => { if (guest.spectating()) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
+      submit = action => { if (guest.spectating()) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else { feedback().action(action); if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
       $('#message').textContent = 'Connecting to the host…';
     } catch (error) {
       endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link, or start a game of your own.`, inviteExits());
@@ -559,6 +574,7 @@ function parseInviteLoose(invite: string) { const [room, seat] = invite.split('.
 function render(next: PlayView | null, message?: string, ended?: boolean) {
   if (ended) { flowEnded(message ?? ''); return; }
   connText = message ?? (next ? '' : LOST);
+  feedback().message(message); feedback().view(next);
   connLost = /^(Lost the host|Reconnecting)/.test(connText) ? (connLost ?? guestLink?.lostSince() ?? Date.now()) : null;
   paintBanner();
   if (!next) return;
@@ -1554,10 +1570,47 @@ scene.plates.avoid = () => Array.from(document.querySelectorAll<HTMLElement>('#h
 
 /** The lighter popup on the pointer: HP, conditions, shield and retaliate, and for a monster its ability card this round. */
 let tipFigure: string | undefined;
+/** The prop the pointer tip is about (a trap, coins, an obstacle...), when it is not a figure. */
+let tipProp: string | undefined;
+
+/** What a token on the board is and does, as short lines, for its tip and its popup. */
+function propFacts(v: PlayView, prop: PlayView['board']['props'][number]): { title: string; lines: string[] } {
+  const { trapDamage, goldPerCoin, lootCards } = v.board.tokens;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  switch (prop.kind) {
+    case 'trap': {
+      const damage = prop.value ?? trapDamage;
+      return { title: 'Trap', lines: [`${damage} damage to the figure that springs it.`, 'Springs when a figure stops on it, or is pushed or pulled across it (summons and flyers moved by force do not); it is removed once sprung.'] };
+    }
+    case 'loot': {
+      const coins = prop.value ?? 1;
+      return { title: coins === 1 ? 'Coin' : `${coins} coins`, lines: [lootCards ? `${plural(coins, 'coin')}: looting draws ${plural(coins, 'loot card')}.` : `${plural(coins, 'coin')}, worth ${coins * goldPerCoin} gold at this level (${goldPerCoin} each).`, 'A character picks it up by ending a move on it, or by looting it.'] };
+    }
+    case 'obstacle': return { title: 'Obstacle', lines: ['Blocks movement: no figure can enter or cross this hex.'] };
+    case 'difficult': return { title: 'Difficult terrain', lines: ['Entering the hex costs 2 movement.'] };
+    case 'hazard': return { title: 'Hazardous terrain', lines: ['A figure that enters it takes 1 damage (not when flying or jumping).'] };
+    case 'chest': return { title: 'Treasure chest', lines: ['A character opens it by ending a move on it, or by looting it.'] };
+    case 'door': return { title: prop.open ? 'Open door' : 'Closed door', lines: [prop.open ? 'Open: figures can pass.' : 'A character opens it by moving onto it.'] };
+    default: return { title: prop.prefab, lines: [] };
+  }
+}
 function showTip(pick: Pick | null) {
   const tip = $('#figure-tip');
   const v = view;
   const id = pick?.figure;
+  tipProp = undefined;
+  if (v && pick && !id && pick.prop && pick.prop !== ui.prop) {
+    const prop = v.board.props.find(p => p.id === pick.prop);
+    if (prop) {
+      const facts = propFacts(v, prop);
+      tipFigure = undefined; tipProp = prop.id;
+      tip.replaceChildren(...nodes(h('div', { className: 'tip-head' }, h('strong', { textContent: facts.title }), h('span', { className: 'tip-kind', textContent: `${prop.kind} · ${prop.hex.q},${prop.hex.r}` })),
+        ...facts.lines.map(l => h('p', { className: 'tip-line', textContent: l }))));
+      tip.hidden = false;
+      placeTip();
+      return;
+    }
+  }
   if (!v || !id || id === ui.inspect) { tipFigure = undefined; tip.hidden = true; return; }
   const f = figureById(v, id);
   if (!f) { tipFigure = undefined; tip.hidden = true; return; }
@@ -1579,10 +1632,10 @@ const monsterName = (v: PlayView, classId?: string) => v.monsterClasses.find(m =
 function placeTip() {
   const tip = $('#figure-tip');
   const v = view;
-  if (tip.hidden || !v || !tipFigure) return;
-  const f = figureById(v, tipFigure);
-  if (!f) return;
-  const at = scene.screenOf(f.hex);
+  if (tip.hidden || !v || !(tipFigure || tipProp)) return;
+  const hex = tipFigure ? figureById(v, tipFigure)?.hex : v.board.props.find(p => p.id === tipProp)?.hex;
+  if (!hex) return;
+  const at = scene.screenOf(hex);
   const w = tip.offsetWidth || 220, hgt = tip.offsetHeight || 120;
   let left = at.x + 50;
   if (left + w > innerWidth - 80) left = at.x - 50 - w;
@@ -1615,6 +1668,7 @@ function showProp(v: PlayView) {
       ),
       closeBtn,
     ),
+    ...propFacts(v, prop).lines.map(l => h('p', { className: 'prop-line', textContent: l })),
     prop.kind === 'door' && !prop.open ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' }), { className: 'primary' }) : null,
     prop.kind === 'trap' && figureById(v, ui.actor) ? button(`Spring trap on ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'trap', figure: ui.actor!, prop: prop.id }), { className: 'primary' }) : null,
     (prop.kind === 'loot' || prop.kind === 'chest') && figureById(v, ui.actor)?.kind === 'hero' ? button(`Loot with ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'loot', figure: ui.actor!, prop: prop.id, reason: 'looted by hand' }), { className: 'primary' }) : null,
@@ -2098,6 +2152,7 @@ function showFixture(v: PlayView) {
 scene.onPick = (pick: Pick) => {
   const v = view;
   if (!v) return;
+  feedback().board(pick);
   // A tie waits for the table: clicking a highlighted hex or figure chooses it.
   const pending = v.monsters.turn?.pending;
   if (pending) {
@@ -2125,6 +2180,8 @@ scene.onPick = (pick: Pick) => {
     // Placing a figure anywhere is a GM move. Normal play moves it only to a hex it can reach (the green ones).
     const reachable = onTurn(v, actor) && reach(v, actor, moveBudget(v, actor)).some(x => hexKey(x) === hexKey(pick.hex!));
     if (ui.gm || reachable) { submit({ type: 'move', figure: actor.id, hex: pick.hex }); return; }
+    // A token the figure cannot reach is looked at instead: its popup says what it is.
+    if (prop) { ui.prop = prop.id; ui.inspect = undefined; show(v); return; }
     if (!v.hero) $('#message').textContent = 'That hex is out of reach. Turn on GM mode to place a figure anywhere.';
     // A click on the empty board that moves nothing puts the figure panel away.
     if (ui.inspect) { ui.inspect = undefined; show(v); }
@@ -2156,9 +2213,52 @@ function showDragNote(text: string, x: number, y: number, tone: 'ok' | 'bad' | '
   stage.classList.toggle('drag-off', tone === 'off');
 }
 function clearDragNote() { dragNote.hidden = true; stage.classList.remove('drag-off'); }
+// A token (a trap, coins, a placed obstacle) is dragged the same way: the GM edit that makes it is a remove plus a place, staged together.
+const TOKEN_TERRAIN: Record<string, 'obstacle' | 'trap' | 'hazardous' | 'difficult'> = { obstacle: 'obstacle', trap: 'trap', hazard: 'hazardous', difficult: 'difficult' };
+type BoardProp = PlayView['board']['props'][number];
+/** Tokens a GM may move: traps and coins, and obstacles, rubble and hazards the table placed (a scenario's own multi-hex or named pieces keep their place; a trap a character set carries its own damage). */
+function movableToken(p: BoardProp) {
+  if (p.gone || p.hexes.length > 1) return false;
+  if (p.kind === 'loot') return true;
+  if (p.kind === 'trap') return p.value === undefined;
+  return ['obstacle', 'difficult', 'hazard'].includes(p.kind) && p.prefab === p.kind;
+}
+const propById = (id: string) => view?.board.props.find(p => p.id === id);
+scene.canDragProp = id => { const p = propById(id); return Boolean(ui.gm && isHost && p && movableToken(p)); };
+scene.canDropProp = (id, hex) => {
+  const p = propById(id);
+  if (!view || !p) return false;
+  if (hexKey(hex) === hexKey(p.hex)) return true;
+  const k = hexKey(hex);
+  if (view.board.props.some(x => x.id !== p.id && !x.gone && x.kind === 'obstacle' && x.hexes.some(o => hexKey(o) === k))) return false;
+  return p.kind !== 'obstacle' || !view.figures.some(f => f.alive && hexKey(f.hex) === k);
+};
+/** The GM edit that takes a token off its hex. */
+function takeToken(p: BoardProp): Action {
+  return p.kind === 'loot' ? { type: 'gm', edit: { kind: 'coins', hex: p.hex, coins: 0 } } : { type: 'gm', edit: { kind: 'terrain', hex: p.hex, terrain: null } };
+}
+scene.onDragProp = (id, hex) => {
+  const p = propById(id);
+  if (!p || !view || !ui.gm || hexKey(hex) === hexKey(p.hex)) return;
+  const k = hexKey(hex);
+  submit(takeToken(p));
+  if (p.kind === 'loot') {
+    // Coins dropped on coins add up.
+    const there = view.board.props.find(x => x.id !== p.id && !x.gone && x.kind === 'loot' && x.hexes.some(o => hexKey(o) === k));
+    submit({ type: 'gm', edit: { kind: 'coins', hex, coins: (p.value ?? 1) + (there?.value ?? 0) } });
+  } else submit({ type: 'gm', edit: { kind: 'terrain', hex, terrain: TOKEN_TERRAIN[p.kind] } });
+};
+scene.onDragPropOff = id => { const p = propById(id); if (p && ui.gm) submit(takeToken(p)); };
 scene.onDragState = state => {
   if (!state || !view) { clearDragNote(); return; }
   showTip(null);
+  if (state.prop) {
+    const p = propById(state.prop);
+    const what = p ? propFacts(view, p).title.toLowerCase() : 'token';
+    if (!state.hex) showDragNote(`Off the board: release to remove the ${what}`, state.x, state.y, 'off');
+    else showDragNote(state.ok ? `Move the ${what} to (${state.hex.q}, ${state.hex.r})` : 'Not here: the hex is taken', state.x, state.y, state.ok ? 'ok' : 'bad');
+    return;
+  }
   const f = figureById(view, state.figure);
   if (!state.hex) showDragNote(f?.kind === 'hero' ? 'Off the board: a character cannot be removed' : 'Off the board: release to remove', state.x, state.y, 'off');
   else showDragNote(state.ok ? `Move to (${state.hex.q}, ${state.hex.r})` : 'Not here: the hex is taken', state.x, state.y, state.ok ? 'ok' : 'bad');

@@ -2950,6 +2950,8 @@ export function createRules(content: Content) {
         rooms: scenario.rooms.map(r => ({ id: r.id, name: r.name, revealed: shown(s, r.id), tiles: r.tiles, walls: r.walls })),
         props: s.props.filter(p => !p.gone && (shown(s, p.room) || p.kind === 'door' || roomsAt(p.hex).some(r => shown(s, r)))),
         starts: s.round === 1 && s.phase === 'select' ? scenario.starts.slice(0, s.players) : [],
+        /** What the tokens on the board are worth, for their popups: a trap's damage, the gold in a coin, whether coins draw loot cards instead. */
+        tokens: { trapDamage: trapDamage(s), goldPerCoin: GOLD_PER_COIN[Math.min(7, s.level)], lootCards: Boolean(s.lootDeck) },
       },
       figures, fallen, heroes, monsterClasses, hiddenMonsters,
       order: s.order.map((e, i) => ({ ...e, name: name(e), current: s.phase === 'turns' && i === s.turn, done: s.phase === 'turns' && i < s.turn })),

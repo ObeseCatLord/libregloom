@@ -10,10 +10,11 @@ import { Torchlight } from '../art/torchlight';
 import { FLOOR_TOP } from '../art/floor';
 import { drawBoard, frameBoard, ring, standFigure, tileGeometry, type Pickable } from '../art/scenario-board';
 import { ArtBoard, ART_LIFT, type ArtFigure } from '../art/skin/board';
-import { artFor, library } from '../art/skin/library';
+import { artFor, library, type ArtKey } from '../art/skin/library';
 import type { FigureView, PlayView } from './rules';
 import type { Ghost, PlanMarks } from './plan-marks';
 import { Plate, Plates } from './plates';
+import { propLook } from '../art/prop-look';
 
 type Figures = PlayView['figures'];
 export type Pick = { figure?: string; hex?: Hex; prop?: string };
@@ -162,10 +163,18 @@ export class PlayScene {
   canDrop: (figure: string, hex: Hex) => boolean = () => true;
   /** A figure dropped off the board (GM mode removes it). */
   onDragOff: (figure: string) => void = () => {};
-  /** The drag in progress, for the page's note beside the pointer: where it would land (null off the board). */
-  onDragState: (state: { figure: string; hex: Hex | null; ok: boolean; x: number; y: number } | null) => void = () => {};
+  /** The drag in progress, for the page's note beside the pointer: where it would land (null off the board). A token (trap, coins, obstacle) names `prop` and leaves `figure` empty. */
+  onDragState: (state: { figure: string; prop?: string; hex: Hex | null; ok: boolean; x: number; y: number } | null) => void = () => {};
+  /** Whether a token on the board (a trap, coins, an obstacle, ...) may be picked up and dragged (GM mode), and whether a hex is a place it may be dropped. */
+  canDragProp: (prop: string) => boolean = () => false;
+  canDropProp: (prop: string, hex: Hex) => boolean = () => true;
+  /** A token dropped on a hex, and one dropped off the board (GM mode removes it). */
+  onDragProp: (prop: string, hex: Hex) => void = () => {};
+  onDragPropOff: (prop: string) => void = () => {};
   private readonly dropMark = new T.Mesh(hintGeometry, new T.MeshBasicMaterial({ color: '#6fd6a4', transparent: true, opacity: .55, depthWrite: false }));
   private dragging: { id: string; group: T.Group } | null = null;
+  /** A token being dragged: a copy of its look follows the pointer, the one on the board stays until it is dropped. */
+  private draggingProp: { id: string; look: T.Object3D } | null = null;
   /** The pointer moved over the board: what is under it (null off the board or over something that is not pickable). */
   onHover: (pick: Pick | null) => void = () => {};
   /** Called after each drawn frame (the page keeps popups beside the figures they are about). */
@@ -220,13 +229,15 @@ export class PlayScene {
       renderer.setSize(stage.clientWidth, stage.clientHeight, false);
     }).observe(stage);
     this.listen();
-    // Art that arrives after the first draw (a late load) redraws the table.
-    library.listeners.add(() => { if (this.lastShow) void this.show(this.lastShow.view, this.lastShow.marks); });
+    // Art that arrives after the first draw (a late load) redraws the table; a table held back for it goes on.
+    library.listeners.add(() => { this.artChanged(); if (this.lastShow) void this.show(this.lastShow.view, this.lastShow.marks); });
   }
 
   /** Brings the 3D table in line with a seat view. Resolves when models have loaded. */
   async show(view: PlayView, marks: Marks) {
     this.lastShow = { view, marks };
+    // A client that is going to get the scenario's art waits for it: the plain board is not shown for a second and then replaced.
+    await this.waitForArt(view);
     const art = this.useArt(view);
     const key = JSON.stringify([view.board.rooms.map(r => r.revealed), view.board.props.map(p => [p.id, p.open]), view.board.starts, art ? `${art.key}:${library.revision}` : '']);
     const loads: Promise<unknown>[] = [];
@@ -274,7 +285,7 @@ export class PlayScene {
         focus.expandByScalar(3);
         frameBoard(art ? art.proxies : this.board, this.camera, this.orbit.target, this.moon, focus);
         // The decision bar covers the bottom of the screen: put the room a little higher with the art (move the view toward the camera).
-        if (art) { const dz = Math.max(1.2, focus.getSize(new T.Vector3()).z * .14); this.orbit.target.z += dz; this.camera.position.z += dz; }
+        if (art) { const dz = Math.max(.7, focus.getSize(new T.Vector3()).z * .08); this.orbit.target.z += dz; this.camera.position.z += dz; }
         this.orbit.update(); this.framed = true; }
     }
     loads.push(...this.placeFigures(view.figures, marks.target ?? marks.actor, reveal ? this.revealMs * .7 : 0));
@@ -597,11 +608,60 @@ export class PlayScene {
         // Redraw with the art (or settle on the plain board for good: a failed key is not retried).
         if ('board' in made && this.lastShow) void this.show(this.lastShow.view, this.lastShow.marks);
         else this.artFailed = key;
+        this.artChanged();
       });
     }
     return null;
   }
   private artFailed = '';
+  /** Keys whose art did not arrive in time (or at all): the plain board is used for them. */
+  private readonly artGaveUp = new Set<string>();
+  private readonly artWaiters = new Set<() => void>();
+  /** How long a table waits for art that is still loading before it shows the plain board. */
+  artWaitMs = 9000;
+  /** Whether the art this view wants is still on its way (not here, not refused, not absent on this client). */
+  private artPendingFor(key: ArtKey) {
+    if (this.art?.key === key) return false;
+    if (this.artFailed === key || this.artGaveUp.has(key)) return false;
+    const slot = library.rooms.get(key);
+    if (!slot || slot.state === 'loading' || slot.state === 'idle') return true;
+    if (slot.state !== 'ready') return false;
+    return true; // the room data is here and the board is being built from it
+  }
+  /** Holds the first draw while the art loads, with a short loading state over the stage; returns once it is here or known to be absent. */
+  private async waitForArt(view: PlayView) {
+    const key = artFor(view.art);
+    if (!key) return;
+    library.request(key);
+    library.requestPack();
+    this.useArt(view);
+    if (!this.artPendingFor(key) && library.pack.state !== 'loading') { this.holding(false); return; }
+    this.holding(true);
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(() => { this.artGaveUp.add(key); done(); }, this.artWaitMs);
+      const check = () => {
+        this.useArt(view);
+        if (this.artPendingFor(key) || (library.pack.state === 'loading' && !this.artGaveUp.has(key))) return;
+        done();
+      };
+      const done = () => { clearTimeout(timer); this.artWaiters.delete(check); resolve(); };
+      this.artWaiters.add(check);
+    });
+    this.holding(false);
+  }
+  private artChanged() { for (const check of [...this.artWaiters]) check(); }
+  private holdingArt = false;
+  private holding(on: boolean) {
+    if (on === this.holdingArt) return;
+    this.holdingArt = on;
+    this.stage.dataset.art = on ? 'loading' : 'ready';
+    this.loadingEl ??= Object.assign(document.createElement('div'), { className: 'art-loading', textContent: 'Setting the table…' });
+    this.loadingEl.setAttribute('role', 'status');
+    if (on) this.stage.append(this.loadingEl); else this.loadingEl.remove();
+  }
+  private loadingEl: HTMLElement | null = null;
+  /** Test hook: whether the stage is holding for art. */
+  waitingForArt() { return this.holdingArt; }
   private dropArt() {
     if (!this.art) return;
     this.art.dispose(); this.art = null;
@@ -672,7 +732,7 @@ export class PlayScene {
 
   /** Test hook: what the authored art is doing (null when the plain board is showing). */
   artInfo() {
-    return this.art ? { key: this.art.key, rooms: this.art.shownRooms(), pieces: this.art.piecesShown(), figures: this.art.figureCount(), diagnostics: [...this.art.diagnostics] } : null;
+    return this.art ? { key: this.art.key, rooms: this.art.shownRooms(), pieces: this.art.piecesShown(), figures: this.art.figureCount(), extras: this.art.extraCount(), diagnostics: [...this.art.diagnostics] } : null;
   }
   /** Test hook: turns the camera about its target to a compass angle (degrees), keeping its distance and height. */
   turnTo(degrees: number) {
@@ -833,15 +893,17 @@ export class PlayScene {
 
   private listen() {
     const canvas = this.renderer.domElement;
-    let down: { x: number; y: number; figure?: string } | null = null;
+    let down: { x: number; y: number; figure?: string; prop?: string } | null = null;
     canvas.addEventListener('pointerdown', event => {
       const pick = this.hit(event);
-      down = { x: event.clientX, y: event.clientY, figure: pick?.figure };
-      // Dragging a figure moves it instead of orbiting the camera.
-      if (pick?.figure) this.orbit.enabled = false;
+      const prop = !pick?.figure && pick?.prop && this.canDragProp(pick.prop) ? pick.prop : undefined;
+      down = { x: event.clientX, y: event.clientY, figure: pick?.figure, prop };
+      // Dragging a figure (or, in GM mode, a token) moves it instead of orbiting the camera.
+      if (pick?.figure || prop) this.orbit.enabled = false;
     });
     // A figure that may be dragged lifts off the table and follows the pointer; the hex it would land on lights, and the page says what a drop does.
     window.addEventListener('pointermove', event => {
+      if (down?.prop) { this.dragProp(down, event); return; }
       if (!down?.figure || !this.canDrag(down.figure)) return;
       if (!this.dragging) {
         if (Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 6) return;
@@ -869,8 +931,21 @@ export class PlayScene {
       const start = down;
       down = null;
       this.orbit.enabled = true;
+      // A token released over a panel (not the table) is put back where it was.
+      if (this.draggingProp && event.target !== canvas) { this.draggingProp.look.removeFromParent(); this.draggingProp = null; this.showDrop(null, true); this.onDragState(null); return; }
       if (!start || event.target !== canvas) return;
       const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6;
+      if (this.draggingProp) {
+        const { id, look } = this.draggingProp;
+        this.draggingProp = null;
+        look.removeFromParent();
+        this.showDrop(null, true);
+        this.onDragState(null);
+        const hex = this.hexUnder(event.clientX, event.clientY);
+        if (!hex) this.onDragPropOff(id);
+        else if (this.canDropProp(id, hex)) this.onDragProp(id, hex);
+        return;
+      }
       if (this.dragging) {
         const { id, group } = this.dragging;
         this.dragging = null;
@@ -892,6 +967,27 @@ export class PlayScene {
       else if (!moved) this.onPick(pick ?? {});
     });
   }
+
+  /** A token follows the pointer: its look floats over the table, and the hex it would land on lights. */
+  private dragProp(down: { x: number; y: number; prop?: string }, event: PointerEvent) {
+    const id = down.prop!;
+    if (!this.draggingProp) {
+      if (Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 6) return;
+      const prop = this.lastShow?.view.board.props.find(p => p.id === id);
+      const kind = prop?.kind ?? 'obstacle', hex = prop?.hex ?? { q: 0, r: 0 };
+      const look = propLook(kind, hex) ?? propLook('obstacle', hex)!;
+      this.scene.add(look);
+      this.draggingProp = { id, look };
+    }
+    const ground = this.groundAt(event.clientX, event.clientY);
+    if (ground) this.draggingProp.look.position.set(ground.x, .55 + this.lift, ground.z);
+    const hex = this.hexUnder(event.clientX, event.clientY);
+    const ok = hex ? this.canDropProp(id, hex) : true;
+    this.showDrop(hex, ok);
+    this.onDragState({ figure: '', prop: id, hex, ok, x: event.clientX, y: event.clientY });
+  }
+  /** Test hook: whether a token is being dragged. */
+  draggingToken() { return this.draggingProp?.id ?? null; }
 
   /** Looks straight down at the board (true) or from the usual angle (false). */
   setTopView(top: boolean) {

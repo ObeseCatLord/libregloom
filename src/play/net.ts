@@ -69,13 +69,18 @@ type GuestPacket<A> =
   /** A seated guest gives up their seat and goes on watching. */
   | { type: 'leave-seat' }
   | { type: 'command'; id: string; revision: number; action: A; scope?: 'camp' }
-  | { type: 'chat'; text: string };
+  | { type: 'chat'; text: string }
+  /** A player's mark ("something is wrong here", src/feedback): kept by the host, never part of a journal. */
+  | { type: 'mark'; mark: unknown };
 type HostPacket<V, C> =
   | { type: 'snapshot'; view: V | null; seat: number; ack?: string; error?: string; phase?: Phase; camp?: C; players?: PlayerInfo[]; spectators?: SpectatorInfo[]; openSeats?: OpenSeat[]; autoSeat?: boolean }
   /** The host gave this spectator a seat (the invite is the link that returns to it), or took it back. */
   | { type: 'seated'; seat: number; invite?: string }
   | { type: 'chat'; lines: ChatLine[]; replace?: boolean }
+  | { type: 'mark-ack'; id: string }
   | { type: 'superseded' } | { type: 'refused' } | { type: 'ping' };
+/** The most a mark may weigh on the wire (JSON characters): a screenshot at most, never a journal. */
+export const MAX_MARK_CHARS = 150_000;
 /** `ended` marks a message that ends the flow (a refused invitation, a seat taken over): the page shows it as a dialog, not a passing notice. */
 export type Render<V> = (view: V | null, message?: string, ended?: boolean) => void;
 
@@ -133,6 +138,8 @@ export interface HostOptions<A, S, V, C> {
   seatHeld?: (seat: number) => boolean;
   /** The spectators or the open seats changed (a table with no camp has no `onInfo` to carry them). */
   onSpectators?: (info: { spectators: SpectatorInfo[]; openSeats: OpenSeat[]; autoSeat: boolean }) => void;
+  /** A seat sent a mark; the host keeps it (and answers with an acknowledgement). */
+  onMark?: (seat: number, mark: unknown) => void;
 }
 
 export function hostSession<A, S, V, C = never>(code: string, options: HostOptions<A, S, V, C>) {
@@ -387,6 +394,12 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
             if (input.scope === 'camp') void acceptCamp(seat, input.id, input.action);
             else accept({ id: input.id, revision: input.revision, action: input.action, seat });
           }
+          if (input?.type === 'mark' && input.mark && typeof input.mark === 'object') {
+            const id = (input.mark as { id?: unknown }).id;
+            let size = Infinity;
+            try { size = JSON.stringify(input.mark).length; } catch { /* not JSON */ }
+            if (typeof id === 'string' && size <= MAX_MARK_CHARS) { options.onMark?.(seat, input.mark); link.send({ type: 'mark-ack', id } satisfies HostPacket<V, C>); }
+          }
           if (input?.type === 'chat' && camp) {
             const text = typeof input.text === 'string' ? input.text.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
             if (text) say(text, seat, nameOf(seat));
@@ -501,8 +514,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
 
 export function hostTable<A, S, V>(
   code: string, game: Game<A, S, V>, history: S[], journal: StoredJournal<A>,
-  render: Render<V>, onHostIdentity?: (identity: string) => void, onPresence?: (away: number[]) => void,
-  extra: Pick<HostOptions<A, S, V, never>, 'seatHeld' | 'onSpectators'> = {},
+  render: Render<V>, onHostIdentity?: (identity: string) => void, onPresence?: (away: number[]) => void, extra: Partial<HostOptions<A, S, V, never>> = {},
 ) {
   return hostSession<A, S, V>(code, { table: { game, history, journal }, render, onHostIdentity, onPresence, ...extra });
 }
@@ -531,6 +543,8 @@ export interface JoinOptions<V, C> {
   onSeated?: (seat: number, invite?: string) => void;
   /** After every snapshot: this person's seat (SPECTATOR while watching) and the seats a spectator could sit in. */
   onSeats?: (info: { seat: number; openSeats: OpenSeat[]; spectators: SpectatorInfo[] }) => void;
+  /** The host kept a mark this seat sent. */
+  onMarkAck?: (id: string) => void;
 }
 
 export function joinSession<A, V extends { revision: number }, C = never>(invite: string, options: JoinOptions<V, C>) {
@@ -588,6 +602,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
           options.onSeated?.(seat, next.invite);
           return;
         }
+        if (next?.type === 'mark-ack') { if (typeof next.id === 'string') options.onMarkAck?.(next.id); return; }
         if (next?.type === 'superseded') {
           active = undefined; view = null; linked = false; pending = undefined; campPending.clear();
           clearInterval(joinRetry); clearTimeout(silence); stop();
@@ -679,6 +694,9 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
     /** A seated guest gives up their seat and watches. */
     leaveSeat() { if (!linked || seat === SPECTATOR) return false; active?.send({ type: 'leave-seat' } satisfies GuestPacket<A>); return true; },
     askSeat(want?: number) { if (!linked || seat !== SPECTATOR) return false; active?.send({ type: 'ask-seat', ...(want !== undefined ? { seat: want } : {}) } satisfies GuestPacket<A>); return true; },
+    /** Sends a mark to the host; false when there is no link now (the page sends it again when there is). */
+    mark(mark: { id: string }) { if (!linked || !active) return false; active.send({ type: 'mark', mark } satisfies GuestPacket<A>); return true; },
+    linked: () => linked,
     lost: () => lost,
     /** How many times the guest has tried to get the host back since the connection went down, and when it last did (epoch ms). */
     retries: () => (lostAt === null ? null : tries),
@@ -688,6 +706,6 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
   };
 }
 
-export function joinTable<A, V extends { revision: number }>(invite: string, render: Render<V>) {
-  return joinSession<A, V>(invite, { render });
+export function joinTable<A, V extends { revision: number }>(invite: string, render: Render<V>, extra: Partial<JoinOptions<V, never>> = {}) {
+  return joinSession<A, V>(invite, { render, ...extra });
 }

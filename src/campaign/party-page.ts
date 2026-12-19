@@ -213,7 +213,6 @@ function paintScenarios(s: CampaignState) {
   list.replaceChildren(h('ul', {}, ...available.map(id => h('li', {},
     h('span', {}, rules.scenarioTitle(id) ?? id),
     h('div', { class: 'scen-links' },
-      h('a', { href: `./campaign.html?scenario=${encodeURIComponent(id)}` }, 'View'),
       h('a', { href: `./play.html?scenario=${encodeURIComponent(id)}`, class: 'play' }, 'Play'),
     ),
   ))));
