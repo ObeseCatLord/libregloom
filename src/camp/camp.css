@@ -241,3 +241,5 @@ body:has(.camp) .bench-bar { top: auto; bottom: 10px; right: 10px; z-index: 60; 
 .diff-detail { margin: 2px 0 0 26px; padding: 0; list-style: none; font-size: 12px; color: var(--ink-secondary); }
 .files-summary { margin: 4px 0; font-weight: 600; } .files-summary.err { font-weight: 400; }
 .seat-tools { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.gm-col .check, .files-dialog label.check { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; text-transform: none; font-family: var(--font-body); color: var(--ink-primary); }
+.gm-col .check input, .files-dialog label.check input { width: auto; margin: 0; flex: none; }

@@ -182,7 +182,7 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
   ui.chatLines(net.chatLog(), true);
   // Replay what the chat had before this page loaded.
   if (!resumed) ui.phase('camp');
-  if (!opts.headless) Object.assign(window, { campUi: ui, campHost: { chat: (t: string) => net!.chat(t), send: (a: CampAction) => io.send(a), session: () => camp.session, campaign: () => camp.campaign, invites: () => io.invites!() } });
+  if (!opts.headless) Object.assign(window, { campUi: ui, campHost: { chat: (t: string) => net!.chat(t), send: (a: CampAction) => io.send(a), session: () => camp.session, campaign: () => camp.campaign, invites: () => io.invites!(), watch: () => io.people!.watchLink() } });
   return { net, camp };
 }
 
