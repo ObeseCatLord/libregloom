@@ -5,7 +5,7 @@ import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
 import { ago } from './clock';
 import { heartbeat, LOST, hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
-import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type FigureView, type Journal, type PlayView, type Rules, type SeatMember, type Zone } from './rules';
+import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type Draw, type FigureView, type Journal, type PlayView, type Rules, type SeatMember, type Zone } from './rules';
 import { nextMonsterAction } from '../engine/monster-turn';
 import { placeArea } from '../engine/hero-turn';
 import type { MonsterMode } from './monster-state';
@@ -28,6 +28,8 @@ import { $, button, h, nodes, svgBox, type Child } from './dom';
 import { paintDecision, type Decision, type DecisionButton } from './decision';
 import { batchChanges, batchGhosts, undoTarget } from './gm-batch';
 import { cardEl, linkHalves, monsterCardEl } from './card-view';
+import { hpTicksBar } from './plates';
+import { deckPips, drawPopEl, installDeckHover, type DeckView } from './mod-deck';
 import { glossOf } from '../ui/glossary';
 import { iconHtml } from '../ui/icons';
 import { installTooltips } from '../ui/tooltip';
@@ -39,7 +41,7 @@ const edition = currentEdition();
 let get = browserFetch(importBase(edition));
 const stage = $('#stage');
 const scene = new PlayScene(stage);
-Object.assign(window, { playScene: scene, playView: () => view, playSubmit: (action: Action) => submit(action) });
+Object.assign(window, { playScene: scene, playView: () => view, playSubmit: (action: Action) => submit(action), playDrawPop: (d: Draw, target: string) => scene.plates.pop(d.attacker, drawPopEl(d, target), 3400) });
 const topView = $<HTMLButtonElement>('#top-view');
 topView.onclick = () => {
   const top = topView.getAttribute('aria-pressed') !== 'true';
@@ -94,6 +96,8 @@ const ui = {
   picks: {} as Record<string, { picked: number[]; lead: number | null }>, focus: undefined as string | undefined,
   actor: undefined as string | undefined, inspect: undefined as string | undefined, prop: undefined as string | undefined,
   zones: {} as Record<string, Zone>, attack: { value: '', pierce: '0', mode: '', conditions: new Set<Condition>(), curse: false }, attackFor: '',
+  /** The attack by hand: the pair the panel shows, what its selects changed, and the modifier cards a GM chose to draw. */
+  atk: { for: '', attacker: undefined as string | undefined, target: undefined as string | undefined, force: ['', ''] as string[] },
   /** Spend elements a played half can consume (off: keep them for later). */
   consume: true,
   /** The character's card action in progress: the figures picked as targets, the hex picked for a move, the area placed. */
@@ -758,6 +762,25 @@ function manualBlock(o: { lines: string[]; card: string[]; subject: string }) {
 
 // ---- rendering -----------------------------------------------------------------
 
+/**
+ * An attack that has just been resolved shows the modifier cards it drew above the attacker for a moment (advantage shows both
+ * draws with the kept one lit, a rolling card chains into the next), so it is plain what was drawn and what it did.
+ * A table opened on a finished attack, or a rollback, shows nothing: only a new attack pops.
+ */
+let drawSeen: string | undefined;
+/** Names of the figures seen so far: the target of an attack may be gone from the view by the time its draw is shown. */
+const seenNames = new Map<string, string>();
+function popDraw(v: PlayView) {
+  const d = v.lastDraw;
+  for (const f of v.figures) seenNames.set(f.id, f.label);
+  const key = d && v.log.at(-1)?.text.startsWith(d.text) ? `${v.revision}|${d.text}` : '';
+  const first = drawSeen === undefined;
+  if (key === drawSeen) return;
+  drawSeen = key;
+  if (first || !key || !d) return;
+  scene.plates.pop(d.attacker, drawPopEl(d, seenNames.get(d.target) ?? 'the target'), 3400);
+}
+
 function show(v: PlayView) {
   if (!ui.gmInit) { ui.gmInit = true; setGm(Boolean(v.fixture) && !bench, false); }
   if (ui.actor && !figureById(v, ui.actor)) ui.actor = undefined;
@@ -801,6 +824,7 @@ function show(v: PlayView) {
   showEngine(v);
   showRulings(v);
   showInspect(v);
+  popDraw(v);
   showMonsters(v);
   showParty(v);
   showTray(v);
@@ -844,9 +868,10 @@ function clearRect() {
   const top = Math.max(0, ...['#hud-timeline', '#order-wrap', '#hud-top-right'].map(sel => box(sel)?.bottom ?? 0));
   const bar = box('#decision-wrap');
   const rail = box('#elements-wrap');
+  const side = box('#inspect');
   return {
     left: left + margin, top: top + margin,
-    right: (rail?.left ?? innerWidth) - margin,
+    right: Math.min(rail?.left ?? innerWidth, side?.left ?? innerWidth) - margin,
     bottom: (bar && bar.height > 0 ? bar.top : innerHeight) - margin,
   };
 }
@@ -1045,7 +1070,7 @@ function showYou(v: PlayView) {
       h('div', { className: 'zone-chip' }, h('div', { className: 'zone-num', textContent: String(x.counts.discard) }), h('div', { className: 'zone-lbl', textContent: 'Disc' })),
       h('div', { className: 'zone-chip' }, h('div', { className: 'zone-num', textContent: String(x.counts.lost) }), h('div', { className: 'zone-lbl', textContent: 'Lost' })),
       h('div', { className: 'zone-chip' }, h('div', { className: 'zone-num', textContent: String(x.counts.active) }), h('div', { className: 'zone-lbl', textContent: 'Active' })),
-      h('div', { className: 'zone-chip', title: `Modifier deck: ${x.modifiers.draw} to draw; discarded ${x.modifiers.discard.join(' ') || 'none'}${x.modifiers.reshuffle ? ' (reshuffle at round end)' : ''}` },
+      h('div', { className: 'zone-chip', data: { deck: `hero:${x.id}` }, tabIndex: 0, title: `Modifier deck: ${x.modifiers.draw} to draw; discarded ${x.modifiers.discard.join(' ') || 'none'}${x.modifiers.reshuffle ? ' (reshuffle at round end)' : ''}` },
         h('div', { className: 'zone-num', textContent: `${x.modifiers.draw}/${modTotal}` }),
         h('div', { className: 'zone-lbl', textContent: 'Mods' }),
       ),
@@ -1266,14 +1291,6 @@ function proposalDecision(v: PlayView): Decision | undefined {
     buttons: [...(isHost ? [{ label: 'Accept and restore', primary: true, run: () => submit({ type: 'rollback', to: p.to }) }] : []), { label: 'Dismiss', run: () => submit({ type: 'dismiss' }) }] };
 }
 
-/** The manual attack the board has staged (an acting figure and an enemy picked): the fields are in the stats popup, the button is here. */
-function stagedAttack(v: PlayView): Decision | undefined {
-  const actor = figureById(v, ui.actor);
-  const f = figureById(v, ui.inspect);
-  if (!actor || !f || actor.id === f.id || sideOf(actor) === sideOf(f) || !canControl(v, actor) || v.hero || v.result) return undefined;
-  return { prompt: `${actor.label} attacks ${f.label}`, buttons: [{ label: `Attack ${f.label}`, primary: true, run: () => fireAttack(v, actor, f) }] };
-}
-
 /** GM edits are pending: what changed in plain words (old → new), an optional note, then commit them as one ruling or discard them. */
 function gmPendingDecision(v: PlayView): Decision | null {
   if (!isHost || !gmStage?.actions.length || !hosted) return null;
@@ -1313,7 +1330,7 @@ function mainDecision(v: PlayView): Decision | null {
 
 function decisionFor(v: PlayView): Decision | null {
   const main = mainDecision(v);
-  const also = [proposalDecision(v), stagedAttack(v)].filter((d): d is Decision => d !== undefined);
+  const also = [proposalDecision(v)].filter((d): d is Decision => d !== undefined);
   const hint = main && !main.buttons.length && !main.detail ? hintText(v) : '';
   const base = main ?? (also.length ? { prompt: '', buttons: [] } : null);
   if (!base) return null;
@@ -1369,16 +1386,16 @@ function showRulings(v: PlayView) {
 /** Fires the manual attack staged in the stats popup (the numbers it holds), as a command. */
 function fireAttack(v: PlayView, actor: FigureView, f: FigureView) {
   submit({ type: 'attack', attacker: actor.id, target: f.id, value: Number(ui.attack.value) || 0, pierce: Number(ui.attack.pierce) || 0,
-    conditions: [...ui.attack.conditions], ...(ui.attack.mode ? { mode: ui.attack.mode as 'advantage' | 'disadvantage' } : {}), ...(ui.attack.curse ? { curse: true } : {}) });
+    conditions: [...ui.attack.conditions], ...(ui.attack.mode ? { mode: ui.attack.mode as 'advantage' | 'disadvantage' } : {}), ...(ui.attack.curse ? { curse: true } : {}),
+    ...(isHost && ui.gm && ui.atk.force.some(Boolean) ? { force: ui.atk.force.slice(0, ui.attack.mode ? 2 : 1).filter(Boolean) } : {}) });
 }
 
-/** Puts the stats popup beside the figure (or prop) it is about, inside the clear part of the screen. */
+/** Puts the popup beside the prop it is about, inside the clear part of the screen. */
 function placePop() {
-  const panel = $('#inspect');
+  const panel = $('#prop-pop');
   const v = view;
   if (panel.hidden || !v) return;
-  const f = figureById(v, ui.inspect);
-  const hex = f?.hex ?? v.board.props.find(p => p.id === ui.prop)?.hex;
+  const hex = v.board.props.find(p => p.id === ui.prop)?.hex;
   if (!hex) return;
   const at = scene.screenOf(hex);
   if (![at.x, at.y].every(Number.isFinite)) return;
@@ -1443,106 +1460,176 @@ scene.onHover = pick => {
   }
 };
 
-function showInspect(v: PlayView) {
-  const panel = $('#inspect');
-  const closeBtn = button('×', () => { ui.inspect = undefined; ui.prop = undefined; show(v); }, { className: 'insp-close', aria: { label: 'Close inspector' } });
+/** The selected prop's popup (a door, trap or loot): beside the prop, with what can be done to it. */
+function showProp(v: PlayView) {
+  const panel = $('#prop-pop');
   const prop = v.board.props.find(p => p.id === ui.prop);
-  if (prop && !ui.inspect) {
-    panel.hidden = false;
-    panel.replaceChildren(...nodes(
-      h('div', { className: 'insp-header' },
-        h('div', { className: 'insp-title-wrap' },
-          h('div', { className: 'insp-eyebrow', textContent: `${prop.kind} · ${prop.hex.q},${prop.hex.r}` }),
-          h('h2', { textContent: prop.prefab }),
-        ),
-        closeBtn,
-      ),
-      prop.kind === 'door' && !prop.open ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' }), { className: 'primary' }) : null,
-      prop.kind === 'trap' && figureById(v, ui.actor) ? button(`Spring trap on ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'trap', figure: ui.actor!, prop: prop.id }), { className: 'primary' }) : null,
-      (prop.kind === 'loot' || prop.kind === 'chest') && figureById(v, ui.actor)?.kind === 'hero' ? button(`Loot with ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'loot', figure: ui.actor!, prop: prop.id, reason: 'looted by hand' }), { className: 'primary' }) : null,
-      ui.gm ? h('div', { className: 'gm-tools' }, h('div', { className: 'section-micro-label', textContent: 'GM' }),
-        ['obstacle', 'trap', 'hazard', 'difficult'].includes(prop.kind) ? button(`Remove ${prop.kind}`, () => submit({ type: 'gm', edit: { kind: 'terrain', hex: prop.hex, terrain: null } })) : null,
-        prop.kind === 'door' && prop.open ? button('Close door', () => submit({ type: 'gm', edit: { kind: 'door', hex: prop.hex, open: false } })) : null,
-        prop.kind === 'loot' ? button('Remove coins', () => submit({ type: 'gm', edit: { kind: 'coins', hex: prop.hex, coins: 0 } })) : null) : null,
-    ));
-    return;
-  }
-  const f = figureById(v, ui.inspect);
-  if (!f) { panel.replaceChildren(); panel.hidden = true; return; }
+  if (!prop || ui.inspect) { panel.replaceChildren(); panel.hidden = true; return; }
+  const closeBtn = button('×', () => { ui.prop = undefined; show(v); }, { className: 'insp-close', aria: { label: 'Close' } });
   panel.hidden = false;
-  const actor = figureById(v, ui.actor);
-  const eyebrow = f.kind === 'monster'
-    ? `${f.elite ? 'Elite' : 'Normal'} Monster · Lv ${v.level}`
-    : f.kind === 'hero' ? 'Hero' : f.kind === 'objective' ? (f.ally ? 'Escort' : 'Objective') : 'Summon';
+  panel.replaceChildren(...nodes(
+    h('div', { className: 'insp-header' },
+      h('div', { className: 'insp-title-wrap' },
+        h('div', { className: 'insp-eyebrow', textContent: `${prop.kind} · ${prop.hex.q},${prop.hex.r}` }),
+        h('h2', { textContent: prop.prefab }),
+      ),
+      closeBtn,
+    ),
+    prop.kind === 'door' && !prop.open ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' }), { className: 'primary' }) : null,
+    prop.kind === 'trap' && figureById(v, ui.actor) ? button(`Spring trap on ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'trap', figure: ui.actor!, prop: prop.id }), { className: 'primary' }) : null,
+    (prop.kind === 'loot' || prop.kind === 'chest') && figureById(v, ui.actor)?.kind === 'hero' ? button(`Loot with ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'loot', figure: ui.actor!, prop: prop.id, reason: 'looted by hand' }), { className: 'primary' }) : null,
+    ui.gm ? h('div', { className: 'gm-tools' }, h('div', { className: 'section-micro-label', textContent: 'GM' }),
+      ['obstacle', 'trap', 'hazard', 'difficult'].includes(prop.kind) ? button(`Remove ${prop.kind}`, () => submit({ type: 'gm', edit: { kind: 'terrain', hex: prop.hex, terrain: null } })) : null,
+      prop.kind === 'door' && prop.open ? button('Close door', () => submit({ type: 'gm', edit: { kind: 'door', hex: prop.hex, open: false } })) : null,
+      prop.kind === 'loot' ? button('Remove coins', () => submit({ type: 'gm', edit: { kind: 'coins', hex: prop.hex, coins: 0 } })) : null) : null,
+  ));
+}
 
-  const attackForm = () => {
-    if (!actor || actor.id === f.id || sideOf(actor) === sideOf(f) || !canControl(v, actor)) return null;
-    const key = `${actor.id}>${f.id}@${v.revision}`;
-    if (ui.attackFor !== key.split('@')[0]) {
-      ui.attackFor = key.split('@')[0];
-      const pending = v.pendingAttack?.hero === actor.id ? v.pendingAttack : null;
-      ui.attack = { value: String(defaultAttack(v, actor)), pierce: String(pending?.pierce ?? actor.base?.pierce ?? 0), mode: '',
-        conditions: new Set([...(actor.base?.conditions ?? []), ...(pending?.conditions ?? [])].filter((c): c is Condition => conditionNames.includes(c as Condition))),
-        curse: pending?.curse ?? false };
-    }
-    const value = h('input', { type: 'number', min: '0', value: ui.attack.value, aria: { label: 'Attack value' }, oninput: () => { ui.attack.value = value.value; } } as Partial<HTMLInputElement>);
-    const pierce = h('input', { type: 'number', min: '0', value: ui.attack.pierce, aria: { label: 'Pierce' }, oninput: () => { ui.attack.pierce = pierce.value; } } as Partial<HTMLInputElement>);
-    const mode = h('select', { aria: { label: 'Advantage' }, onchange: () => { ui.attack.mode = mode.value; } } as Partial<HTMLSelectElement>,
-      new Option('normal', ''), new Option('advantage', 'advantage'), new Option('disadvantage', 'disadvantage'));
-    mode.value = ui.attack.mode;
-    const curse = h('input', { type: 'checkbox', checked: ui.attack.curse, aria: { label: 'Add curse' }, onchange: () => { ui.attack.curse = curse.checked; } } as Partial<HTMLInputElement>);
-    // The fields are here; the button that fires the attack is in the decision bar (Enter in a field fires it too).
-    const fire = (e: Event) => { e.preventDefault(); fireAttack(v, actor, f); };
-    return h('form', { className: 'attack', onsubmit: fire, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT' && (e.target as HTMLInputElement).type === 'number') fire(e); } } as Partial<HTMLFormElement>,
-      h('h3', { textContent: `Attack Resolver · ${actor.label}` }),
-      h('div', { className: 'row' }, h('label', {}, 'Atk', value), h('label', {}, 'Pierce', pierce), mode),
+/** The modifier deck a figure draws from: the monsters' shared deck, or its character's (a summon uses its owner's). */
+function deckOf(v: PlayView, f: FigureView): { key: string; title: string; deck: DeckView } | null {
+  if (f.kind === 'monster') return { key: 'monster', title: 'Monster attack modifiers', deck: v.monsterModifiers };
+  const hero = v.heroes.find(x => x.id === (f.kind === 'hero' ? f.id : f.owner));
+  return hero ? { key: `hero:${hero.id}`, title: `${hero.name}'s attack modifiers`, deck: hero.modifiers } : null;
+}
+installDeckHover(key => {
+  const v = view;
+  if (!v) return null;
+  if (key === 'monster') return { title: 'Monster attack modifiers', deck: v.monsterModifiers };
+  const hero = v.heroes.find(x => `hero:${x.id}` === key);
+  return hero ? { title: `${hero.name}'s attack modifiers`, deck: hero.modifiers } : null;
+});
+
+/** The cards to draw first, which only the host may name: what a GM picks to see how an attack resolves. */
+const FORCE_CARDS = ['+0', '+1', '-1', '+2', '-2', 'x2', 'null', 'bless', 'curse'];
+
+/**
+ * The attack by hand, in the figure's panel: who attacks whom, the numbers, and (for the host in GM mode) which modifier card
+ * comes out. Shown in GM mode for any figure, characters included, and otherwise when an acting figure of yours faces an enemy.
+ */
+function attackSection(v: PlayView, f: FigureView): HTMLElement | null {
+  if (v.result || !f.alive) return null;
+  const actor = figureById(v, ui.actor);
+  const facing = actor && actor.id !== f.id && sideOf(actor) !== sideOf(f) && canControl(v, actor);
+  if (!ui.gm && (!facing || v.hero)) return null;
+  const alive = v.figures.filter(x => x.alive && (x.kind !== 'objective' || !x.ally));
+  // The pair: the acting figure against the selected enemy; or the selected figure against the nearest enemy; the selects change either.
+  const pairKey = `${ui.actor ?? ''}>${f.id}`;
+  if (ui.atk.for !== pairKey) ui.atk = { for: pairKey, attacker: undefined, target: undefined, force: ['', ''] };
+  let attacker = alive.find(x => x.id === ui.atk.attacker && canControl(v, x)) ?? (facing ? actor! : canControl(v, f) ? f : actor && canControl(v, actor) ? actor : undefined);
+  if (!attacker) return h('section', { className: 'fp-sec attack-sec' }, h('div', { className: 'section-micro-label', textContent: 'Attack by hand' }),
+    h('p', { className: 'help', textContent: 'Select one of your figures first, then click the enemy it attacks.' }));
+  const foes = alive.filter(x => sideOf(x) !== sideOf(attacker!) && x.kind !== 'objective' || (x.kind === 'objective' && !x.ally && sideOf(attacker!) === 'party'));
+  const near = (a: FigureView, b: FigureView) => Math.max(Math.abs(a.hex.q - b.hex.q), Math.abs(a.hex.r - b.hex.r), Math.abs(a.hex.q + a.hex.r - b.hex.q - b.hex.r));
+  const target = foes.find(x => x.id === ui.atk.target) ?? (sideOf(f) !== sideOf(attacker) ? f : [...foes].sort((a, b) => near(attacker!, a) - near(attacker!, b))[0]);
+  if (!target) return h('section', { className: 'fp-sec attack-sec' }, h('div', { className: 'section-micro-label', textContent: 'Attack by hand' }), h('p', { className: 'help', textContent: 'No enemy on the table to attack.' }));
+  const key = `${attacker.id}>${target.id}`;
+  if (ui.attackFor !== key) {
+    ui.attackFor = key;
+    const pending = v.pendingAttack?.hero === attacker.id ? v.pendingAttack : null;
+    ui.attack = { value: String(defaultAttack(v, attacker)), pierce: String(pending?.pierce ?? attacker.base?.pierce ?? 0), mode: '',
+      conditions: new Set([...(attacker.base?.conditions ?? []), ...(pending?.conditions ?? [])].filter((c): c is Condition => conditionNames.includes(c as Condition))),
+      curse: pending?.curse ?? false };
+  }
+  const who = (x: FigureView) => `${x.label}${x.elite ? ' ★' : ''} (${x.hp}/${x.maxHp})`;
+  const attackerSel = h('select', { aria: { label: 'Attacker' }, onchange: () => { ui.atk.attacker = attackerSel.value; show(v); } } as Partial<HTMLSelectElement>,
+    ...alive.filter(x => canControl(v, x)).map(x => { const o = new Option(who(x), x.id); o.selected = x.id === attacker!.id; return o; }));
+  const targetSel = h('select', { aria: { label: 'Target' }, onchange: () => { ui.atk.target = targetSel.value; show(v); } } as Partial<HTMLSelectElement>,
+    ...foes.map(x => { const o = new Option(who(x), x.id); o.selected = x.id === target.id; return o; }));
+  const value = h('input', { type: 'number', min: '0', value: ui.attack.value, aria: { label: 'Attack value' }, oninput: () => { ui.attack.value = value.value; } } as Partial<HTMLInputElement>);
+  const pierce = h('input', { type: 'number', min: '0', value: ui.attack.pierce, aria: { label: 'Pierce' }, oninput: () => { ui.attack.pierce = pierce.value; } } as Partial<HTMLInputElement>);
+  const mode = h('select', { aria: { label: 'Advantage' }, onchange: () => { ui.attack.mode = mode.value; show(v); } } as Partial<HTMLSelectElement>,
+    new Option('normal', ''), new Option('advantage', 'advantage'), new Option('disadvantage', 'disadvantage'));
+  mode.value = ui.attack.mode;
+  const curse = h('input', { type: 'checkbox', checked: ui.attack.curse, aria: { label: 'Add curse' }, onchange: () => { ui.attack.curse = curse.checked; } } as Partial<HTMLInputElement>);
+  const picks = [0, 1].slice(0, ui.attack.mode ? 2 : 1).map(i => {
+    const sel = h('select', { aria: { label: i ? 'Second modifier card' : 'Modifier card' }, onchange: () => { ui.atk.force[i] = sel.value; } } as Partial<HTMLSelectElement>,
+      new Option(i ? 'second draw: from the deck' : 'from the deck (random)', ''), ...FORCE_CARDS.map(c => new Option(c === 'bless' ? 'bless (×2)' : c === 'curse' ? 'curse (null)' : c.replace('-', '−'), c)));
+    sel.value = ui.atk.force[i] ?? '';
+    return sel;
+  });
+  const deck = deckOf(v, attacker);
+  const fire = (e?: Event) => { e?.preventDefault(); fireAttack(v, attacker!, target); };
+  const last = v.lastDraw && v.lastDraw.attacker === attacker.id ? v.lastDraw : null;
+  return h('form', { className: 'fp-sec attack-sec attack', onsubmit: fire, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT' && (e.target as HTMLInputElement).type === 'number') fire(e); } } as Partial<HTMLFormElement>,
+    h('div', { className: 'section-micro-label', textContent: 'Attack by hand' }),
+    h('p', { className: 'help', textContent: 'Pick who attacks whom, set the numbers, and press the button: a modifier card is drawn and the damage applied.' }),
+    h('div', { className: 'atk-pair' }, h('label', {}, 'Attacker', attackerSel), h('label', {}, 'Target', targetSel)),
+    h('div', { className: 'row' }, h('label', {}, 'Atk', value), h('label', {}, 'Pierce', pierce), mode),
+    isHost && ui.gm ? h('div', { className: 'atk-force' }, h('div', { className: 'section-micro-label', textContent: 'GM: the modifier card drawn' }), h('div', { className: 'row' }, ...picks)) : null,
+    h('details', { className: 'attack-extra' }, h('summary', { textContent: `Also inflicts${ui.attack.conditions.size || ui.attack.curse ? ` (${ui.attack.conditions.size + Number(ui.attack.curse)})` : ''}` }),
       h('div', { className: 'attack-conds' }, ...conditionNames.map(c => h('label', { className: 'check' },
         h('input', { type: 'checkbox', checked: ui.attack.conditions.has(c), aria: { label: `Add ${c}` }, onchange: (e: Event) => {
           if ((e.target as HTMLInputElement).checked) ui.attack.conditions.add(c); else ui.attack.conditions.delete(c);
         } } as Partial<HTMLInputElement>), c)),
-        h('label', { className: 'check' }, curse, 'curse')));
-  };
+        h('label', { className: 'check' }, curse, 'curse'))),
+    deck ? h('div', { className: 'atk-deck', data: { deck: deck.key }, tabIndex: 0 }, deckPips(deck.deck, 'compact')) : null,
+    h('button', { type: 'submit', className: 'primary atk-go', textContent: `Attack ${target.label}`, title: `${attacker.label} attacks ${target.label}` }),
+    last ? h('p', { className: 'atk-last', textContent: last.text }) : null);
+}
 
-  const moveVal = f.base ? String(f.base.move) : '—';
-  const atkVal = f.base ? String(f.base.attack) : '—';
-  const shieldVal = String((f.base?.shield ?? 0) + f.shield);
-  const retalVal = String((f.base?.retaliate ?? 0) + f.retaliate);
+/** The selected figure, as a panel down the right side of the table: stats, ability card, modifier deck, conditions and tools. */
+function showInspect(v: PlayView) {
+  showProp(v);
+  const panel = $('#inspect');
+  const f = figureById(v, ui.inspect);
+  if (!f) { panel.replaceChildren(); panel.hidden = true; return; }
+  panel.hidden = false;
+  panel.dataset.figure = f.id;
+  const hero = f.kind === 'hero' ? v.heroes.find(x => x.id === f.id) : undefined;
+  const side = f.kind === 'monster' ? (f.elite ? 'elite' : 'monster') : f.kind === 'summon' ? 'summon' : f.kind === 'objective' && !f.ally ? 'monster' : 'hero';
+  const eyebrow = f.kind === 'monster'
+    ? `${f.elite ? 'Elite' : 'Normal'} · level ${v.level}`
+    : f.kind === 'hero' ? `${hero?.className ?? 'Hero'} · level ${hero?.level ?? ''}` : f.kind === 'objective' ? (f.ally ? 'Escort' : 'Objective') : 'Summon';
+  const card = f.kind === 'monster' ? v.monsterClasses.find(m => m.classId === f.classId)?.card : undefined;
+  const deck = deckOf(v, f);
+  const stat = (label: string, val: string) => h('div', { className: 'stat-box' }, h('div', { className: 'stat-box-label', textContent: label }), h('div', { className: 'stat-box-val', textContent: val }));
+  const shield = (f.base?.shield ?? 0) + f.shield, retal = (f.base?.retaliate ?? 0) + f.retaliate;
 
   panel.replaceChildren(...nodes(
-    h('div', { className: 'insp-header' },
+    h('header', { className: 'fp-head' },
+      f.kind === 'monster' ? h('span', { className: `fp-badge ${side}`, textContent: String(f.standee) }) : svgBox(heroCrestSvg(f.classId ?? hero?.classId ?? ''), `fp-badge ${side}`),
       h('div', { className: 'insp-title-wrap' },
         h('div', { className: 'insp-eyebrow', textContent: eyebrow }),
-        h('h2', { textContent: f.elite ? `${f.label} ★` : f.label }),
-      ),
-      closeBtn,
-    ),
-    h('div', { className: 'hp-control-row' },
-      h('span', { className: 'hp-control-label', textContent: 'Hit Points' }),
-      h('div', { className: 'hp-control-btns' },
-        button('−', () => submit({ type: 'hp', figure: f.id, delta: -1 }), { className: 'hp-step-btn', aria: { label: `Damage ${f.label} 1` } }),
+        h('h2', { textContent: f.elite ? `${f.label} ★` : f.label }))),
+    h('div', { className: 'fp-hp' },
+      hpTicksBar(f, `hp-ticks ${side}`),
+      h('div', { className: 'fp-hp-row' },
         h('span', { className: 'hp-val-mono', textContent: `${f.hp} / ${f.maxHp}` }),
-        button('+', () => submit({ type: 'hp', figure: f.id, delta: 1 }), { className: 'hp-step-btn', aria: { label: `Heal ${f.label} 1` } }),
-      ),
-    ),
-    h('div', { className: 'insp-stats-grid' },
-      h('div', { className: 'stat-box' }, h('div', { className: 'stat-box-label', textContent: 'Move' }), h('div', { className: 'stat-box-val', textContent: moveVal })),
-      h('div', { className: 'stat-box' }, h('div', { className: 'stat-box-label', textContent: 'Atk' }), h('div', { className: 'stat-box-val', textContent: atkVal })),
-      h('div', { className: 'stat-box' }, h('div', { className: 'stat-box-label', textContent: 'Shield' }), h('div', { className: 'stat-box-val', textContent: shieldVal })),
-      h('div', { className: 'stat-box' }, h('div', { className: 'stat-box-label', textContent: 'Retal' }), h('div', { className: 'stat-box-val', textContent: retalVal })),
-    ),
-    h('div', {},
-      h('div', { className: 'section-micro-label', textContent: 'Conditions' }),
-      h('div', { className: 'conds' }, ...conditionNames.map(c => button(c, () => submit({ type: 'condition', figure: f.id, condition: c, on: !f.conditions.includes(c), reason: 'set by hand' }), {
-        className: `cond-toggle ${c}`, ...(glossOf(c) ? { data: { tip: c } } : { title: c }), aria: { pressed: String(f.conditions.includes(c)), label: `${c} on ${f.label}` } }))),
-      h('div', { className: 'conds' },
-        button('Bless', () => submit({ type: 'modifier-card', figure: f.id, card: 'bless' }), { className: 'cond-toggle bless', aria: { label: `Bless ${f.label}` } }),
-        button('Curse', () => submit({ type: 'modifier-card', figure: f.id, card: 'curse' }), { className: 'cond-toggle curse', aria: { label: `Curse ${f.label}` } })),
-    ),
+        pendingDiff(f),
+        h('span', { className: 'hp-control-btns' },
+          button('−', () => submit({ type: 'hp', figure: f.id, delta: -1 }), { className: 'hp-step-btn', aria: { label: `Damage ${f.label} 1` } }),
+          button('+', () => submit({ type: 'hp', figure: f.id, delta: 1 }), { className: 'hp-step-btn', aria: { label: `Heal ${f.label} 1` } })))),
+    f.base ? h('div', { className: 'insp-stats-grid fp-stats' }, stat('Move', String(f.base.move)), stat('Attack', String(f.base.attack)),
+      ...(f.base.range ? [stat('Range', String(f.base.range))] : []), stat('Shield', String(shield)), stat('Retal', String(retal)),
+      ...(f.flying ? [stat('Flying', '✓')] : [])) : h('div', { className: 'insp-stats-grid fp-stats' }, stat('Shield', String(shield)), stat('Retal', String(retal)),
+      ...(hero ? [stat('XP', String(hero.xp)), stat('Gold', String(hero.coins))] : [])),
+    f.stats && f.kind === 'summon' ? h('p', { className: 'help', textContent: f.stats }) : null,
+    deck ? h('section', { className: 'fp-sec fp-mods' },
+      h('div', { className: 'fp-sec-head' }, h('span', { className: 'section-micro-label', textContent: 'Attack modifiers' }),
+        h('span', { className: 'fp-sec-btns' },
+          button('+ Bless', () => submit({ type: 'modifier-card', figure: f.id, card: 'bless' }), { className: 'cond-toggle bless', aria: { label: `Bless ${f.label}` } }),
+          button('+ Curse', () => submit({ type: 'modifier-card', figure: f.id, card: 'curse' }), { className: 'cond-toggle curse', aria: { label: `Curse ${f.label}` } }))),
+      h('div', { className: 'fp-mods-body', data: { deck: deck.key }, tabIndex: 0 }, deckPips(deck.deck, 'compact'))) : null,
+    card && !card.lines.every(l => l === '(no card data)') ? h('section', { className: 'fp-sec fp-card' },
+      h('div', { className: 'section-micro-label', textContent: `Ability card · initiative ${card.initiative}` }),
+      monsterCardEl(monsterName(v, f.classId), card, 'mini')) : null,
+    hero ? h('section', { className: 'fp-sec fp-chosen' }, h('div', { className: 'section-micro-label', textContent: 'Chosen cards' }),
+      hero.plan ? ('rest' in hero.plan ? h('p', { className: 'help', textContent: 'Resting this round.' })
+        : h('ul', { className: 'card-lines' }, ...hero.plan.cards.map((c, i) => h('li', {}, `${c.name} · ${c.initiative}${i === (hero.plan as { lead: number }).lead ? ' (leads)' : ''}`))))
+        : h('p', { className: 'help', textContent: hero.ready ? 'Chosen, face down.' : hero.exhausted ? 'Exhausted.' : 'Not chosen yet.' })) : null,
+    attackSection(v, f),
+    h('section', { className: 'fp-sec fp-conds' },
+      h('div', { className: 'section-micro-label', textContent: 'Conditions and effects' }),
+      f.conditions.length ? conditionChips(f) : h('p', { className: 'help', textContent: 'None.' }),
+      f.notes?.length ? h('p', { className: 'help', textContent: f.notes.join(' · ') }) : null,
+      h('details', { className: 'fp-set-conds' },
+        h('summary', { textContent: 'Set by hand' }),
+        h('div', { className: 'conds' }, ...conditionNames.map(c => button(c, () => submit({ type: 'condition', figure: f.id, condition: c, on: !f.conditions.includes(c), reason: 'set by hand' }), {
+          className: `cond-toggle ${c}`, ...(glossOf(c) ? { data: { tip: c } } : { title: c }), aria: { pressed: String(f.conditions.includes(c)), label: `${c} on ${f.label}` } }))))),
     summonButtons(v, f),
     gmFigure(v, f),
     itemList(v, f),
-    f.notes?.length ? h('p', { className: 'help', textContent: f.notes.join(' · ') }) : null,
-    attackForm(),
+    h('p', { className: 'fp-hint', textContent: 'Esc or a click on the empty board puts this away.' }),
   ));
 }
 
@@ -1627,6 +1714,7 @@ function showMonsters(v: PlayView) {
       h('h3', {}, m.name, m.card ? h('span', { className: 'init', textContent: ` · ${m.card.initiative}` }) : null),
       h('p', { className: 'help', textContent: `${m.hasNormal ? `Normal: ${m.normal}` : ''}${m.hasElite ? `${m.hasNormal ? ' | ' : ''}Elite: ${m.elite}` : ''}` }),
       m.card ? h('ul', { className: 'card-lines' }, ...m.card.lines.map(l => h('li', {}, formatAbilityRow(l)))) : h('p', { className: 'help', textContent: `Deck ${m.draw} cards · discard ${m.discard}` }))),
+    h('div', { className: 'monster-class mod-deck-block', data: { deck: 'monster' }, tabIndex: 0 }, h('div', { className: 'section-micro-label', textContent: 'Monster attack modifiers' }), deckPips(v.monsterModifiers, 'compact')),
     h('p', { className: 'help', textContent: `${v.figures.filter(f => f.kind === 'monster').length} monsters on the board${v.hiddenMonsters ? `, ${v.hiddenMonsters} behind closed doors` : ''} · monster level ${v.level} · monster modifiers ${v.monsterModifiers.draw} left${v.monsterModifiers.bless ? ` (${v.monsterModifiers.bless} bless)` : ''}${v.monsterModifiers.curse ? ` (${v.monsterModifiers.curse} curse)` : ''}${v.lootDeck ? ` · loot deck ${v.lootDeck.draw} left` : ''}` }),
     ...v.notes.map(n => h('p', { className: 'help scenario-note', textContent: n })),
     ...storyBlocks(v),
@@ -1902,6 +1990,8 @@ scene.onPick = (pick: Pick) => {
     const reachable = onTurn(v, actor) && reach(v, actor, moveBudget(v, actor)).some(x => hexKey(x) === hexKey(pick.hex!));
     if (ui.gm || reachable) { submit({ type: 'move', figure: actor.id, hex: pick.hex }); return; }
     if (!v.hero) $('#message').textContent = 'That hex is out of reach. Turn on GM mode to place a figure anywhere.';
+    // A click on the empty board that moves nothing puts the figure panel away.
+    if (ui.inspect) { ui.inspect = undefined; show(v); }
     return;
   }
   ui.prop = prop?.id;

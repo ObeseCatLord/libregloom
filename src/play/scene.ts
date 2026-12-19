@@ -13,6 +13,7 @@ import { ArtBoard, ART_LIFT, type ArtFigure } from '../art/skin/board';
 import { artFor, library } from '../art/skin/library';
 import type { FigureView, PlayView } from './rules';
 import type { Ghost, PlanMarks } from './plan-marks';
+import { Plate, Plates } from './plates';
 
 type Figures = PlayView['figures'];
 export type Pick = { figure?: string; hex?: Hex; prop?: string };
@@ -96,148 +97,6 @@ export function walkPath(from: Hex, to: Hex, floor: Set<string>): Hex[] {
 }
 const areaMaterial = new T.MeshBasicMaterial({ color: '#d94f63', transparent: true, opacity: .42, depthWrite: false });
 
-function plateKey(f: FigureView, selected: boolean) {
-  return `${f.kind}|${f.name}|${f.standee}|${f.elite}|${f.hp}/${f.maxHp}|${f.conditions.join(',')}|${selected}`;
-}
-
-function unitPlate(f: FigureView, selected: boolean) {
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d')!;
-  const isHero = f.kind !== 'monster';
-  const isElite = f.kind === 'monster' && f.elite;
-  const baseName = f.kind === 'monster'
-    ? f.name.replace(new RegExp(`\\s*#?${f.standee}$`), '').trim()
-    : f.name;
-  const nameText = (f.kind === 'monster'
-    ? `${baseName} #${f.standee}${isElite ? '★' : ''}`
-    : baseName);
-  const hpText = `${f.hp}/${f.maxHp}`;
-
-  const nameFont = '600 22px "Cinzel", Georgia, serif';
-  const hpFont = '500 20px "Roboto Mono", monospace';
-  const condFont = '700 16px "Roboto Mono", monospace';
-
-  ctx.font = nameFont;
-  const nameW = Math.ceil(ctx.measureText(nameText).width);
-  ctx.font = hpFont;
-  const hpW = Math.ceil(ctx.measureText(hpText).width);
-
-  const padX = 16;
-  const gap = 18;
-  const hasConds = f.conditions.length > 0;
-  let condRowW = 0;
-  if (hasConds) {
-    ctx.font = condFont;
-    for (const c of f.conditions.slice(0, 3)) {
-      condRowW += Math.ceil(ctx.measureText(c.toUpperCase()).width) + 18;
-    }
-  }
-
-  const w = Math.max(196, nameW + hpW + gap + padX * 2, condRowW + padX * 2);
-  const h = hasConds ? 94 : 62;
-  canvas.width = w;
-  canvas.height = h;
-
-  // Forged-slate plate background
-  ctx.fillStyle = 'rgba(10, 14, 20, 0.92)';
-  ctx.beginPath();
-  ctx.roundRect(2, 2, w - 4, h - 4, 8);
-  ctx.fill();
-
-  // Inner subtle frame
-  ctx.strokeStyle = '#161c24';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(4, 4, w - 8, h - 8, 6);
-  ctx.stroke();
-
-  // Outer border (hero jade, normal iron-slate, elite gold, selected brass)
-  ctx.strokeStyle = selected
-    ? '#d8b45c'
-    : isElite
-      ? 'rgba(245, 211, 102, 0.65)'
-      : isHero
-        ? 'rgba(78, 201, 143, 0.45)'
-        : '#222a36';
-  ctx.lineWidth = selected ? 3 : 2;
-  ctx.beginPath();
-  ctx.roundRect(2, 2, w - 4, h - 4, 8);
-  ctx.stroke();
-
-  // Name & HP text
-  ctx.font = nameFont;
-  ctx.fillStyle = isElite ? '#f5d366' : '#eef1f6';
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  ctx.fillText(nameText, padX, 24);
-
-  ctx.font = hpFont;
-  ctx.fillStyle = '#9aa4b4';
-  ctx.textAlign = 'right';
-  ctx.fillText(hpText, w - padX, 24);
-
-  // HP bar track
-  const barX = padX;
-  const barY = 42;
-  const barW = w - padX * 2;
-  const barH = 8;
-  ctx.fillStyle = '#161c24';
-  ctx.beginPath();
-  ctx.roundRect(barX, barY, barW, barH, 4);
-  ctx.fill();
-
-  // HP bar fill
-  const ratio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
-  if (ratio > 0) {
-    const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-    if (isHero) {
-      grad.addColorStop(0, '#2c7a56');
-      grad.addColorStop(1, '#4ec98f');
-    } else if (isElite) {
-      grad.addColorStop(0, '#b58c1f');
-      grad.addColorStop(1, '#f5d366');
-    } else {
-      grad.addColorStop(0, '#8c2838');
-      grad.addColorStop(1, '#d94f63');
-    }
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.roundRect(barX, barY, Math.max(8, barW * ratio), barH, 4);
-    ctx.fill();
-  }
-
-  // Condition tags row
-  if (hasConds) {
-    ctx.font = condFont;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    let cx = padX;
-    const cy = 60;
-    for (const c of f.conditions.slice(0, 3)) {
-      const label = c.toUpperCase();
-      const tw = Math.ceil(ctx.measureText(label).width);
-      const cw = tw + 12;
-      ctx.fillStyle = 'rgba(201, 162, 77, 0.18)';
-      ctx.strokeStyle = 'rgba(201, 162, 77, 0.58)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(cx, cy, cw, 22, 4);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#f3e4bc';
-      ctx.fillText(label, cx + 6, cy + 12);
-      cx += cw + 6;
-    }
-  }
-
-  const texture = new T.CanvasTexture(canvas);
-  texture.colorSpace = T.SRGBColorSpace;
-  const sprite = new T.Sprite(new T.SpriteMaterial({ map: texture, depthTest: false }));
-  sprite.scale.set(w / 140, h / 140, 1);
-  sprite.renderOrder = 10;
-  return sprite;
-}
-
 export class PlayScene {
   readonly renderer = makeRenderer({ antialias: true, preserveDrawingBuffer: true });
   readonly camera = new T.PerspectiveCamera(36, 1, .1, 400);
@@ -250,8 +109,10 @@ export class PlayScene {
   /** Hexes the page wants stressed right now (an option the pointer is on, in the decision bar). */
   private readonly emphasis = new T.Group();
   private readonly torches = new Torchlight();
+  /** The plates over the figures (page elements, kept at a steady size), and the cards an attack drew. */
+  readonly plates: Plates;
   private readonly mixers = new Map<string, T.AnimationMixer>();
-  private readonly figures = new Map<string, { group: T.Group; label: T.Sprite; key: string; hex: string; art?: ArtFigure }>();
+  private readonly figures = new Map<string, { group: T.Group; label: Plate; key: string; hex: string; art?: ArtFigure }>();
   /** The authored art for this scenario (GH2E 1 and 2, from this client's private files), when it is loaded and fits. */
   private art: ArtBoard | null = null;
   private artPending = '';
@@ -259,7 +120,7 @@ export class PlayScene {
   private orbiting = false;
   private readonly hemi = new T.HemisphereLight('#9aa8c4', '#3a2c20', 1.25);
   /** Figures that have left the table and are still playing out their exit (a walk, a trap, a fade). */
-  private readonly leavers = new Map<string, { group: T.Group; label: T.Sprite; art?: ArtFigure }>();
+  private readonly leavers = new Map<string, { group: T.Group; label: Plate; art?: ArtFigure }>();
   /** Loot coins already on the table, so a new one pops in. */
   private readonly seenLoot = new Set<string>();
   /** How long the exits of this revision take before a dropped coin pops. */
@@ -322,6 +183,7 @@ export class PlayScene {
     renderer.shadowMap.enabled = !lowfx;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
     stage.append(renderer.domElement);
+    this.plates = new Plates(stage, scene, camera);
     this.orbit = new OrbitControls(camera, renderer.domElement);
     this.orbit.maxPolarAngle = Math.PI * .48;
     this.orbit.addEventListener('start', () => { this.orbiting = true; });
@@ -348,6 +210,7 @@ export class PlayScene {
       }
       if (lowfx && performance.now() - lastDraw < 100) camera.updateMatrixWorld();
       else { lastDraw = performance.now(); renderer.render(scene, camera); }
+      this.plates.update();
       this.onFrame();
     });
     new ResizeObserver(() => {
@@ -491,7 +354,7 @@ export class PlayScene {
     }
   }
 
-  private leave(id: string, entry: { group: T.Group; label: T.Sprite; art?: ArtFigure }, from: Hex | null, g: PlayView['fallen'][number]) {
+  private leave(id: string, entry: { group: T.Group; label: Plate; art?: ArtFigure }, from: Hex | null, g: PlayView['fallen'][number]) {
     entry.label.visible = false;
     entry.art?.freeze();
     const group = entry.group;
@@ -880,7 +743,6 @@ export class PlayScene {
     for (const f of list) {
       seen.add(f.id);
       const selected = f.id === selectedId;
-      const pKey = plateKey(f, selected);
       const look = `${f.kind}:${f.classId}:${f.elite}:${this.art?.lookOf(f) ?? ''}`;
       let entry = this.figures.get(f.id);
       if (entry && entry.key !== look) { entry.group.removeFromParent(); this.figures.delete(f.id); entry = undefined; }
@@ -889,11 +751,10 @@ export class PlayScene {
         const art = this.art?.figure(f) ?? null;
         const { figure, loaded } = art ? this.standArt(f.hex, art) : this.stand(f, f.hex);
         figure.name = f.id;
-        const label = unitPlate(f, selected);
-        label.userData.plateKey = pKey;
+        const label = new Plate(f.id, figure);
         // Above the tallest horn or crest of the art figure, or the usual height.
-        label.position.y = art ? Math.max(2.1, art.top + .4) : 2.1;
-        figure.add(label);
+        label.height = art ? Math.max(2.1, art.top + .4) : 2.1;
+        this.plates.add(label);
         this.pieces.add(figure);
         entry = { group: figure, label, key: look, hex: '', art: art ?? undefined };
         // A figure that turns up on a table already drawn (a reveal, a spawn) rises into place, after the tiles.
@@ -902,14 +763,7 @@ export class PlayScene {
         this.pickables.push({ object: figure, kind: 'figure', id: f.id, hex: f.hex, text: f.label });
         loads.push(loaded.then(built => { if (built.mixer) this.mixers.set(f.id, built.mixer); if (built.light) built.light.intensity *= .5; }));
       }
-      if (entry.label.userData.plateKey !== pKey) {
-        const fresh = unitPlate(f, selected);
-        fresh.position.copy(entry.label.position);
-        entry.group.remove(entry.label);
-        entry.group.add(fresh);
-        entry.label = fresh;
-        fresh.userData.plateKey = pKey;
-      }
+      entry.label.set(f, selected);
       if (entry.hex !== hexKey(f.hex)) {
         const { x, z } = hexToWorld(f.hex);
         const from = entry.hex ? entry.hex.split(',').map(Number) : null;
@@ -1004,9 +858,9 @@ export class PlayScene {
     canvas.addEventListener('pointermove', event => {
       if (down || hovering) return;
       hovering = true;
-      requestAnimationFrame(() => { hovering = false; this.onHover(this.hit(event)); });
+      requestAnimationFrame(() => { hovering = false; const pick = this.hit(event); this.plates.hover = pick?.figure; this.onHover(pick); });
     });
-    canvas.addEventListener('pointerleave', () => this.onHover(null));
+    canvas.addEventListener('pointerleave', () => { this.plates.hover = undefined; this.onHover(null); });
     window.addEventListener('pointerup', event => {
       const start = down;
       down = null;
@@ -1030,7 +884,8 @@ export class PlayScene {
       }
       const pick = this.hit(event);
       if (moved && start.figure && pick?.hex) this.onDrag(start.figure, pick.hex);
-      else if (!moved && pick) this.onPick(pick);
+      // A click on the empty board (no floor, no figure) is still a pick: the page puts the figure panel away.
+      else if (!moved) this.onPick(pick ?? {});
     });
   }
 

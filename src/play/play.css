@@ -485,7 +485,7 @@ body.play .hud-panel {
 .element.strong .el-orb svg { opacity: 1; color: #080a0e; }
 
 /* 3. CONTEXTUAL UNIT INSPECTOR (MID-RIGHT) */
-#inspect {
+#inspect, #prop-pop {
   position: fixed;
   top: 120px;
   right: 14px;
@@ -502,7 +502,7 @@ body.play .hud-panel {
   flex-direction: column;
   gap: 10px;
 }
-#inspect[hidden], #inspect:empty { display: none; }
+#inspect[hidden], #inspect:empty, #prop-pop[hidden], #prop-pop:empty { display: none; }
 
 .insp-header, .drawer-head {
   display: flex;
@@ -523,7 +523,7 @@ body.play .hud-panel {
   color: var(--brass-end);
 }
 
-.insp-name, #inspect h2 {
+.insp-name, #inspect h2, #prop-pop h2 {
   font-family: var(--font-display);
   font-size: 17px;
   font-weight: 600;
