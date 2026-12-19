@@ -75,6 +75,17 @@ test.describe('plates over the figures', () => {
   });
 });
 
+test('a plate that would sit under a panel fades out instead of showing in its gaps', async ({ page }) => {
+  await open(page);
+  type Avoid = { playScene: { plates: { avoid: () => DOMRect[] } } };
+  // The real panels are avoided: no plate is more than half hidden under the hero panel on the left.
+  const left = await page.evaluate(() => { const r = document.querySelector('#hud-hero-cluster > *')!.getBoundingClientRect(); return { right: r.right, bottom: r.bottom }; });
+  for (const p of (await plates(page)).filter(q => !q.hidden && q.opacity === 1)) expect(p.x < left.right - p.w / 2 && p.y < left.bottom - 4 && p.y > 160, `${p.id} sits over the hero panel`).toBe(false);
+  // Covered by a panel, a plate goes (the page hands the scene the panels' rectangles).
+  await page.evaluate(() => { (window as unknown as Avoid).playScene.plates.avoid = () => [new DOMRect(0, 0, 1440, 900)]; });
+  await expect.poll(async () => (await plates(page)).filter(p => !p.hidden && p.opacity > 0).length, { timeout: 5000 }).toBe(0);
+});
+
 test.describe('the selected figure', () => {
   test('a panel down the right side with no close button; Escape or the empty board puts it away', async ({ page }) => {
     const errors = errorsOf(page);

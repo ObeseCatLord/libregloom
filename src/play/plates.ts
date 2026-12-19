@@ -96,6 +96,10 @@ export class Plates {
   private readonly w = new T.Vector3();
   /** The figure the pointer is on: its name shows. */
   hover: string | undefined;
+  /** The page's panels (screen rectangles): a plate that would sit under one fades out instead of peeking from behind it. */
+  avoid: () => DOMRect[] = () => [];
+  private avoidAt = 0;
+  private avoiding: DOMRect[] = [];
 
   constructor(host: HTMLElement, private readonly root: T.Object3D, private readonly camera: T.Camera) {
     this.layer.className = 'plates';
@@ -160,10 +164,17 @@ export class Plates {
       const h = plate.el.classList.contains('has-conds') ? 32 : 20;
       if (plate.el.dataset.w !== String(w)) { plate.el.dataset.w = String(w); plate.el.style.setProperty('--pw', `${w}px`); }
       const x = Math.min(Math.max(at.x, w / 2 + 2), rect.width - w / 2 - 2);
-      live.push({ plate, x: x - w / 2, y: Math.max(at.y, 112) - h, w, h });
+      live.push({ plate, x: x - w / 2, y: Math.max(at.y, 136) - h, w, h });
     }
     // Plates of figures that stand close do not lie over each other: the nearer one (lower on the screen) keeps its place, the
     // one behind lifts clear above it, and a plate that would have to lift far fades instead.
+    const clock = performance.now();
+    if (clock - this.avoidAt > 250) { this.avoidAt = clock; this.avoiding = this.avoid(); }
+    const bounds = host.getBoundingClientRect();
+    const covered = (p: { x: number; y: number; w: number; h: number }) => this.avoiding.some(r => {
+      const ox = Math.min(p.x + bounds.left + p.w, r.right) - Math.max(p.x + bounds.left, r.left), oy = Math.min(p.y + bounds.top + p.h, r.bottom) - Math.max(p.y + bounds.top, r.top);
+      return ox > 0 && oy > 0 && ox * oy > .3 * p.w * p.h;
+    });
     live.sort((a, b) => b.y - a.y);
     const placed: typeof live = [];
     for (const p of live) {
@@ -176,10 +187,11 @@ export class Plates {
       const far = lift > 46;
       const sel = p.plate.el.classList.contains('sel') || this.hover === p.plate.id;
       const y = far && !sel ? p.y : p.y - lift;
-      p.plate.el.style.opacity = far && !sel ? '.28' : '1';
+      const hide = covered({ x: p.x, y, w: p.w, h: p.h });
+      p.plate.el.style.opacity = hide ? '0' : far && !sel ? '.28' : '1';
       p.plate.el.style.zIndex = String(Math.round(p.y) + (sel ? 1000 : 0));
       p.plate.el.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(y)}px)`;
-      if (!(far && !sel)) placed.push({ ...p, y });
+      if (!(far && !sel) && !hide) placed.push({ ...p, y });
     }
     const now = performance.now();
     for (let i = this.pops.length - 1; i >= 0; i--) {

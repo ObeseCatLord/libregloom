@@ -1411,6 +1411,9 @@ function placePop() {
   panel.style.left = `${Math.round(left)}px`; panel.style.top = `${Math.round(top)}px`;
 }
 scene.onFrame = () => { placePop(); placeTip(); };
+/** Plates fade under the panels instead of showing in their gaps. */
+scene.plates.avoid = () => Array.from(document.querySelectorAll<HTMLElement>('#hud-hero-cluster > *, #tray > *, #hud-timeline, #goal-panel, #zoo-panel, #order li, #decision-wrap > *, #hud-top-right, #elements-wrap, #hud-drawers > *, #inspect, #prop-pop, .piece-box, .chat.docked'))
+  .filter(e => !e.hidden && e.getClientRects().length).map(e => e.getBoundingClientRect());
 
 /** The lighter popup on the pointer: HP, conditions, shield and retaliate, and for a monster its ability card this round. */
 let tipFigure: string | undefined;

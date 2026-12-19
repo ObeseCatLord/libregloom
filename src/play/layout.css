@@ -94,6 +94,8 @@ body.play .zoo-panel { top: var(--edge); right: auto; left: 320px; width: 228px;
 /* The selected figure: a panel down the right side (over the elements), put away with Esc or a click on the empty board. */
 #inspect { top: 60px; right: var(--edge); left: auto; width: 304px; max-height: calc(100vh - 74px); z-index: 26; gap: 9px; padding: 12px 12px 8px; }
 body.play:has(#inspect:not([hidden])) #hud-drawers { right: 328px; }
+/* The camp's chat bar docks at the same corner: the panel starts under it. */
+body.play:has(.chat.docked) #inspect { top: 98px; max-height: calc(100vh - 112px); }
 #inspect .fp-head { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border-panel); }
 #inspect .fp-badge { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; box-sizing: border-box; font: 700 16px var(--font-display); color: #fff; background: #5a1c27; border: 2px solid #e08a96; overflow: hidden; }
 #inspect .fp-badge.hero { background: #1f5a40; border-color: #7fe0b0; } #inspect .fp-badge.summon { background: #1f4a5a; border-color: #86c9e0; } #inspect .fp-badge.elite { background: #6a5410; border-color: #f5d366; }
