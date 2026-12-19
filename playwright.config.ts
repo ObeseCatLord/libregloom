@@ -7,6 +7,12 @@ const gpu = !!process.env.LIBREGLOOM_TEST_GPU;
 const glArgs = gpu ? ['--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--enable-gpu'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 const url = `http://127.0.0.1:${port}`;
 
+// LIBREGLOOM_OFFLINE=1 (the cluster runner, a pod with only a loopback interface): fail every non-loopback lookup at once, since the
+// pages' web font links would otherwise hang their load event, and let WebRTC peers connect over loopback with plain host candidates.
+const offline = process.env.LIBREGLOOM_OFFLINE
+  ? ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns']
+  : [];
+
 export default defineConfig({
   testDir: './tests',
   // tests/engine is the headless suite (npm test).
@@ -18,7 +24,7 @@ export default defineConfig({
     // Walks, reveals and camera moves happen at once, so the suite does not wait on animation. Specs about motion opt back in.
     reducedMotion: 'reduce',
     baseURL: url,
-    launchOptions: { executablePath: process.env.CHROMIUM_PATH, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
+    launchOptions: { executablePath: process.env.CHROMIUM_PATH, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...offline] },
   },
   webServer: {
     command: `npm run dev -- --port ${Number(port)} --strictPort`,

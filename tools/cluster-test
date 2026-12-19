@@ -1,0 +1,46 @@
+#!/bin/bash
+# Run the Playwright suite on the cluster with cc-job (needs nix on this host: natto or sayu).
+#   tools/cluster-test [--shards N] [--cpu N] [--workers N] [--net none|world] [--private DIR] [-- playwright args or spec files]
+# Private game imports (never committed) come from --private, $LIBREGLOOM_CACHE or ~/.cache/libregloom and are
+# sent to the job with cc-job --extra; if none are found, the specs that need them skip.
+# Swiftshader uses every core it gets, so more workers than CPU/4 starve each other into timeouts: the default is one worker on 8 CPU.
+# Results land in .cc-job/<job>/out/ (report/index.html, junit.xml, run.log); exit code is nonzero if any shard failed.
+set -u
+shards=1 cpu=8 priv="${LIBREGLOOM_CACHE:-$HOME/.cache/libregloom}" timeout=40m workers=1 net=none
+while [ $# -gt 0 ]; do
+  case $1 in
+    --shards) shards=$2; shift 2 ;;
+    --cpu) cpu=$2; shift 2 ;;
+    --private) priv=$2; shift 2 ;;
+    --timeout) timeout=$2; shift 2 ;;
+    --workers) workers=$2; shift 2 ;;
+    --net) net=$2; shift 2 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+cd "$(dirname "$0")/.."
+ccjob=${CC_JOB:-cc-job}
+extra=()
+for e in digital gh gh2e jotl fh; do
+  [ -f "$priv/$e/manifest.json" ] && extra+=(--extra "$priv/$e:private/$e")
+done
+[ ${#extra[@]} -eq 0 ] && echo "cluster-test: no private imports under $priv; those specs will skip" >&2
+
+names=()
+for i in $(seq 1 "$shards"); do
+  sh=()
+  [ "$shards" -gt 1 ] && sh=(--shard "$i/$shards")
+  n=$("$ccjob" run --flake . --cpu "$cpu" --cpu-limit "$cpu" --mem 12Gi --disk 4Gi --net "$net" --timeout "$timeout" --name "pw$i" \
+        --detach "${extra[@]}" --env "CC_TEST_WORKERS=$workers" -- tools/cc-test.sh "${sh[@]}" "$@") || { echo "cluster-test: submit $i failed; removing the jobs already started" >&2; for x in "${names[@]}"; do "$ccjob" rm "$x" >/dev/null; done; exit 1; }
+  names+=("$(echo "$n" | tail -1)")
+done
+rc=0
+for n in "${names[@]}"; do
+  "$ccjob" wait "$n" | sed -u "s/^/[${n#ccj-}] /"
+  r=${PIPESTATUS[0]}
+  echo "cluster-test: $n exit $r (results in .cc-job/$n/out/)"
+  [ "$r" = 0 ] || rc=1
+  "$ccjob" rm "$n" >/dev/null
+done
+exit $rc
