@@ -106,7 +106,6 @@ test('Buck Breakers: record XP, level Sneed up, pick a hand, and keep it across 
 
   // Restoring revision 1 undoes the level-up as a new, logged revision.
   await log.getByRole('button', { name: 'Restore revision 1' }).click();
-  await page.getByRole('button', { name: 'Reset to revision 1' }).click();
   await expect(page.locator('.stats dd').first()).toHaveText('3');
   await expect(log).toContainText('Restored revision 1.');
   expect(errors).toEqual([]);
