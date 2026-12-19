@@ -8,7 +8,7 @@ const shot = async (page: Page, name: string) => { if (shots) await page.screens
 const VESSA = 'lantern-vessa-thornwick';
 const ORRIN = 'grave-orrin-ashgrove';
 const MIRELLE = 'tide-mirelle-dunmore';
-type CampWindow = { campHost: { session(): { assign: Record<string, number>; ready: Record<string, boolean>; phase: string; last: { success: boolean; members: unknown[] } | null }; campaign(): { members: { id: string; xp: number }[]; scenarios: Record<string, string> }; invites(): { seat: number; url: string }[] } };
+type CampWindow = { campHost: { session(): { assign: Record<string, number>; ready: Record<string, boolean>; phase: string; last: { success: boolean; members: unknown[] } | null }; campaign(): { members: { id: string; xp: number }[]; scenarios: Record<string, string> }; room(): string } };
 // The page can be settling the navigation back from a table: read again when the evaluate lands in the old document.
 const session = async (page: Page) => {
   for (let tries = 0; ; tries++) {
@@ -24,9 +24,11 @@ async function pitch(page: Page) {
   await page.waitForFunction(() => Boolean((window as unknown as CampWindow).campHost));
 }
 async function join(context: BrowserContext, host: Page, seat: number, name: string, screenshot?: string) {
-  const invites = await host.evaluate(() => (window as unknown as CampWindow).campHost.invites());
+  // The one room link; players are numbered as they arrive, so `seat` is the order the joins are awaited in.
+  const url = await host.evaluate(() => (window as unknown as CampWindow).campHost.room());
+  void seat;
   const page = await context.newPage();
-  await page.goto(invites[seat - 1].url);
+  await page.goto(url);
   await expect(page.locator('.name-card')).toBeVisible();
   if (screenshot) await shot(page, screenshot);
   await page.getByLabel('Your name').fill(name);

@@ -29,7 +29,7 @@ test('Hidden Tumor sets up for three seats and a reconnecting seat gets the same
   expect(guestView.heroes.map(h => h.hand === null)).toEqual([true, false, true]);
   if (shots) await page.screenshot({ path: `${shots}/tumor-setup-host.png` });
   // Reconnect seat 2 and compare its table with what it saw before.
-  const href = new URL((await page.locator('#seats a', { hasText: 'Open seat 2' }).getAttribute('href'))!, page.url()).href;
+  const href = seats[1].page.url(); // the player's own link, once the host has welcomed them
   await seats[1].page.close();
   const again = await context.newPage();
   await again.goto(href);

@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "round8-flight",
+  "title": "The round 8 flight: control by character",
+  "intro": "Who controls what, in camp and at the table: everyone who joins is a player, characters are taken and given up, and only characters in play hold up a ready check. Poke at each, then press Done and say how it felt.",
+  "entries": [
+    {
+      "state": "camp-control-people",
+      "question": "The people panel lists each person with the characters they control, and the host sees take, give and remove. Can you tell at a glance who controls what, and is there anything here you would not expect to find?"
+    },
+    {
+      "state": "camp-control-uncontrolled",
+      "question": "Wren is the only one playing and is ready; Sorrel only watches and the other characters wait on the bench. Is it clear that nothing is blocking the start, and how a bench character would be taken?"
+    },
+    {
+      "state": "camp-control-watching",
+      "question": "You joined with no character. Is it clear that you are watching, that nothing waits for you, and how to take a character?"
+    }
+  ]
+}

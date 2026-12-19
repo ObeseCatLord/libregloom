@@ -1,14 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
-// Round 7 camp surfaces on the bundled demo party: level up, GM mode, rename, save and load files, and spectators who
-// sit by themselves. LIBREGLOOM_CAMP_SCREENSHOTS=<dir> saves 1440x900 shots (run the @visual ones with the GPU project).
+// Round 7 camp surfaces on the bundled demo party: level up, GM mode, rename, save and load files, and players who join by the room link. LIBREGLOOM_CAMP_SCREENSHOTS=<dir> saves 1440x900 shots (run the @visual ones with the GPU project).
 const shots = process.env.LIBREGLOOM_CAMP_SCREENSHOTS;
 const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 const VESSA = 'lantern-vessa-thornwick';
 const TALLOW = 'ember-tallow';
 type Member = { id: string; name: string; level: number; xp: number; gold: number; checksTotal?: number };
-type CampWindow = { campHost: { campaign(): { members: Member[] }; session(): { assign: Record<string, number> }; watch(): string | null } };
+type CampWindow = { campHost: { campaign(): { members: Member[] }; session(): { assign: Record<string, number> }; room(): string } };
 const member = (page: Page, who = VESSA) => page.evaluate((id) => (window as unknown as CampWindow).campHost.campaign().members.find(m => m.id === id)!, who);
 
 async function pitch(page: Page) {
@@ -96,29 +95,43 @@ test('save to a zip, change the camp, load the file back with a diff preview, an
   expect(errors).toEqual([]);
 });
 
-test('a spectator opens the watch link, sits, gives up the seat, and the host removes another', { tag: '@visual' }, async ({ page: host, context }) => {
+test('a newcomer opens the room link, names themselves, takes and gives up a character; the host reassigns, and removes them', { tag: '@visual' }, async ({ page: host, context }) => {
   test.setTimeout(90_000);
   const errors: string[] = [];
   host.on('pageerror', e => errors.push(e.message));
   await pitch(host);
-  const link = await host.evaluate(() => (window as unknown as CampWindow).campHost.watch());
+  const link = await host.evaluate(() => (window as unknown as CampWindow).campHost.room());
   expect(link).toBeTruthy();
   const guest = await context.newPage();
   guest.on('pageerror', e => errors.push(e.message));
   await guest.goto(link!);
   await guest.getByLabel('Your name').fill('Wren');
   await guest.getByRole('button', { name: 'Join' }).click();
-  await expect(guest.getByTestId('watch-banner')).toBeVisible();
+  // No approval, no seat: they are in the room with nothing to play, and say so plainly.
+  await expect(guest.getByTestId('watch-note')).toBeVisible();
   await expect(host.getByTestId('people')).toContainText('Wren');
+  await expect(host.getByTestId('people').locator('[data-player="1"]')).toContainText('watching');
   await shot(host, 'people-panel');
-  await shot(guest, 'watch-banner');
-  // Sit in an open seat without anyone's approval, then give it up.
-  await guest.locator('[data-testid^="sit-"]').first().click();
+  await shot(guest, 'watch-note');
+  // They take an uncontrolled character from the panel, and give it up.
+  await guest.getByTestId(`take-${VESSA}`).click();
   await expect(guest.locator('.camp .player-area.mine')).toContainText('Wren');
-  await guest.getByTestId('leave-seat').click();
-  await expect(guest.getByTestId('watch-banner')).toBeVisible();
-  // The host removes the spectator.
-  await host.locator('[data-testid^="kick-"]').first().click();
+  await expect(guest.locator('.camp .player-area.mine')).toContainText('Vessa');
+  expect((await host.evaluate(() => (window as unknown as CampWindow).campHost.session())).assign[VESSA]).toBe(1);
+  await expect(guest.getByTestId('watch-note')).toBeHidden();
+  await shot(guest, 'people-took');
+  // The host marks the character ready for them, then hands it to itself; the guest sees whose it is.
+  await host.getByTestId(`ready-char-${VESSA}`).click();
+  await expect(guest.getByTestId(`ready-char-${VESSA}`)).toHaveText('Ready ✓');
+  await host.getByTestId(`give-to-${VESSA}`).selectOption({ label: 'Hiral' });
+  await expect(host.locator('.camp .player-area.mine')).toContainText('Vessa');
+  await expect(guest.getByTestId('watch-note')).toBeVisible();
+  // A character the host holds is the host's to give up; the guest's own link keeps them the same player after a reload.
+  await expect.poll(() => guest.url()).toContain('.p.');
+  await guest.reload();
+  await expect(guest.getByTestId('people')).toContainText('Wren');
+  // The host removes the player.
+  await host.getByTestId('kick-1').click();
   await expect(host.getByTestId('people')).not.toContainText('Wren');
   expect(errors).toEqual([]);
 });

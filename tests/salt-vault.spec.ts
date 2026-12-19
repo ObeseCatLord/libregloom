@@ -4,7 +4,7 @@
 // Ported from the retired Salt Vault table's session and online specs.
 import { expect, test, type BrowserContext, type Page, type WebSocketRoute } from '@playwright/test';
 import type { PlayView } from '../src/play/rules';
-import { pickTwo } from './play-helpers';
+import { joinRoom, pickTwo, roomLink } from './play-helpers';
 
 const viewOf = (page: Page) => page.evaluate(() => (window as unknown as { playView(): PlayView | null }).playView());
 const ready = (page: Page) => expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 30_000 });
@@ -14,12 +14,7 @@ async function hostVault(page: Page, online = false) {
   if (online) await page.getByLabel('Online (friends on other networks)').check();
   await page.getByRole('button', { name: 'Host this table' }).click();
   await ready(page);
-  const invite = async (seat: number) => {
-    const link = page.locator('#seats a', { hasText: `Open seat ${seat}` });
-    await expect(link).toBeAttached({ timeout: 15_000 });
-    return new URL((await link.getAttribute('href'))!, page.url()).href;
-  };
-  return invite;
+  return () => roomLink(page);
 }
 
 async function choose(page: Page) {
@@ -35,11 +30,12 @@ test('three seats play the Salt Vault, a seat reconnects and the host undoes an 
   page.on('pageerror', e => errors.push(e.message));
   const invite = await hostVault(page);
   await expect(page.locator('#zoo-title')).toHaveText('The Salt Vault');
-  const guestUrl = await invite(2);
+  const roomUrl = await invite();
   let guest = await context.newPage();
   const third = await context.newPage();
-  await Promise.all([guest.goto(guestUrl), third.goto(await invite(3))]);
-  for (const p of [guest, third]) await ready(p);
+  // Players are numbered as they arrive, and the table gives each the character of that number.
+  const guestUrl = await joinRoom(guest, roomUrl, 'Guest');
+  await joinRoom(third, roomUrl, 'Third');
   await expect(guest.locator('#you h2')).toContainText('Lantern Adept');
   await expect(third.locator('#you h2')).toContainText('Tide Runner');
   // Hands stay private.
@@ -86,12 +82,10 @@ test('three seats play the Salt Vault, a seat reconnects and the host undoes an 
   expect(errors).toEqual([]);
 });
 
-test('reopening a seat while the former tab lingers gives it one stable owner', async ({ page, context }) => {
+test('reopening a player\'s link while the former tab lingers gives it one stable owner', async ({ page, context }) => {
   const invite = await hostVault(page);
-  const url = await invite(2);
   const former = await context.newPage();
-  await former.goto(url);
-  await ready(former);
+  const url = await joinRoom(former, await invite(), 'Guest');
   const replacement = await context.newPage();
   await replacement.goto(url);
   await ready(replacement);
@@ -155,12 +149,11 @@ test('online invitations reconnect isolated browser profiles through Trystero', 
     if (!process.env.LIBREGLOOM_PUBLIC_RELAYS) await Promise.all([host, guest, third].map(relay));
     const hostPage = await host.newPage();
     const invite = await hostVault(hostPage, true);
-    const guestInvite = await invite(2);
-    const thirdInvite = await invite(3);
+    const roomUrl = await invite();
     let guestPage = await guest.newPage();
     const thirdPage = await third.newPage();
-    await Promise.all([guestPage.goto(guestInvite), thirdPage.goto(thirdInvite)]);
-    for (const p of [guestPage, thirdPage]) await ready(p);
+    const guestInvite = await joinRoom(guestPage, roomUrl, 'Guest');
+    await joinRoom(thirdPage, roomUrl, 'Third');
     for (const p of [guestPage, thirdPage]) await choose(p);
     await expect.poll(async () => (await viewOf(hostPage))!.heroes.filter(h => h.ready).length, { timeout: 20_000 }).toBe(2);
     await guestPage.close();
@@ -171,7 +164,7 @@ test('online invitations reconnect isolated browser profiles through Trystero', 
     await expect.poll(async () => (await viewOf(guestPage))!.heroes.find(h => h.seat === 1)!.ready, { timeout: 20_000 }).toBe(true);
     await hostPage.reload();
     await ready(hostPage);
-    expect(await invite(2)).toBe(guestInvite);
+    expect(await invite()).toBe(roomUrl);
     await choose(hostPage);
     for (const p of [guestPage, thirdPage]) await expect.poll(async () => (await viewOf(p))?.phase, { timeout: 45_000 }).toBe('turns');
   } finally {

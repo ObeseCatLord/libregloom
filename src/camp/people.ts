@@ -52,8 +52,8 @@ export function peoplePanel(info: PeopleInfo, io: PeopleIO): HTMLElement {
     pick.addEventListener('change', () => { if (pick.value) io.give(c.id, Number(pick.value)); });
     return pick;
   };
-  const chip = (c: PeopleCharacter, holder: PlayerInfo | null) => h('li', { class: `chip${c.ready ? ' ready' : ''}${c.bench ? ' bench' : ''}`, data: { character: c.id } },
-    h('span', { class: 'chip-name' }, c.name), c.ready ? h('span', { class: 'tag good' }, 'ready') : null,
+  const chip = (c: PeopleCharacter, holder: PlayerInfo | null) => h('li', { class: `pchip${c.ready ? ' ready' : ''}${c.bench ? ' on-bench' : ''}`, data: { character: c.id } },
+    h('span', { class: 'pchip-name' }, c.name), c.ready ? h('span', { class: 'tag good' }, 'ready') : null,
     holder === null
       ? btn(`Play ${c.name}`, () => io.take(c.id), 'btn tiny', { 'data-testid': `take-${c.id}`, title: info.you === 0 ? 'The host plays it.' : 'Take this character.' })
       : may(c) ? btn('Give up', () => io.release(c.id), 'btn tiny', { 'data-testid': `give-up-${c.id}`, title: `${c.name} will wait for someone to take it.` }) : null,
@@ -69,17 +69,18 @@ export function peoplePanel(info: PeopleInfo, io: PeopleIO): HTMLElement {
         h('span', { class: 'pa-spacer' }),
         host && !p.host ? btn('Their link', () => { const link = io.playerLink?.(p.seat); if (link) io.copy(link, `${p.name}’s link`); }, 'btn tiny', { 'data-testid': `player-link-${p.seat}`, disabled: !io.playerLink?.(p.seat), title: 'A link that opens as this player on any device.' }) : null,
         host && !p.host && io.kick ? btn('Remove', () => io.kick!(p.seat), 'btn tiny', { 'data-testid': `kick-${p.seat}`, title: `Removes ${p.name}; their characters have no player until someone takes them.` }) : null),
-      mine.length ? h('ul', { class: 'chips' }, ...mine.map(c => chip(c, p))) : null);
+      mine.length ? h('ul', { class: 'pchips' }, ...mine.map(c => chip(c, p))) : null);
   };
 
   const unclaimed = free.filter(c => !c.bench);
   const bench = free.filter(c => c.bench);
   return h('section', { class: 'people', 'aria-label': 'Players', 'data-testid': 'people' },
     h('div', { class: 'people-head' }, h('h3', {}, `Players (${info.players.length})`),
-      roomLink ? btn('Copy room link', () => io.copy(roomLink, 'Room link'), 'btn tiny', { 'data-testid': 'room-link', title: 'One link for everyone: opening it makes a new player.' }) : host ? h('span', { class: 'muted' }, 'The room link appears when the table is on the network.') : null,
+      roomLink ? h('span', { class: 'room-link-box' }, btn('Copy room link', () => io.copy(roomLink, 'Room link'), 'btn tiny', { 'data-testid': 'room-link', title: 'One link for everyone: opening it makes a new player.' }),
+        h('a', { class: 'btn tiny', href: roomLink, target: '_blank', rel: 'noopener', 'data-testid': 'room-open', title: 'Open the room link in a new tab' }, 'Open')) : host ? h('span', { class: 'muted' }, 'The room link appears when the table is on the network.') : null,
       host && io.invite ? btn('Make a player link', () => io.invite!(), 'btn tiny', { 'data-testid': 'new-player-link', title: 'For one person: it opens as the same player on any device.' }) : null),
     h('label', { class: 'your-name' }, 'Your name ', nameInput),
     h('ul', { class: 'people-list' }, ...info.players.map(row)),
-    unclaimed.length ? h('div', { class: 'people-free', 'data-testid': 'uncontrolled' }, h('span', { class: 'muted' }, 'Nobody controls these, so they wait: '), h('ul', { class: 'chips' }, ...unclaimed.map(c => chip(c, null)))) : null,
-    bench.length ? h('div', { class: 'people-free bench' }, h('span', { class: 'muted' }, 'On the bench: '), h('ul', { class: 'chips' }, ...bench.map(c => chip(c, null)))) : null);
+    unclaimed.length ? h('div', { class: 'people-free', 'data-testid': 'uncontrolled' }, h('span', { class: 'muted' }, 'Nobody controls these, so they wait: '), h('ul', { class: 'pchips' }, ...unclaimed.map(c => chip(c, null)))) : null,
+    bench.length ? h('div', { class: 'people-free on-bench' }, h('span', { class: 'muted' }, 'On the bench: '), h('ul', { class: 'pchips' }, ...bench.map(c => chip(c, null)))) : null);
 }

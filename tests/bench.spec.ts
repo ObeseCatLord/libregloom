@@ -31,9 +31,9 @@ const settle: Record<string, (page: Page) => Promise<void>> = {
   'door-reveal': async page => expect(page.locator('#game-log')).toContainText('Revealed Room B'),
   'scenario-won': async page => expect(page.locator('#result')).toHaveText('Scenario won'),
   'scenario-lost': async page => expect(page.locator('#result')).toHaveText('Scenario lost'),
-  'host-invite': async page => expect(page.locator('#seats a', { hasText: 'Open seat 2' })).toBeAttached({ timeout: 10_000 }),
+  'host-invite': async page => expect(page.locator('#seats a[data-testid="room-open"]')).toBeAttached({ timeout: 10_000 }),
   'guest-joins': async page => expect(page.locator('#you h2')).toBeVisible({ timeout: 15_000 }),
-  'wrong-code': async page => expect(page.locator('#flow-end')).toContainText('Invalid seat invitation'),
+  'wrong-code': async page => expect(page.locator('#flow-end')).toContainText('Invalid invitation'),
   'expired-invite': async page => expect(page.locator('#flow-end')).toContainText('no longer valid', { timeout: 10_000 }),
   'host-drops': async page => expect(page.locator('#you h2')).toBeVisible(),
   'host-silent': async page => expect(page.locator('#you h2')).toBeVisible(),
@@ -50,6 +50,9 @@ Object.assign(settle, {
   'exhausted-animation': async (page: Page) => expect(page.locator('#decision')).toBeVisible({ timeout: 15_000 }),
   'gm-drag': async (page: Page) => expect(page.locator('#gm-toggle')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 }),
   'camp-host-three-peers': camp('Sorrel'),
+  'camp-control-people': camp('Sorrel'),
+  'camp-control-uncontrolled': camp('Sorrel'),
+  'camp-control-watching': async (page: Page) => expect(page.getByTestId('watch-note')).toBeVisible({ timeout: 15_000 }),
   'camp-guest-name': async (page: Page) => expect(page.locator('.name-card')).toBeVisible(),
   'camp-guest-joined': camp('Fennick'),
   'camp-character-modal': async (page: Page) => expect(page.locator('dialog.char-modal[open]')).toContainText('Mirelle Dunmore', { timeout: 15_000 }),
@@ -99,7 +102,7 @@ test('a host that goes silent is reported as lost within seconds, and the seat r
   expect((await viewOf(page))!.seat).toBe(1);
 });
 
-test('a seat reopened in another tab tells the first tab', async ({ page }) => {
+test('a player reopened in another tab tells the first tab', async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto('/play.html#bench=seat-reopened');
   await ready(page);

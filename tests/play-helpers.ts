@@ -19,18 +19,34 @@ export async function settled(seats: Seat[]) {
   return (await viewOf(seats[0].page))!;
 }
 
+/** The host's room link, read from its Table drawer (the anchor opens it in a new tab; the tests open it in their own). */
+export async function roomLink(page: Page) {
+  const link = page.locator('#seats a[data-testid="room-open"]');
+  await expect(link).toBeAttached({ timeout: 15_000 });
+  return new URL((await link.getAttribute('href'))!, page.url()).href;
+}
+/** Opens the room link in a tab: a name, then the table. The address becomes the player's own link, which `page.url()` then returns. */
+export async function joinRoom(page: Page, url: string, name: string) {
+  await page.goto(url);
+  await page.getByLabel('Your name').fill(name);
+  await page.getByRole('button', { name: 'Join' }).click();
+  await ready(page);
+  await expect.poll(() => page.url()).toContain('.p.');
+  return page.url();
+}
+
 export async function openTable(context: BrowserContext, page: Page, scenario: string) {
   await page.goto(`/play.html?scenario=${scenario}&monsters=off&heroes=off`);
   await expect(page.getByRole('button', { name: 'Host this scenario' })).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/lobby-${scenario}.png` });
   await page.getByRole('button', { name: 'Host this scenario' }).click();
   await ready(page);
-  const href = (n: number) => page.locator('#seats a', { hasText: `Open seat ${n}` }).getAttribute('href');
+  const room = await roomLink(page);
   const seats: Seat[] = [{ page, seat: 0 }];
+  // One at a time: players are numbered as they arrive, and the table gives each the character of that number.
   for (const n of [2, 3]) {
     const guest = await context.newPage();
-    await guest.goto(new URL((await href(n))!, page.url()).href);
-    await ready(guest);
+    await joinRoom(guest, room, `Guest ${n}`);
     seats.push({ page: guest, seat: n - 1 });
   }
   const names = (await viewOf(page))!.heroes.map(h => h.name);
@@ -194,4 +210,16 @@ export async function playRound(seats: Seat[], options: { heroAttack?: number; m
     v = await settled(seats);
   }
   return v;
+}
+
+/** Takes a character from the Table drawer (it opens by itself for a guest; otherwise this opens it, and closes it again). */
+export async function takeHero(page: Page, name: string, host = false) {
+  const tab = page.locator('[data-drawer="table-panel"]');
+  const play = page.getByRole('button', { name: `Play ${name}` });
+  await page.waitForTimeout(host ? 0 : 500);
+  const opened = !(await play.isVisible());
+  if (opened) await tab.click();
+  await play.click();
+  if (host || opened) { if (await play.count() === 0 && await page.locator('#seats').isVisible()) await tab.click(); }
+  await expect(page.locator('#you h2')).toContainText(name);
 }

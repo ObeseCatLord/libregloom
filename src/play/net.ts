@@ -210,7 +210,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
   /** The smallest id nobody has, has held, or has been named under. */
   function allocate() {
     const named = camp?.names() ?? {};
-    for (let n = 1; ; n++) if (!members.has(n) && !(n in named) && !holds(n)) return n;
+    for (let n = 1; ; n++) if (!members.has(n) && !(n in named)) return n;
   }
   function register(identityId: string, id: number, invited = false) {
     identities.set(identityId, id);

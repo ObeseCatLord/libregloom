@@ -554,7 +554,7 @@ function bootGuest(invite: string) {
       const who = parsed.kind === 'room' ? null : parsed.kind === 'player' ? `p${parsed.identity}` : String(parsed.seat);
       const key = `libregloom-name:${parsed.room}:${who}`;
       let name = who === null ? '' : localStorage.getItem(key) ?? '';
-      if (!name && parsed.kind !== 'seat') {
+      if (!name && parsed.kind === 'room') {
         name = await askName({ title: 'Join the table', button: 'Join', note: 'Your friends see this name. Take a character from the Table drawer to play, or just watch.' });
         if (who !== null) localStorage.setItem(key, name);
       }
