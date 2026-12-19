@@ -13,7 +13,7 @@ import { outcomeResult, type TableOutcome } from './result';
 import { applySession, campKey, newSession, readSave, replaySession, type CampAction, type CampResult, type CampSave, type CampSession } from './state';
 import { planOf, type StartPlan } from './table';
 import { newCampaignKind, recruitDefaults, withUnlocks } from './new-campaign';
-import { campView, type CampView } from './view';
+import { campView, gmView, type CampView } from './view';
 
 /** A table the host runs, with the content and engine behind it (the page keeps them to save a moment). */
 export type Table = TableParts<Action, PlayState, PlayView> & { content: Content; rules: Rules };
@@ -40,7 +40,9 @@ export interface CampDeps {
 export interface CampNet { startTable(table: Table): void; endTable(): void; note(text: string): void; refresh(): void }
 
 /** Campaign actions a seat may send through the camp, and what each needs. */
-const EDITS = new Set(['set-hand', 'tick-perk', 'untick-perk', 'equip', 'recruit', 'buy', 'sell']);
+const EDITS = new Set(['set-hand', 'tick-perk', 'untick-perk', 'equip', 'recruit', 'buy', 'sell', 'level-up', 'rename']);
+/** The host's own corrections and file imports: nobody else may send them. */
+const GM_EDITS = new Set(['gm-member', 'gm-campaign', 'add-member', 'gm-batch']);
 
 export function openCamp(deps: CampDeps) {
   const { room, rules } = deps;
@@ -56,7 +58,7 @@ export function openCamp(deps: CampDeps) {
   });
   let session: CampSession = replaySession(save, ctx());
   if (!stored) persist();
-  let cache: { revision: number; view: CampView } | null = null;
+  let cache: { revision: number; view: CampView; gm?: CampView } | null = null;
   const revision = () => save.commands.length + history.length;
   /** The running table's members in hero order, kept for the result. */
   let tableMembers: string[] = session.table?.members ?? [];
@@ -82,6 +84,12 @@ export function openCamp(deps: CampDeps) {
   /** A seat's change to a character: its owner or the host, in camp, within the campaign's own rules. */
   function edit(seat: number, action: CampaignAction) {
     if (session.phase !== 'camp') throw Error('The party is at a table. Edit characters in camp.');
+    if (GM_EDITS.has(action.type)) {
+      if (seat !== 0) throw Error('Only the host can make GM edits.');
+      const line = stepCampaign(seat, action).split('\n')[0];
+      if (line) net?.note(line);
+      return;
+    }
     if (!EDITS.has(action.type)) throw Error('That change is not available from camp.');
     if (action.type === 'recruit') {
       const name = session.players[String(seat)];
@@ -101,7 +109,9 @@ export function openCamp(deps: CampDeps) {
     }
     // The shop's prices are the rules' own: a seat never names one.
     if (action.type === 'buy' || action.type === 'sell') { stepCampaign(seat, { type: action.type, member: action.member, item: action.item }); return; }
-    stepCampaign(seat, action);
+    const line = stepCampaign(seat, action);
+    // A character's big moments are for the whole table to see.
+    if ((action.type === 'level-up' || action.type === 'rename') && line) net?.note(line);
   }
 
   async function start(seat: number, action: CampAction) {
@@ -141,7 +151,7 @@ export function openCamp(deps: CampDeps) {
   }
 
   const hooks: CampHooks<CampView> = {
-    view() {
+    view(seat) {
       const r = revision();
       if (!cache || cache.revision !== r) {
         const view = campView(state(), rules, session, r, { edition: deps.edition, limits: deps.limits });
@@ -149,6 +159,8 @@ export function openCamp(deps: CampDeps) {
         if (kind) view.classes = view.classes.filter(c => kind.startingClasses.includes(c.id));
         cache = { revision: r, view };
       }
+      // The host's copy carries what its corrections need (every card, every item); a guest's does not.
+      if (seat === 0) return (cache.gm ??= { ...cache.view, gm: gmView(state(), rules) });
       return cache.view;
     },
     async apply(seat, raw) {
