@@ -377,6 +377,8 @@ export class PlayScene {
         // Look at the rooms already open, not at the whole board with its rooms still in the dark.
         const focus = new T.Box3();
         for (const h of view.board.rooms.filter(r => r.revealed).flatMap(r => r.tiles)) { const { x, z } = hexToWorld(h); focus.expandByPoint(new T.Vector3(x, 0, z)); }
+        // Doors too: they sit on the edge of the next room, and the table clicks them.
+        for (const p of view.board.props) if (p.kind === 'door') { const { x, z } = hexToWorld(p.hex); focus.expandByPoint(new T.Vector3(x, 0, z)); }
         focus.expandByScalar(3);
         frameBoard(this.board, this.camera, this.orbit.target, this.moon, focus); this.orbit.update(); this.framed = true; }
     }
