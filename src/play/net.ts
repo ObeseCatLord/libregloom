@@ -1,12 +1,20 @@
-// Seats for a played scenario over the same transports as the Salt Vault
-// table (src/link.ts locally, src/remote-link.ts online). The host owns the
-// journal in localStorage and sends each seat its own filtered view; guests
-// keep no state of their own. Same protocol as src/multiplayer.ts, but generic
-// over the game and the number of seats.
+// A room of players for a played scenario, over the same transports as the Salt Vault table (src/link.ts locally,
+// src/remote-link.ts online). The host owns the journal in localStorage and sends each player a view filtered for them;
+// guests keep no state of their own. Generic over the game.
 //
-// A session may also carry a camp (src/camp): the party, who plays whom, ready marks and the next scenario, which
-// outlive any one table. Camp commands, names, presence and chat ride the same links; the table journal is untouched.
+// Nobody sits in a chair. Everyone who opens the room link is a player: an id the host hands out (the host is 0), a name
+// they give, and nothing else. What a player controls is the game's business (a character has at most one controlling player,
+// a player may control several; src/play/rules.ts and src/camp/state.ts), so a player with no characters is simply
+// watching, and nothing about them blocks a ready check. The transport only knows who is connected, who is away, and that a
+// dropped player's id, name and identity stay theirs until the host removes them.
+//
+// A session may also carry a camp (src/camp): the party, who plays whom, ready marks and the next scenario, which outlive any
+// one table. Camp commands, names, presence and chat ride the same links; the table journal is untouched.
 // A snapshot says which phase the session is in, and one without a phase is a table, as every snapshot was before camp.
+//
+// Links: one room link for everyone (it makes a new player and hands back that player's own link, which a reload or another
+// device uses to come back as the same player), optional per-player links the host mints, and the seat links of older
+// versions, which keep working: seat N is player N.
 // TODO: move src/multiplayer.ts onto this once the zoo branch has landed.
 import { localLinks, type Connect, type Link } from '../link';
 import { remoteLinks } from '../remote-link';
@@ -16,26 +24,48 @@ export const transport = { local: localLinks, remote: remoteLinks };
 export function useTransport(replacement: Partial<typeof transport>) { Object.assign(transport, replacement); }
 
 export interface Game<A, S, V> {
-  seats: number;
+  /** Unused since players replaced seats; callers that still pass it are ignored. */
+  seats?: number;
   apply(history: readonly S[], command: { id: string; revision: number; seat: number; action: A }): S;
   view(history: readonly S[], seat: number): V;
+  /** Why a live command from this player is refused before it reaches `apply` (a player with no character is only watching). Replays do not ask, so saved tables always load. */
+  allows?(history: readonly S[], command: { seat: number; action: A }): string | null;
 }
 type Command<A> = { id: string; revision: number; seat: number; action: A };
 export interface StoredJournal<A> { seed: number; commands: Command<A>[] }
 /** A table the host runs: the game, its history and the journal behind it. */
 export interface TableParts<A, S, V> { game: Game<A, S, V>; history: S[]; journal: StoredJournal<A> }
 
-/** Liveness: the host pings each seat, the seat answers; either side marks the other away after `lostMs` of silence. */
+/** Liveness: the host pings each player, the player answers; either side marks the other away after `lostMs` of silence. */
 export const heartbeat = { pingMs: 2000, lostMs: 6500, /** How often a guest that lost the host tries to reach it again. */ retryMs: 4000 };
 /** What a guest says while the host is out of reach (the page adds how long, and the retries). */
 export const LOST = 'Lost the host — reconnecting…';
 
 /** Where a session is: in camp, or at a table. A snapshot without a phase is a table. */
 export type Phase = 'camp' | 'table';
-/** A person in the session. `silentMs` is how long the host had not heard from them when the snapshot was made. */
-export interface PlayerInfo { seat: number; name: string; host: boolean; connected: boolean; away: boolean; silentMs: number }
-/** The seat number a person watching has: no seat, so nothing at the table answers to them. */
-export const SPECTATOR = -1;
+/**
+ * A person in the room. `seat` is the player id (0 is the host; older code called it a seat). `away` is true while the player is
+ * not connected or has gone silent; their characters stay theirs. `invited` marks a player the host made a link for who has not come yet.
+ */
+export interface PlayerInfo { seat: number; name: string; host: boolean; connected: boolean; away: boolean; silentMs: number; invited?: boolean }
+/** A line of chat. `seat` is null for a line from the session itself ("Vessa joined"). Chat is not in any journal. */
+export interface ChatLine { n: number; at: number; seat: number | null; name: string; text: string }
+/** What a player knows of the room besides the table. */
+export interface SessionInfo<C> { phase: Phase; camp: C | null; players: PlayerInfo[]; you: number; error?: string }
+
+/** The camp's side of the protocol, supplied by src/camp: its state lives there, the session carries it. */
+export interface CampHooks<C> {
+  /** The camp as one player sees it. */
+  view(seat: number): C;
+  /** Applies a camp command; throws a message for the player when it is refused. May be async (starting a table loads content). */
+  apply(seat: number, action: unknown): void | Promise<void>;
+  /** A player gave their name (on every join, and when they change it). */
+  joined(seat: number, name: string): void;
+  /** Names the camp already knows, by player id, so a restarted host recognises its players. */
+  names(): Record<number, string>;
+  /** The host removed a player: their characters go back to the bench. */
+  removed?(seat: number): void;
+}
 
 /** A ping on the board: who, and which hex. Never part of a journal. */
 export interface PingNote { from: string; hex: { q: number; r: number } }
@@ -48,9 +78,9 @@ export const signals: {
   pending?(batch: unknown): void;
   /** A ping from someone else. */
   ping?(note: PingNote): void;
-  /** On the host: why a seat's command is refused right now, or null. Runs before the rules see it. */
+  /** On the host: why a player's command is refused right now, or null. Runs before the rules see it. */
   gate?(seat: number, action: unknown): string | null;
-  /** On the host: what each seat is told about the pending batch (null: nothing pending). Sends it to every seat at once. */
+  /** On the host: what each player is told about the pending batch (null: nothing pending). Sends it to everyone at once. */
   setPending?(compute: ((seat: number) => unknown) | null): void;
   /** Pings a hex: from the host to everyone, or from a guest through the host. False when there is no session to ping through. */
   sendPing?(hex: { q: number; r: number }): boolean;
@@ -61,94 +91,81 @@ const pingHex = (raw: unknown) => {
   const hex = raw as { q?: unknown; r?: unknown } | null;
   return hex && Number.isInteger(hex.q) && Number.isInteger(hex.r) && Math.abs(hex.q as number) < 200 && Math.abs(hex.r as number) < 200 ? { q: hex.q as number, r: hex.r as number } : null;
 };
-/** Someone with the link and no seat. `asking` is true after they ask for a seat; `want` is the seat they named, if any. */
-export interface SpectatorInfo { id: string; name: string; connected: boolean; asking: boolean; want: number | null }
-/** A seat nobody is connected to: it can take a spectator. `holds` says it still has characters (a player who dropped out). */
-export interface OpenSeat { seat: number; name: string | null; holds: boolean; /** Someone is there but silent: the host may give the seat away. */ away: boolean }
-/** A line of chat. `seat` is null for a line from the session itself ("Vessa joined"). Chat is not in any journal. */
-export interface ChatLine { n: number; at: number; seat: number | null; name: string; text: string }
-/** What a seat knows of the session besides the table. */
-export interface SessionInfo<C> {
-  phase: Phase; camp: C | null; players: PlayerInfo[]; you: number; error?: string;
-  /** Everyone watching without a seat. The host also gets the open seats and whether asking is answered automatically. */
-  spectators: SpectatorInfo[]; openSeats: OpenSeat[]; autoSeat: boolean;
-}
-
-/** The camp's side of the protocol, supplied by src/camp: its state lives there, the session carries it. */
-export interface CampHooks<C> {
-  /** The camp as one seat sees it. */
-  view(seat: number): C;
-  /** Applies a camp command; throws a message for the seat when it is refused. May be async (starting a table loads content). */
-  apply(seat: number, action: unknown): void | Promise<void>;
-  /** A seat gave its name (on every join). */
-  joined(seat: number, name: string): void;
-  /** Names the camp already knows, by seat, so a restarted host recognises its players. */
-  names(): Record<number, string>;
-}
 
 type GuestPacket<A> =
   | { type: 'join'; token: string; instance: string; name?: string }
   | { type: 'pong' }
-  /** A spectator asks for a seat (a given one, or any open one). */
-  | { type: 'ask-seat'; seat?: number }
-  /** A seated guest gives up their seat and goes on watching. */
-  | { type: 'leave-seat' }
+  /** The player changed their name. */
+  | { type: 'name'; name: string }
   | { type: 'command'; id: string; revision: number; action: A; scope?: 'camp' }
   | { type: 'chat'; text: string }
   /** A player's mark ("something is wrong here", src/feedback): kept by the host, never part of a journal. */
   | { type: 'mark'; mark: unknown }
-  /** A replay (src/play/replay.ts) asks for the table as it was at two revisions; the host answers with those views for this seat. */
+  /** A replay (src/play/replay.ts) asks for the table as it was at two revisions; the host answers with those views for this player. */
   | { type: 'replay'; id: string; from: number; to: number }
-
   /** A ping on the board (a hex); the host passes it on with the sender's name. */
   | { type: 'point'; hex: { q: number; r: number } };
 type HostPacket<V, C> =
-  | { type: 'snapshot'; view: V | null; seat: number; ack?: string; error?: string; phase?: Phase; camp?: C; players?: PlayerInfo[]; spectators?: SpectatorInfo[]; openSeats?: OpenSeat[]; autoSeat?: boolean; /** The host's pending GM batch for this seat (see src/play/gm-stage.ts). */ pending?: unknown }
+  | { type: 'snapshot'; view: V | null; seat: number; ack?: string; error?: string; phase?: Phase; camp?: C; players?: PlayerInfo[]; /** The host's pending GM batch for this player (see src/play/gm-stage.ts). */ pending?: unknown }
   /** Someone pinged a hex. */
   | { type: 'pointed'; from: string; hex: { q: number; r: number } }
-  /** The host gave this spectator a seat (the invite is the link that returns to it), or took it back. */
-  | { type: 'seated'; seat: number; invite?: string }
+  /** Who this player is (their id), and the link that returns to them: a reload or another device opens it to be the same player. */
+  | { type: 'welcome'; seat: number; invite?: string }
   | { type: 'chat'; lines: ChatLine[]; replace?: boolean }
   | { type: 'mark-ack'; id: string }
   | { type: 'replay'; id: string; before: V | null; after: V | null }
   | { type: 'superseded' } | { type: 'refused' } | { type: 'ping' };
 /** The most a mark may weigh on the wire (JSON characters): a screenshot at most, never a journal. */
 export const MAX_MARK_CHARS = 150_000;
-/** `ended` marks a message that ends the flow (a refused invitation, a seat taken over): the page shows it as a dialog, not a passing notice. */
+/** `ended` marks a message that ends the flow (a refused invitation, a player taken over): the page shows it as a dialog, not a passing notice. */
 export type Render<V> = (view: V | null, message?: string, ended?: boolean) => void;
 
-const MAX_GUESTS = 3;
+/** How many seat links an older table code carries; they still open, as players 1 to 3. */
+const LEGACY_SEATS = 3;
 const MAX_CHAT = 200;
 export const playKey = (room: string) => `libregloom-play:${room}`;
+/** Who the host has met in this room: identity to player id, and the identities it removed. Kept in the host's browser. */
+export const rosterKey = (room: string) => `libregloom-roster:${room}`;
 const cleanName = (name: unknown) => (typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, 24) : '');
+const hex32 = () => crypto.randomUUID().replace(/-/g, '');
 
-/** room.secret1.secret2.secret3[.password].watch — one secret per guest seat, and one for everyone who only watches. */
+/** room.secret1.secret2.secret3[.password].watch — the three secrets after the room are the old seat links; the last part is the room link. */
 export function tableCode(online = false) {
-  const secrets = Array.from({ length: MAX_GUESTS + 1 + (online ? 1 : 0) }, () => crypto.randomUUID());
-  return [...secrets, `w${crypto.randomUUID().replace(/-/g, '')}`].join('.');
+  const secrets = Array.from({ length: LEGACY_SEATS + 1 + (online ? 1 : 0) }, () => crypto.randomUUID());
+  return [...secrets, `w${hex32()}`].join('.');
 }
 export const roomOf = (code: string) => code.split('.')[0];
 const WATCH = /^w[\da-f]{32}$/;
-/** The parts of a table code. Codes made before spectators have no `watch`. */
+const IDENTITY = /^[\da-f]{32}$/;
+/** The parts of a table code. Codes made before the room link have no `watch`. */
 export function codeParts(code: string) {
   const parts = code.split('.');
-  const watch = parts.length > MAX_GUESTS + 1 && WATCH.test(parts[parts.length - 1]) ? parts[parts.length - 1] : undefined;
-  return { room: parts[0], password: parts[MAX_GUESTS + 1] && !WATCH.test(parts[MAX_GUESTS + 1]) ? parts[MAX_GUESTS + 1] : undefined, watch };
+  const watch = parts.length > LEGACY_SEATS + 1 && WATCH.test(parts[parts.length - 1]) ? parts[parts.length - 1] : undefined;
+  return { room: parts[0], password: parts[LEGACY_SEATS + 1] && !WATCH.test(parts[LEGACY_SEATS + 1]) ? parts[LEGACY_SEATS + 1] : undefined, watch };
 }
 /** Whether a table code is for the online relay (it carries a password). */
 export const isOnline = (code: string) => codeParts(code).password !== undefined;
 
+/** An older seat link (still honoured: it opens as that player). */
 export function seatInvite(code: string, seat: number, hostIdentity?: string) {
   const parts = code.split('.');
   const token = `${parts[0]}.${seat}.${parts[seat]}`;
   const { password } = codeParts(code);
   return password && hostIdentity ? `${token}.${password}.${hostIdentity}` : token;
 }
-/** The link for anyone who only watches (null for a code made before spectators). */
-export function spectatorInvite(code: string, hostIdentity?: string) {
+/** The one link for everyone: opening it makes a new player (null for a code made before the room link; the old seat links still work there). */
+export function roomInvite(code: string, hostIdentity?: string) {
   const { room, watch, password } = codeParts(code);
   if (!watch) return null;
   const token = `${room}.w.${watch}`;
+  return password && hostIdentity ? `${token}.${password}.${hostIdentity}` : token;
+}
+/** The watch link of the version that had spectators is the room link now. */
+export const spectatorInvite = roomInvite;
+/** A link for one player: opening it, on any device, is that player (their characters, their name). */
+export function playerInvite(code: string, identity: string, hostIdentity?: string) {
+  const { room, password } = codeParts(code);
+  const token = `${room}.p.${identity}`;
   return password && hostIdentity ? `${token}.${password}.${hostIdentity}` : token;
 }
 
@@ -167,74 +184,92 @@ export interface HostOptions<A, S, V, C> {
   chatStore?: { load(): ChatLine[]; save(lines: ChatLine[]): void };
   onHostIdentity?: (identity: string) => void;
   onPresence?: (away: number[]) => void;
-  /** Whether a seat still holds characters (a player who dropped out): such a seat is not given to a spectator who asks, only by the host's choice. */
-  seatHeld?: (seat: number) => boolean;
-  /** The spectators or the open seats changed (a table with no camp has no `onInfo` to carry them). */
-  onSpectators?: (info: { spectators: SpectatorInfo[]; openSeats: OpenSeat[]; autoSeat: boolean }) => void;
-  /** A seat sent a mark; the host keeps it (and answers with an acknowledgement). */
+  /** Whether a player still holds characters: such a player stays in the list while away, and their id is never handed to anyone else. */
+  holds?: (seat: number) => boolean;
+  /** A player sent a mark; the host keeps it (and answers with an acknowledgement). */
   onMark?: (seat: number, mark: unknown) => void;
+  /** The host removed a player (after the camp was told): the page lets go of what they held at the table. */
+  onRemoved?: (seat: number) => void;
 }
 
+/** A person the host knows. They stay known (id, name, identity) while they are away. */
+interface Member { id: number; identity: string; name: string; link: Link | null; instance: string | null; heard: number; seen: number; away: boolean; invited: boolean }
+
 export function hostSession<A, S, V, C = never>(code: string, options: HostOptions<A, S, V, C>) {
-  const parts = code.split('.');
   const { room, password } = codeParts(code);
   const key = playKey(room);
   const { camp, render } = options;
   let table = options.table;
-  const guests = new Map<number, Link>();
-  const owners = new Map<number, string>();
+  const members = new Map<number, Member>();
+  /** identity to player id; `seat:N` is the identity of an older seat link. */
+  const identities = new Map<string, number>();
+  const banned = new Set<string>();
+  /** A tab that opened the room link, by its instance id, so the link's repeated knocks make one player. */
+  const byInstance = new Map<string, string>();
   const retired = new Set<string>();
-  const heard = new Map<number, number>();
-  /** When each seat was last heard, kept after it leaves so "away 15 s" can keep counting. */
-  const seen = new Map<number, number>();
-  const away = new Set<number>();
   const announced = new Set<number>();
-  const announcedSpec = new Set<string>();
   const campSeen = new Set<string>();
-  /** People with the link and no seat, by their tab's instance id; `link` is null while they are away. */
-  interface Spec { id: string; instance: string; name: string; link: Link | null; asking: boolean; want: number | null; heard: number; promote(seat: number): void }
-  const spectators = new Map<string, Spec>();
-  let specN = 0;
-  /** Invite links are private and trusted: a spectator sits in any open seat without asking. Kept in the wire for older pages. */
-  const autoSeat = true;
   let identity = '';
   const chat: ChatLine[] = options.chatStore?.load() ?? [];
   let chatN = chat.reduce((n, l) => Math.max(n, l.n), 0);
   let hostName = options.hostName ?? 'Host';
-  /** What each seat is told about the host's pending GM batch (see `signals.setPending`). */
+  /** What each player is told about the host's pending GM batch (see `signals.setPending`), and when each person last pinged. */
   let pendingFor: ((seat: number) => unknown) | null = null;
-  /** The names guests gave when they joined (a table with no camp keeps none), and when each person last pinged. */
-  const joinNames = new Map<number, string>();
   const lastPing = new Map<string, number>();
   let stop = () => {};
   let release = () => {};
   let ready = false;
   let closed = false;
-  const seatCount = () => (camp ? MAX_GUESTS + 1 : table?.game.seats ?? 1);
   const phase = (): Phase => (table ? 'table' : 'camp');
+  const holds = (id: number) => Boolean(options.holds?.(id));
 
-  function players(): PlayerInfo[] | undefined {
-    if (!camp) return undefined;
-    const names = camp.names();
+  // ---- who the host has met -----------------------------------------------------------------------------------------
+  function loadRoster() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(rosterKey(room)) ?? 'null') as { identities?: Record<string, number>; names?: Record<string, string>; banned?: string[] } | null;
+      for (const [id, pid] of Object.entries(raw?.identities ?? {})) {
+        if (!Number.isInteger(pid) || pid < 1) continue;
+        identities.set(id, pid);
+        members.set(pid, { id: pid, identity: id, name: raw?.names?.[String(pid)] ?? '', link: null, instance: null, heard: 0, seen: 0, away: false, invited: false });
+      }
+      for (const id of raw?.banned ?? []) banned.add(id);
+    } catch { /* an unreadable roster starts over: players come back by their links */ }
+  }
+  function saveRoster() {
+    const names: Record<string, string> = {};
+    for (const m of members.values()) if (m.name) names[String(m.id)] = m.name;
+    localStorage.setItem(rosterKey(room), JSON.stringify({ identities: Object.fromEntries(identities), names, banned: [...banned] }));
+  }
+  loadRoster();
+  const nameOf = (id: number) => (id === 0 ? hostName : camp?.names()[id] ?? members.get(id)?.name ?? '') || `Player ${id + 1}`;
+  /** The smallest id nobody has, has held, or has been named under. */
+  function allocate() {
+    const named = camp?.names() ?? {};
+    for (let n = 1; ; n++) if (!members.has(n) && !(n in named)) return n;
+  }
+  function register(identityId: string, id: number, invited = false) {
+    identities.set(identityId, id);
+    const member: Member = members.get(id) ?? { id, identity: identityId, name: camp?.names()[id] ?? '', link: null, instance: null, heard: 0, seen: 0, away: false, invited };
+    member.identity = identityId;
+    members.set(id, member);
+    saveRoster();
+    return member;
+  }
+
+  const listed = (m: Member) => m.link !== null || m.invited || holds(m.id);
+  function players(): PlayerInfo[] {
     const now = Date.now();
     const out: PlayerInfo[] = [{ seat: 0, name: hostName, host: true, connected: true, away: false, silentMs: 0 }];
-    for (let seat = 1; seat <= MAX_GUESTS; seat++) {
-      const name = names[seat];
-      if (!name) continue;
-      const connected = guests.has(seat);
-      out.push({ seat, name, host: false, connected, away: !connected || away.has(seat), silentMs: Math.max(0, now - (seen.get(seat) ?? now)) });
+    for (const m of [...members.values()].sort((a, b) => a.id - b.id)) {
+      if (!listed(m)) continue;
+      const connected = m.link !== null;
+      out.push({ seat: m.id, name: nameOf(m.id), host: false, connected, away: !connected || m.away, silentMs: m.seen ? Math.max(0, now - m.seen) : 0, ...(m.invited && !connected ? { invited: true } : {}) });
     }
     return out;
   }
-  const specList = (): SpectatorInfo[] => [...spectators.values()].map(x => ({ id: x.id, name: x.name, connected: x.link !== null, asking: x.asking, want: x.want }));
-  function openSeats(): OpenSeat[] {
-    const out: OpenSeat[] = [];
-    for (let seat = 1; seat < seatCount(); seat++) if (!guests.has(seat) || away.has(seat)) out.push({ seat, name: camp?.names()[seat] ?? null, holds: Boolean(options.seatHeld?.(seat)), away: guests.has(seat) });
-    return out;
-  }
+  const connectedMembers = () => [...members.values()].filter(m => m.link);
   function infoFor(seat: number, error?: string): SessionInfo<C> {
-    return { phase: phase(), camp: camp ? camp.view(seat) : null, players: players() ?? [], you: seat, ...(error ? { error } : {}),
-      spectators: specList(), openSeats: seat === 0 ? openSeats() : [], autoSeat };
+    return { phase: phase(), camp: camp ? camp.view(seat) : null, players: players(), you: seat, ...(error ? { error } : {}) };
   }
   const pendingOf = (seat: number) => (table && pendingFor ? pendingFor(seat) ?? undefined : undefined);
   const publish = (seat: number, ack?: string, error?: string) => {
@@ -242,36 +277,16 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
     if (seat === 0) {
       if (table) render(view, error);
       options.onInfo?.(infoFor(0, error));
-      options.onSpectators?.({ spectators: specList(), openSeats: openSeats(), autoSeat });
     } else {
-      const packet: HostPacket<V, C> = { type: 'snapshot', view, seat, ack, error, spectators: specList(), pending: pendingOf(seat) };
-      if (camp) { packet.phase = phase(); packet.camp = camp.view(seat); packet.players = players(); }
-      guests.get(seat)?.send(packet);
+      const packet: HostPacket<V, C> = { type: 'snapshot', view, seat, ack, error, phase: phase(), players: players(), pending: pendingOf(seat) };
+      if (camp) packet.camp = camp.view(seat);
+      members.get(seat)?.link?.send(packet);
     }
   };
-  /** What a spectator sees: the table as a seat with no characters would, and the camp as a guest does. */
-  const publishSpec = (spec: Spec, ack?: string, error?: string) => {
-    if (!spec.link) return;
-    const view = table ? table.game.view(table.history, SPECTATOR) : null;
-    const packet: HostPacket<V, C> = { type: 'snapshot', view, seat: SPECTATOR, ack, error, spectators: specList(), openSeats: openSeats(), autoSeat, pending: pendingOf(SPECTATOR) };
-    if (camp) { packet.phase = phase(); packet.camp = camp.view(SPECTATOR); packet.players = players(); }
-    spec.link.send(packet);
-  };
   const publishAll = (ackSeat?: number, ack?: string) => {
-    for (let seat = 0; seat < seatCount(); seat++) publish(seat, seat === ackSeat ? ack : undefined);
-    for (const spec of spectators.values()) publishSpec(spec);
+    publish(0, 0 === ackSeat ? ack : undefined);
+    for (const m of connectedMembers()) publish(m.id, m.id === ackSeat ? ack : undefined);
   };
-
-  /** The table as it was at two earlier revisions, as this seat sees it, for a replay on that seat's own screen. Nothing is changed. */
-  function answerReplay(link: Link, seat: number, input: { id?: unknown; from?: unknown; to?: unknown }) {
-    const id = typeof input.id === 'string' && input.id.length <= 64 ? input.id : '';
-    if (!id) return;
-    const { from, to } = input;
-    const last = table ? table.history.length - 1 : -1;
-    const ok = typeof from === 'number' && typeof to === 'number' && Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 0 && from < to && to <= last;
-    link.send({ type: 'replay', id, before: ok ? table!.game.view(table!.history.slice(0, (from as number) + 1), seat) : null,
-      after: ok ? table!.game.view(table!.history.slice(0, (to as number) + 1), seat) : null } satisfies HostPacket<V, C>);
-  }
 
   // ---- chat: outside every journal, kept for the session ------------------------------------------------------------
   const saveChat = () => options.chatStore?.save(chat.slice(-MAX_CHAT));
@@ -281,19 +296,30 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
     if (chat.length > MAX_CHAT) chat.splice(0, chat.length - MAX_CHAT);
     saveChat();
     options.onChat?.([line], false);
-    for (const link of guests.values()) link.send({ type: 'chat', lines: [line] } satisfies HostPacket<V, C>);
+    for (const m of connectedMembers()) m.link!.send({ type: 'chat', lines: [line] } satisfies HostPacket<V, C>);
   }
-  const nameOf = (seat: number) => (seat === 0 ? hostName : camp?.names()[seat] ?? joinNames.get(seat) ?? `Player ${seat + 1}`);
-  /** A ping from `from` (a seat, or a spectator by id): rate-limited, then told to everyone else on the link. */
-  function point(who: string, from: string, raw: unknown, except?: { seat?: number; spec?: string }) {
+
+  /** The table as it was at two earlier revisions, as this player sees it, for a replay on their own screen. Nothing is changed. */
+  function answerReplay(link: Link, seat: number, input: { id?: unknown; from?: unknown; to?: unknown }) {
+    const id = typeof input.id === 'string' && input.id.length <= 64 ? input.id : '';
+    if (!id) return;
+    const { from, to } = input;
+    const last = table ? table.history.length - 1 : -1;
+    const ok = typeof from === 'number' && typeof to === 'number' && Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 0 && from < to && to <= last;
+    link.send({ type: 'replay', id, before: ok ? table!.game.view(table!.history.slice(0, (from as number) + 1), seat) : null,
+      after: ok ? table!.game.view(table!.history.slice(0, (to as number) + 1), seat) : null } satisfies HostPacket<V, C>);
+  }
+  /** A ping from player `seat`: rate-limited, then told to everyone else. */
+  function point(seat: number, raw: unknown) {
     const hex = pingHex(raw);
     const now = Date.now();
+    const who = `p${seat}`;
     if (!hex || now - (lastPing.get(who) ?? 0) < PING_GAP_MS) return;
     lastPing.set(who, now);
+    const from = nameOf(seat);
     const packet: HostPacket<V, C> = { type: 'pointed', from, hex };
-    for (const [seat, link] of guests) if (seat !== except?.seat) link.send(packet);
-    for (const spec of spectators.values()) if (spec.id !== except?.spec) spec.link?.send(packet);
-    if (except?.seat !== 0) signals.ping?.({ from, hex });
+    for (const m of connectedMembers()) if (m.id !== seat) m.link!.send(packet);
+    if (seat !== 0) signals.ping?.({ from, hex });
   }
 
   let lastError = '';
@@ -302,7 +328,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
     if (table.journal.commands.some(e => e.seat === command.seat && e.id === command.id)) { publish(command.seat, command.id); return true; }
     try {
       if (typeof command.id !== 'string' || !Number.isSafeInteger(command.revision)) throw Error('Invalid command.');
-      const refused = signals.gate?.(command.seat, command.action);
+      const refused = signals.gate?.(command.seat, command.action) ?? table.game.allows?.(table.history, command);
       if (refused) throw Error(refused);
       const next = table.game.apply(table.history, command);
       const updated = { ...table.journal, commands: [...table.journal.commands, command] };
@@ -314,8 +340,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
       publish(command.seat, command.id, lastError);
       return false;
     }
-    for (let seat = 0; seat < seatCount(); seat++) publish(seat, seat === command.seat ? command.id : undefined);
-    for (const spec of spectators.values()) publishSpec(spec);
+    publishAll(command.seat, command.id);
     return true;
   }
   /** A camp command. Camp commands do not carry a revision: each says what it wants, and the camp decides whether it still applies. */
@@ -338,171 +363,120 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
     link.send({ type: 'superseded' } satisfies HostPacket<V, C>);
     setTimeout(() => link.close(), 1000);
   }
-  /** Gives a spectator a seat that nobody is connected to. The seat keeps whatever it held (its name, its characters). */
-  function seatSpectator(id: string, seat: number): string | null {
-    const spec = spectators.get(id);
-    if (!spec) return 'That person has left.';
-    if (!Number.isInteger(seat) || seat < 1 || seat >= seatCount()) return 'Choose one of the open seats.';
-    if (guests.has(seat) && !away.has(seat)) return `Seat ${seat + 1} has someone in it.`;
-    if (!spec.link) return `${spec.name} is not connected right now.`;
-    // A seat whose player has gone silent is the host's to give away: the old tab is closed and its instance retired.
-    guests.get(seat)?.close();
-    const link = spec.link;
-    spectators.delete(id);
-    const owner = owners.get(seat);
-    if (owner !== undefined && owner !== spec.instance) retired.add(owner);
-    owners.set(seat, spec.instance);
-    guests.set(seat, link); heard.set(seat, Date.now()); seen.set(seat, Date.now());
-    away.delete(seat);
-    spec.promote(seat);
-    if (camp && spec.name && camp.names()[seat] !== spec.name) camp.joined(seat, spec.name);
-    link.send({ type: 'seated', seat, invite: seatInvite(code, seat, identity || undefined) } satisfies HostPacket<V, C>);
-    say(`${spec.name || nameOf(seat)} took seat ${seat + 1}.`);
-    publishAll();
+  const awayIds = () => [...members.values()].filter(m => m.link && m.away).map(m => m.id);
+  const setName = (m: Member, raw: unknown) => {
+    const name = cleanName(raw);
+    if (!name || nameOf(m.id) === name && m.name === name) return false;
+    const before = m.name || nameOf(m.id);
+    m.name = name;
+    if (camp && camp.names()[m.id] !== name) camp.joined(m.id, name);
+    saveRoster();
+    if (before !== name && announced.has(m.id)) say(`${before} is now ${name}.`);
+    return true;
+  };
+
+  /** Who a join is for: the older seat links, the room link (a new player, or the one this tab already made) or a player's own link. Null: refuse. */
+  function resolve(input: Extract<GuestPacket<A>, { type: 'join' }>): { identity: string; id: number; welcome: boolean } | null {
+    for (let n = 1; n <= LEGACY_SEATS; n++) if (input.token === seatInvite(code, n)) {
+      // Seat N is player N, unless someone who came by the room link already has that number.
+      const taken = members.get(n);
+      return taken && taken.identity !== `seat:${n}` ? null : { identity: `seat:${n}`, id: n, welcome: false };
+    }
+    const room = roomInvite(code);
+    if (room && input.token === room.split('.').slice(0, 3).join('.')) {
+      const known = byInstance.get(input.instance);
+      const id = known === undefined ? undefined : identities.get(known);
+      if (known !== undefined && id !== undefined) return { identity: known, id, welcome: true };
+      return { identity: hex32(), id: allocate(), welcome: true };
+    }
+    const own = input.token.split('.');
+    if (own[1] === 'p' && own.length === 3 && IDENTITY.test(own[2]) && identities.has(own[2])) return { identity: own[2], id: identities.get(own[2])!, welcome: false };
     return null;
   }
-  /** A spectator takes a seat themselves: the one they name if it is open, else the first open one (one that holds no characters first). */
-  function asked(spec: Spec, want: number | null) {
-    const free = openSeats().filter(o => !o.away);
-    const pick = (want !== null ? free.find(o => o.seat === want) : undefined) ?? free.find(o => !o.holds) ?? free[0];
-    if (!pick) { publishSpec(spec, undefined, 'Every seat is taken right now.'); return; }
-    const why = seatSpectator(spec.id, pick.seat);
-    if (why) publishSpec(spec, undefined, why);
-  }
-  /** What a link's handler needs when the host moves its person between a seat and the spectators. */
-  const demoters = new Map<Link, (to: Spec) => void>();
+
   const connect: Connect = link => {
-    let seat: number | undefined;
-    let spec: Spec | undefined;
-    demoters.set(link, to => { seat = undefined; spec = to; to.promote = n => { seat = n; spec = undefined; }; });
+    let me: number | undefined;
+    const mine = () => (me !== undefined && members.get(me)?.link === link ? members.get(me)! : undefined);
     return {
       receive(packet) {
         const input = packet as GuestPacket<A>;
-        if (spec && spec.link === link) {
-          spec.heard = Date.now();
+        const member = mine();
+        if (member) {
+          member.heard = Date.now(); member.seen = Date.now();
+          if (member.away) { member.away = false; options.onPresence?.(awayIds()); if (camp) say(`${nameOf(member.id)} is back.`); publishAll(); }
           if (input?.type === 'pong') return;
         }
-        if (seat !== undefined && guests.get(seat) === link) {
-          heard.set(seat, Date.now()); seen.set(seat, Date.now());
-          if (away.delete(seat)) { options.onPresence?.([...away]); if (camp) { say(`${nameOf(seat)} is back.`); publishAll(); } }
-          if (input?.type === 'pong') return;
-        }
-        if (input?.type === 'join' && seat === undefined && spec === undefined) {
-          const watchToken = spectatorInvite(code);
-          if (watchToken && input.token === watchToken && typeof input.instance === 'string') {
-            if (retired.has(input.instance)) { supersede(link); return; }
-            const name = cleanName(input.name) || 'Guest';
-            let live = [...spectators.values()].find(x => x.instance === input.instance);
-            if (!live) {
-              live = { id: `w${++specN}`, instance: input.instance, name, link, asking: false, want: null, heard: Date.now(), promote: () => {} };
-              spectators.set(live.id, live);
-            } else if (live.link && live.link !== link) live.link.close();
-            live.link = link; live.name = name; live.heard = Date.now();
-            live.promote = n => { seat = n; spec = undefined; };
-            spec = live;
-            if (!announcedSpec.has(live.instance)) { announcedSpec.add(live.instance); say(`${live.name} is watching.`); }
-            publishSpec(live);
-            if (camp) link.send({ type: 'chat', lines: chat.slice(-MAX_CHAT), replace: true } satisfies HostPacket<V, C>);
-            publishAll();
-            return;
-          }
-          for (let candidate = 1; candidate < seatCount(); candidate++) {
-            if (input.token === seatInvite(code, candidate)) seat = candidate;
-          }
-          if (seat === undefined || typeof input.instance !== 'string') {
-            // An invitation from another table: say so, so the guest stops knocking.
+        if (input?.type === 'join' && me === undefined) {
+          if (typeof input.token !== 'string' || typeof input.instance !== 'string') { link.send({ type: 'refused' } satisfies HostPacket<V, C>); setTimeout(() => link.close(), 2500); return; }
+          const who = resolve(input);
+          if (!who || banned.has(who.identity)) {
+            // An invitation from another table, or one the host took back: say so, so the guest stops knocking.
             link.send({ type: 'refused' } satisfies HostPacket<V, C>);
             setTimeout(() => link.close(), 2500);
             return;
           }
           if (retired.has(input.instance)) { supersede(link); return; }
-          const previous = guests.get(seat);
-          const owner = owners.get(seat);
-          owners.set(seat, input.instance);
-          guests.set(seat, link);
-          heard.set(seat, Date.now()); seen.set(seat, Date.now());
-          if (away.delete(seat)) options.onPresence?.([...away]);
-          if (owner !== undefined && owner !== input.instance) { retired.add(owner); if (previous) supersede(previous); }
+          const person = members.get(who.id)?.identity === who.identity ? members.get(who.id)! : register(who.identity, who.id);
+          if (who.welcome) byInstance.set(input.instance, who.identity);
+          const previous = person.link;
+          const owner = person.instance;
+          person.instance = input.instance;
+          person.link = link; person.heard = Date.now(); person.seen = Date.now(); person.invited = false;
+          me = person.id;
+          const wasAway = person.away;
+          person.away = false;
+          if (wasAway) options.onPresence?.(awayIds());
+          if (owner !== null && owner !== input.instance) { retired.add(owner); if (previous) supersede(previous); }
           else previous?.close();
-          const name = cleanName(input.name);
-          if (name) joinNames.set(seat, name);
-          if (camp && name && camp.names()[seat] !== name) camp.joined(seat, name);
-          if (camp && !announced.has(seat)) { announced.add(seat); say(`${nameOf(seat)} joined.`); }
-          publish(seat);
-          if (camp) {
-            link.send({ type: 'chat', lines: chat.slice(-MAX_CHAT), replace: true } satisfies HostPacket<V, C>);
-            // The others see the new face.
-            for (let other = 0; other < seatCount(); other++) if (other !== seat) publish(other);
-          }
-          for (const s of spectators.values()) publishSpec(s);
-        } else if (spec !== undefined && spec.link === link) {
-          // Someone who only watches: they may chat and ask for a seat; nothing else is theirs to send.
-          if (input?.type === 'join') publishSpec(spec);
+          setName(person, input.name);
+          if (who.welcome) link.send({ type: 'welcome', seat: person.id, invite: playerInvite(code, person.identity, identity || undefined) } satisfies HostPacket<V, C>);
+          if (camp && !announced.has(person.id)) { announced.add(person.id); say(`${nameOf(person.id)} joined.`); }
+          else announced.add(person.id);
+          publish(person.id);
+          if (camp) link.send({ type: 'chat', lines: chat.slice(-MAX_CHAT), replace: true } satisfies HostPacket<V, C>);
+          // The others see the new face.
+          for (const other of [0, ...connectedMembers().map(m => m.id)]) if (other !== person.id) publish(other);
+        } else if (member) {
+          if (input?.type === 'join') publish(member.id);
+          if (input?.type === 'name') { if (setName(member, input.name)) publishAll(); }
+          if (input?.type === 'replay') answerReplay(link, member.id, input);
+          if (input?.type === 'point') point(member.id, input.hex);
           if (input?.type === 'command') {
-            // A spectator may start a character of their own on the bench; nothing else is theirs.
-            const act = input.action as { type?: string; action?: { type?: string } } | undefined;
-            if (input.scope === 'camp' && camp && act?.type === 'edit' && act.action?.type === 'recruit') {
-              const from = spec;
-              void (async () => { try { await camp.apply(SPECTATOR, { type: 'edit', action: { ...act.action, player: from.name } }); publishAll(); } catch (e) { publishSpec(from, input.id, e instanceof Error ? e.message : 'That did not work.'); } })();
-            } else publishSpec(spec, input.id, 'You are watching. Take an open seat to play.');
-          }
-          if (input?.type === 'ask-seat') asked(spec, Number.isInteger(input.seat) ? input.seat! : null);
-          if (input?.type === 'replay') answerReplay(link, SPECTATOR, input);
-          if (input?.type === 'point') point(`w${spec.id}`, spec.name, input.hex, { spec: spec.id });
-          if (input?.type === 'chat') {
-            const text = typeof input.text === 'string' ? input.text.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
-            if (text) say(text, SPECTATOR, `${spec.name} (watching)`);
-          }
-        } else if (seat !== undefined && guests.get(seat) === link) {
-          if (input?.type === 'join') publish(seat);
-          if (input?.type === 'leave-seat') { api.unseat(seat); return; }
-          if (input?.type === 'replay') answerReplay(link, seat, input);
-          if (input?.type === 'point') point(`s${seat}`, nameOf(seat), input.hex, { seat });
-          if (input?.type === 'command') {
-            if (input.scope === 'camp') void acceptCamp(seat, input.id, input.action);
-            else accept({ id: input.id, revision: input.revision, action: input.action, seat });
+            if (input.scope === 'camp') void acceptCamp(member.id, input.id, input.action);
+            else accept({ id: input.id, revision: input.revision, action: input.action, seat: member.id });
           }
           if (input?.type === 'mark' && input.mark && typeof input.mark === 'object') {
             const id = (input.mark as { id?: unknown }).id;
             let size = Infinity;
             try { size = JSON.stringify(input.mark).length; } catch { /* not JSON */ }
-            if (typeof id === 'string' && size <= MAX_MARK_CHARS) { options.onMark?.(seat, input.mark); link.send({ type: 'mark-ack', id } satisfies HostPacket<V, C>); }
+            if (typeof id === 'string' && size <= MAX_MARK_CHARS) { options.onMark?.(member.id, input.mark); link.send({ type: 'mark-ack', id } satisfies HostPacket<V, C>); }
           }
-          if (input?.type === 'chat' && camp) {
+          if (input?.type === 'chat') {
             const text = typeof input.text === 'string' ? input.text.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
-            if (text) say(text, seat, nameOf(seat));
+            if (text) say(text, member.id, nameOf(member.id));
           }
         }
       },
       closed() {
-        demoters.delete(link);
-        if (spec && spec.link === link) {
-          // Someone who closed the tab is gone; one whose link dropped comes back as the same person (the page's instance) and is listed again.
-          spectators.delete(spec.id);
-          publishAll();
-          return;
-        }
-        if (seat !== undefined && guests.get(seat) === link) {
-          guests.delete(seat); heard.delete(seat);
-          if (away.delete(seat)) options.onPresence?.([...away]);
-          if (camp && !closed) publishAll(); else for (const s of spectators.values()) publishSpec(s);
-        }
+        const member = mine();
+        if (!member) return;
+        const wasAway = member.away;
+        member.link = null; member.away = false;
+        if (wasAway) options.onPresence?.(awayIds());
+        if (!closed) publishAll();
       },
     };
   };
   const beat = setInterval(() => {
     const now = Date.now();
     let changed = false;
-    for (const [seat, link] of guests) {
-      link.send({ type: 'ping' } satisfies HostPacket<V, C>);
-      if (!away.has(seat) && now - (heard.get(seat) ?? now) > heartbeat.lostMs) { away.add(seat); changed = true; }
+    for (const m of connectedMembers()) {
+      m.link!.send({ type: 'ping' } satisfies HostPacket<V, C>);
+      if (!m.away && now - m.heard > heartbeat.lostMs) { m.away = true; changed = true; }
+      // Someone with nothing to hold who stopped answering has left: they are dropped from the list, and come back by themselves when the link does.
+      if (m.away && !holds(m.id) && now - m.heard > heartbeat.lostMs * 3) { const link = m.link!; m.link = null; m.away = false; link.close(); changed = true; }
     }
-    for (const [id, spec] of spectators) {
-      spec.link?.send({ type: 'ping' } satisfies HostPacket<V, C>);
-      // A spectator who stopped answering is dropped from the list: they come back by themselves when the link does.
-      if (now - spec.heard > heartbeat.lostMs * 3) { spectators.delete(id); spec.link?.close(); changed = true; }
-    }
-    if (changed) { options.onPresence?.([...away]); if (camp) publishAll(); }
+    if (changed) { options.onPresence?.(awayIds()); publishAll(); }
   }, heartbeat.pingMs);
 
   void navigator.locks.request(key, { ifAvailable: true }, async lock => {
@@ -528,58 +502,62 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
       return ok;
     },
     error: () => lastError,
-    connected: () => [...guests.keys()],
-    /** Seats that are joined but have been silent past the heartbeat window. */
-    away: () => [...away],
+    /** The ids of the players connected now (not the host). */
+    connected: () => connectedMembers().map(m => m.id),
+    /** Players who are connected but have been silent past the heartbeat window. */
+    away: awayIds,
     players,
-    /** Chat from the host's seat. */
+    /** Chat from the host. */
     chat(text: string) { const t = text.replace(/\s+/g, ' ').trim().slice(0, 300); if (t) say(t, 0, hostName); },
     chatLog: () => chat.slice(),
-    /** Everyone watching without a seat, and the seats that could take one. */
-    spectators: specList,
-    openSeats,
-    /** The host gives a spectator an open seat. Returns why not, or null. */
-    seatSpectator,
-    /** The host turns a connected seat back into a spectator (it keeps its name and characters until they are moved). */
-    unseat(seat: number): string | null {
-      const link = guests.get(seat);
-      const instance = owners.get(seat);
-      if (!link || instance === undefined) return 'Nobody is connected to that seat.';
-      guests.delete(seat); heard.delete(seat); away.delete(seat);
-      owners.delete(seat);
-      const name = camp?.names()[seat] ?? `Player ${seat + 1}`;
-      const spec: Spec = { id: `w${++specN}`, instance, name, link, asking: false, want: null, heard: Date.now(), promote: () => {} };
-      spectators.set(spec.id, spec);
-      demoters.get(link)?.(spec);
-      link.send({ type: 'seated', seat: SPECTATOR, invite: spectatorInvite(code, identity || undefined) ?? undefined } satisfies HostPacket<V, C>);
-      say(`${name} is watching now.`);
+    /** The link for a known player: opening it on any device is that player. Null for the host, and for an online table whose network identity is not known yet. */
+    playerLink(id: number) {
+      const m = members.get(id);
+      if (!m || m.identity.startsWith('seat:')) return null;
+      if (password && !identity) return null;
+      return playerInvite(code, m.identity, identity || undefined);
+    },
+    /** Makes a player the host can send a link to before they come (a name is optional: they can give their own). */
+    invite(name?: string): { id: number; link: string | null } {
+      const id = allocate();
+      const member = register(hex32(), id, true);
+      const clean = cleanName(name);
+      if (clean) setName(member, clean);
       publishAll();
-      return null;
+      return { id, link: api.playerLink(id) };
     },
     /** A system line in the chat ("Vessa took the Brute"). */
     note(text: string) { say(text); },
     setHostName(name: string) { hostName = cleanName(name) || hostName; if (ready) publishAll(); },
-    /** A table starts (or the session reopens at one): every seat gets its view. The caller has saved the journal. */
+    /** A table starts (or the session reopens at one): every player gets their view. The caller has saved the journal. */
     startTable(next: TableParts<A, S, V>) { table = next; localStorage.setItem(key, JSON.stringify(next.journal)); },
     /** The table is over: the session is back in camp. */
     endTable() { table = undefined; },
-    /** Sends every seat the current camp, players and table. Call after anything the camp changed behind the session's back. */
+    /** Sends every player the current camp, players and table. Call after anything the camp changed behind the session's back. */
     refresh() { if (ready) publishAll(); },
     phase,
     close() { closed = true; clearInterval(beat); stop(); release(); },
-    /** The host removes someone: a spectator, or whoever holds a seat. They are told to stop, and their link no longer works. */
-    kick(target: { spectator: string } | { seat: number }) {
-      let link: Link | undefined; let instance: string | undefined;
-      if ('spectator' in target) { const spec = spectators.get(target.spectator); if (!spec) return; link = spec.link ?? undefined; instance = spec.instance; spectators.delete(spec.id); }
-      else { link = guests.get(target.seat); instance = owners.get(target.seat); guests.delete(target.seat); heard.delete(target.seat); away.delete(target.seat); owners.delete(target.seat); }
-      if (instance) retired.add(instance);
-      if (link) { link.send({ type: 'superseded' } satisfies HostPacket<V, C>); setTimeout(() => link!.close(), 500); }
+    /** The host removes a player: their characters have no player, their link no longer works, and they are told to stop. */
+    kick(id: number) {
+      const m = members.get(id);
+      if (!m) return;
+      const link = m.link;
+      if (m.instance) retired.add(m.instance);
+      banned.add(m.identity);
+      identities.delete(m.identity);
+      members.delete(id);
+      for (const [tab, who] of byInstance) if (who === m.identity) byInstance.delete(tab);
+      saveRoster();
+      camp?.removed?.(id);
+      options.onRemoved?.(id);
+      say(`${m.name || `Player ${id + 1}`} was removed.`);
+      if (link) { link.send({ type: 'superseded' } satisfies HostPacket<V, C>); setTimeout(() => link.close(), 500); }
       publishAll();
     },
   };
-  // Signals for this page: the pending batch the seats are told about, and the host's own pings.
+  // Signals for this page: the pending batch the players are told about, and the host's own pings.
   signals.setPending = compute => { pendingFor = compute; if (ready) publishAll(); };
-  signals.sendPing = hex => { if (!ready) return false; point('s0', hostName, hex, { seat: 0 }); return true; };
+  signals.sendPing = hex => { if (!ready) return false; point(0, hex); return true; };
   return api;
 }
 
@@ -590,31 +568,30 @@ export function hostTable<A, S, V>(
   return hostSession<A, S, V>(code, { table: { game, history, journal }, render, onHostIdentity, onPresence, ...extra });
 }
 
+/** What an invitation is: the room link (`room`), one player's own link (`player`), or an older seat link (`seat`, which also carries its number). */
 export function parseInvite(invite: string) {
-  const [room, seatText, secret, password, hostId, ...extra] = invite.split('.');
+  const [room, kindText, secret, password, hostId, ...extra] = invite.split('.');
   const uuid = /^[\da-f-]{36}$/i;
-  // `room.w.<secret>` is the link for watching: no seat, whatever the table holds.
-  const spectator = seatText === 'w';
-  const seat = spectator ? SPECTATOR : Number(seatText);
-  if (!uuid.test(room) || !(spectator ? WATCH.test(secret ?? '') : uuid.test(secret ?? '')) || !Number.isInteger(seat) || (!spectator && (seat < 1 || seat > MAX_GUESTS)) || extra.length
+  const kind = kindText === 'w' ? 'room' : kindText === 'p' ? 'player' : 'seat';
+  const seat = kind === 'seat' ? Number(kindText) : undefined;
+  const secretOk = kind === 'room' ? WATCH.test(secret ?? '') : kind === 'player' ? IDENTITY.test(secret ?? '') : uuid.test(secret ?? '');
+  if (!uuid.test(room) || !secretOk || (kind === 'seat' && !(Number.isInteger(seat) && seat! >= 1 && seat! <= LEGACY_SEATS)) || extra.length
     || (password !== undefined && (!uuid.test(password) || !hostId || !/^[\w-]+$/.test(hostId)))) {
-    throw Error('Invalid seat invitation.');
+    throw Error('Invalid invitation.');
   }
-  return { room, seat, spectator, token: [room, seatText, secret].join('.'), password, hostId };
+  return { room, kind, seat, identity: kind === 'player' ? secret : undefined, token: [room, kindText, secret].join('.'), password, hostId };
 }
 
 export interface JoinOptions<V, C> {
   render: Render<V>;
-  /** The seat's session info after every snapshot; null while the link is down, with what to tell the person. */
+  /** The player's session info after every snapshot; null while the link is down, with what to tell the person. */
   onInfo?: (info: SessionInfo<C> | null, message?: string) => void;
   onChat?: (lines: ChatLine[], replace: boolean) => void;
   /** The name the person gave; sent with every join. */
   name?: string;
-  /** The host gave this spectator a seat (`seat` is its number; `invite` is the link that returns to it), or put the seat back to watching (SPECTATOR). */
-  onSeated?: (seat: number, invite?: string) => void;
-  /** After every snapshot: this person's seat (SPECTATOR while watching) and the seats a spectator could sit in. */
-  onSeats?: (info: { seat: number; openSeats: OpenSeat[]; spectators: SpectatorInfo[] }) => void;
-  /** The host kept a mark this seat sent. */
+  /** The host made this person a player: their id, and the link that returns to them (the page puts it in the address bar so a reload comes back as the same player). */
+  onWelcome?: (seat: number, invite?: string) => void;
+  /** The host kept a mark this player sent. */
   onMarkAck?: (id: string) => void;
   /** A session that only stands in for a person (the bench's peers) does not take over the page's signals. */
   quiet?: boolean;
@@ -624,11 +601,11 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
   const { render } = options;
   const parsed = parseInvite(invite);
   const { room, password, hostId } = parsed;
-  // The host can move this person between watching and a seat; the token follows so a reconnection lands where they are.
-  let seat = parsed.seat;
+  // The player id is the host's to give: an older seat link knows it, the others learn it from the first snapshot. The token follows the welcome so a reconnection lands on the same player.
+  let seat: number | undefined = parsed.seat;
   let token = parsed.token;
   const instance = crypto.randomUUID();
-  const name = cleanName(options.name);
+  let name = cleanName(options.name);
   let active: Link | undefined;
   let view: V | null = null;
   /** True from the first snapshot until the link goes. The view is null in camp, where there is no table. */
@@ -655,26 +632,27 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
     const text = 'No answer from the host yet. If this goes on, check the invitation or ask the host for a new link.';
     render(null, text); options.onInfo?.(null, text);
   }, 8000);
+  const joinPacket = (): GuestPacket<A> => ({ type: 'join', token, instance, ...(name ? { name } : {}) });
   const connect: Connect = link => {
     active = link;
-    const requestSeat = () => link.send({ type: 'join', token, instance, ...(name ? { name } : {}) } satisfies GuestPacket<A>);
-    requestSeat();
+    const knock = () => link.send(joinPacket());
+    knock();
     clearInterval(joinRetry);
-    joinRetry = setInterval(requestSeat, 900);
+    joinRetry = setInterval(knock, 900);
     return {
       receive(packet) {
         const next = packet as HostPacket<V, C>;
         lastHeard = Date.now();
         if (next?.type === 'ping') {
           link.send({ type: 'pong' } satisfies GuestPacket<A>);
-          if (lost) { lost = false; requestSeat(); }
+          if (lost) { lost = false; knock(); }
           return;
         }
         if (next?.type === 'chat') { if (Array.isArray(next.lines)) options.onChat?.(next.lines, Boolean(next.replace)); return; }
-        if (next?.type === 'seated') {
+        if (next?.type === 'welcome') {
           seat = next.seat;
           if (next.invite) { try { token = parseInvite(next.invite).token; } catch { /* the old token stays */ } }
-          options.onSeated?.(seat, next.invite);
+          options.onWelcome?.(seat, next.invite);
           return;
         }
         if (next?.type === 'replay') { const done = replays.get(next.id); if (done) { replays.delete(next.id); done(next.before && next.after ? { before: next.before, after: next.after } : null); } return; }
@@ -683,7 +661,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
         if (next?.type === 'superseded') {
           active = undefined; view = null; linked = false; pending = undefined; campPending.clear();
           clearInterval(joinRetry); clearTimeout(silence); stop();
-          render(null, 'This seat was opened in another tab.', true);
+          render(null, 'You are in this room from another tab, so this one has stopped.', true);
           return;
         }
         if (next?.type === 'refused') {
@@ -692,21 +670,18 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
           render(null, 'This invitation is no longer valid. Ask the host for a new link.', true);
           return;
         }
-        if (next?.type !== 'snapshot' || next.seat !== seat) return;
+        if (next?.type !== 'snapshot' || (seat !== undefined && next.seat !== seat)) return;
+        seat = next.seat;
         clearInterval(joinRetry); clearTimeout(silence);
         const reconnect = !linked;
         lost = false; lostAt = null; linked = true; everSeen = true; tries = { count: 0, at: 0 };
         view = next.view ?? null;
-        options.onSeats?.({ seat, openSeats: next.openSeats ?? [], spectators: next.spectators ?? [] });
         if (pending?.type === 'command' && next.ack === pending.id) pending = undefined;
         if (next.ack) campPending.delete(next.ack);
         if (reconnect) { if (pending) link.send(pending); for (const p of campPending.values()) link.send(p); }
         // A snapshot with no phase is a table, as it was before there was a camp.
         const phase: Phase = next.phase ?? 'table';
-        if (phase === 'camp' || next.camp !== undefined) {
-          options.onInfo?.({ phase, camp: next.camp ?? null, players: next.players ?? [], you: seat, ...(next.error ? { error: next.error } : {}),
-            spectators: next.spectators ?? [], openSeats: next.openSeats ?? [], autoSeat: Boolean(next.autoSeat) });
-        }
+        options.onInfo?.({ phase, camp: next.camp ?? null, players: next.players ?? [], you: seat, ...(next.error ? { error: next.error } : {}) });
         if (!options.quiet) signals.pending?.(phase === 'table' ? next.pending ?? null : null);
         if (phase === 'table') render(view, next.error);
         else render(null, '');
@@ -731,12 +706,12 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
   const retry = (reopen: boolean) => {
     tries = { count: tries.count + 1, at: Date.now() };
     if (reopen) { stop(); stop = open(); }
-    else active?.send({ type: 'join', token, instance, ...(name ? { name } : {}) } satisfies GuestPacket<A>);
+    else active?.send(joinPacket());
     render(view, LOST);
     options.onInfo?.(null, LOST);
   };
   // A command the host has not acknowledged goes out again; the host drops
-  // duplicates by id, so a lost packet cannot wedge the seat.
+  // duplicates by id, so a lost packet cannot wedge the player.
   const watch = setInterval(() => {
     if (lostAt !== null && everSeen) {
       // Every few seconds while the host is out of reach: knock again on the open link, or open the connection afresh if it closed.
@@ -750,9 +725,9 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
   }, 1000);
   const resend = setInterval(() => { if (pending) active?.send(pending); for (const p of campPending.values()) active?.send(p); }, 3000);
   return {
-    seat,
+    /** This player's id: known from the first snapshot (at once for an older seat link). */
+    get seat() { return seat; },
     submit(action: A) {
-      if (seat === SPECTATOR) return false;
       if (!view || pending) return false;
       pending = { type: 'command', id: crypto.randomUUID(), revision: view.revision, action };
       active?.send(pending);
@@ -760,7 +735,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
     },
     /** A camp command: sent at once and again until the host acknowledges it. */
     submitCamp(action: unknown) {
-      if (!linked || (seat === SPECTATOR && (action as { type?: string; action?: { type?: string } })?.action?.type !== 'recruit')) return false;
+      if (!linked) return false;
       const packet: GuestPacket<A> = { type: 'command', id: crypto.randomUUID(), revision: 0, action: action as A, scope: 'camp' };
       campPending.set((packet as { id: string }).id, packet);
       active?.send(packet);
@@ -777,12 +752,14 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
         active!.send({ type: 'replay', id, from, to } satisfies GuestPacket<A>);
       });
     },
-    /** True while this person only watches. */
-    spectating: () => seat === SPECTATOR,
-    /** A spectator asks the host for a seat (a given one, or any that is open). */
-    /** A seated guest gives up their seat and watches. */
-    leaveSeat() { if (!linked || seat === SPECTATOR) return false; active?.send({ type: 'leave-seat' } satisfies GuestPacket<A>); return true; },
-    askSeat(want?: number) { if (!linked || seat !== SPECTATOR) return false; active?.send({ type: 'ask-seat', ...(want !== undefined ? { seat: want } : {}) } satisfies GuestPacket<A>); return true; },
+    /** The player gives (or changes) their name; the host tells everyone. */
+    rename(next: string) {
+      const clean = cleanName(next);
+      if (!clean) return false;
+      name = clean;
+      if (linked) active?.send({ type: 'name', name: clean } satisfies GuestPacket<A>);
+      return true;
+    },
     /** Sends a mark to the host; false when there is no link now (the page sends it again when there is). */
     mark(mark: { id: string }) { if (!linked || !active) return false; active.send({ type: 'mark', mark } satisfies GuestPacket<A>); return true; },
     linked: () => linked,

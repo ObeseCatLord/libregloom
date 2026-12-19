@@ -7,7 +7,7 @@ import { seedFromImport, type CampaignJournal } from '../campaign/state';
 import { browserFetch, loadContent } from '../play/content';
 import { importBase } from '../edition';
 import type { Mark } from '../feedback/store';
-import { type OpenSeat, hostSession, isOnline, joinSession, parseInvite, roomOf, seatInvite, spectatorInvite, type Render, type SessionInfo } from '../play/net';
+import { type PlayerInfo, hostSession, isOnline, joinSession, parseInvite, roomInvite, roomOf, type Render, type SessionInfo } from '../play/net';
 import { createRules, type Action, type Journal, type PlayState, type PlayView } from '../play/rules';
 import { bundledJournal, bundledReopen, bundledRules, bundledTable } from './bundled';
 import { openCamp, type Table } from './host';
@@ -17,7 +17,7 @@ import { importedJournal, seatMembers } from './table';
 import { newCampaignKind, newCampaignState } from './new-campaign';
 import { askName, createCamp, type CampIO } from './ui';
 import type { FilesIO } from './files-ui';
-import type { PeopleInfo, PeopleIO } from './people';
+import type { PeopleIO } from './people';
 import type { CampView } from './view';
 
 /** What the camp needs from the table page. */
@@ -36,12 +36,10 @@ export interface PageHooks {
   identity(identity: string): void;
   presence(away: number[]): void;
   edition(edition: string): void;
-  /** The host's spectators and open seats changed (and how to act on them), so the table's seats drawer can show them. */
-  people?(info: PeopleInfo, io: PeopleIO): void;
+  /** Who is in the room changed (and what this person can do about it), so the table's players drawer can show them. */
+  people?(players: PlayerInfo[], you: number, io: PeopleIO): void;
   /** The host's party files, for the table's drawer. */
   files?(files: FilesIO): void;
-  /** A guest's seat state after each snapshot, and how to sit or give the seat up. */
-  seats?(seat: number, openSeats: OpenSeat[], guest: { askSeat(seat?: number): boolean; leaveSeat(): boolean }): void;
 }
 export interface HostHandle { code: string; submit(action: Action): boolean; error(): string; table: Table | null }
 
@@ -107,7 +105,7 @@ async function openJournal(journal: Journal, edition: string): Promise<Table> {
   const content = journal.setup.fixture ? fixtureContent(journal.setup.fixture, zooDeck) : await loadContent(get, journal.setup.scenario);
   const rules = createRules(content);
   const history = rules.replay(journal);
-  return { game: { seats: 4, apply: rules.apply, view: rules.view }, history, journal, content, rules };
+  return { game: { apply: rules.apply, view: rules.view, allows: rules.allows }, history, journal, content, rules };
 }
 
 /** A screen that does nothing: a camp host that runs without drawing (the bench plays the host for a visible guest). */
@@ -145,18 +143,17 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
     send: a => { void net!.submitCamp(a); },
     edit: action => { void net!.submitCamp({ type: 'edit', action }); },
     chat: (text: string) => net!.chat(text),
-    invites: () => [1, 2, 3].map(seat => {
-      const online = isOnline(code);
-      const url = online && !identity ? null : absolute(seatInvite(code, seat, online ? identity : undefined), edition);
-      return { seat, url };
-    }),
     files: { state: () => camp.campaign, rules, apply: action => { void net!.submitCamp({ type: 'edit', action }); } },
     people: {
-      give: (id, seat) => { const why = net!.seatSpectator(id, seat); if (why) net!.note(why); },
-      unseat: seat => { const why = net!.unseat(seat); if (why) net!.note(why); },
-      kick: who => net!.kick(who),
-      watchLink: () => { const online = isOnline(code); const invite = online && !identity ? null : spectatorInvite(code, online ? identity : undefined); return invite ? absolute(invite, edition) : null; },
-      copy: text => { void navigator.clipboard?.writeText(text).catch(() => {}); net!.note('Watch link copied.'); },
+      take: id => io.send({ type: 'assign', member: id, to: 0 }),
+      give: (id, to) => io.send({ type: 'assign', member: id, to }),
+      release: id => io.send({ type: 'assign', member: id, to: null }),
+      rename: name => { camp.setHostName(name); net!.setHostName(name); },
+      roomLink: () => { const online = isOnline(code); const invite = online && !identity ? null : roomInvite(code, online ? identity : undefined); return invite ? absolute(invite, edition) : null; },
+      playerLink: id => { const link = net!.playerLink(id); return link ? absolute(link, edition) : null; },
+      invite: name => { const made = net!.invite(name); net!.note(`${name || `Player ${made.id + 1}`} has a link.`); },
+      kick: id => net!.kick(id),
+      copy: (text, what) => { void navigator.clipboard?.writeText(text).catch(() => {}); net!.note(`${what} copied.`); },
     },
   };
   const ui = opts.headless ? noScreen() : createCamp(io);
@@ -167,10 +164,12 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
   const settle = (v: PlayView | null) => ui.phase(net?.phase() === 'table' ? 'table' : 'camp', v ? { result: v.result, title: v.title } : null);
   net = hostSession<Action, PlayState, PlayView, CampView>(code, {
     table: resumed, camp: camp.hooks, hostName: camp.hostName(),
-    // A seat that holds characters is not handed to whoever asks first: only the host gives it away.
-    seatHeld: seat => Object.values(camp.session.assign).includes(seat),
+    // A player who holds characters stays in the list while away, and their id is never handed to anyone else.
+    holds: id => Object.values(camp.session.assign).includes(id) || Boolean(current?.history.at(-1)?.heroes.some(x => x.seat === id)),
+    // A removed player's characters at the running table wait for someone to take them.
+    onRemoved: id => { for (const x of current?.history.at(-1)?.heroes ?? []) if (x.seat === id) net!.submit({ type: 'release', hero: x.id }); },
     render: (v, message, ended) => { hooks.render(v, message, ended); if (v) settle(v); },
-    onInfo: info => { ui.update(info as SessionInfo<CampView>); hooks.people?.(info, io.people!); if (info.phase === 'camp') settle(null); else if (current) settle(current.game.view(current.history, 0)); },
+    onInfo: info => { ui.update(info as SessionInfo<CampView>); hooks.people?.(info.players, 0, io.people!); if (info.phase === 'camp') settle(null); else if (current) settle(current.game.view(current.history, 0)); },
     onChat: (lines, replace) => ui.chatLines(lines, replace),
     chatStore: {
       load: () => { try { return JSON.parse(localStorage.getItem(chatKey(room)) ?? '[]'); } catch { return []; } },
@@ -188,26 +187,34 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
   ui.chatLines(net.chatLog(), true);
   // Replay what the chat had before this page loaded.
   if (!resumed) ui.phase('camp');
-  if (!opts.headless) Object.assign(window, { campUi: ui, campHost: { chat: (t: string) => net!.chat(t), send: (a: CampAction) => io.send(a), session: () => camp.session, campaign: () => camp.campaign, invites: () => io.invites!(), watch: () => io.people!.watchLink() } });
+  if (!opts.headless) Object.assign(window, { campUi: ui, campHost: { chat: (t: string) => net!.chat(t), send: (a: CampAction) => io.send(a), session: () => camp.session, campaign: () => camp.campaign, room: () => io.people!.roomLink!(), playerLink: (id: number) => io.people!.playerLink!(id), invite: (name?: string) => net!.invite(name), players: () => net!.players() } });
   return { net, camp };
 }
 
-/** A guest of a camp: a name first (kept in this browser for the room), then the camp, or straight to the table when one is running. */
+/** A guest of a camp: a name first (kept in this browser for their own link; the room link asks every time, as each tab is a new player), then the camp, or straight to the table when one is running. */
 export async function joinCamp(invite: string, hooks: PageHooks) {
-  const { room, seat } = parseInvite(invite);
-  let name = localStorage.getItem(nameKey(room, seat)) ?? '';
+  const parsed = parseInvite(invite);
+  const { room } = parsed;
+  const who = parsed.kind === 'room' ? null : parsed.kind === 'player' ? `p${parsed.identity}` : parsed.seat!;
+  let name = who === null ? '' : localStorage.getItem(nameKey(room, who)) ?? '';
   if (!name) {
     name = await askName({ title: 'Join the camp', button: 'Join', note: 'Your friends see this name by your characters and in chat.' });
-    localStorage.setItem(nameKey(room, seat), name);
+    if (who !== null) localStorage.setItem(nameKey(room, who), name);
   }
   let guest: ReturnType<typeof joinSession<Action, PlayView, CampView>> | null = null;
   const io: CampIO = {
     send: a => { guest?.submitCamp(a); },
     edit: action => { guest?.submitCamp({ type: 'edit', action }); },
     chat: text => guest?.chat(text),
-    askSeat: seat => guest?.askSeat(seat) ?? false,
-    leaveSeat: () => guest?.leaveSeat() ?? false,
   };
+  const people: PeopleIO = {
+    take: id => io.send({ type: 'assign', member: id, to: guest?.seat ?? -1 }),
+    give: (id, to) => io.send({ type: 'assign', member: id, to }),
+    release: id => io.send({ type: 'assign', member: id, to: null }),
+    rename: next => { name = next; guest?.rename(next); if (who !== null) localStorage.setItem(nameKey(room, who), next); },
+    copy: () => {},
+  };
+  io.people = people;
   const ui = createCamp(io);
   let atTable = false;
   guest = joinSession<Action, PlayView, CampView>(invite, {
@@ -215,13 +222,13 @@ export async function joinCamp(invite: string, hooks: PageHooks) {
     render: (v, message, ended) => { hooks.render(v, message, ended); if (v) { atTable = true; ui.phase('table', { result: v.result, title: v.title }); } },
     onInfo: (info, message) => {
       ui.update(info as SessionInfo<CampView> | null, message);
-      if (info && guest) hooks.seats?.(info.you, info.openSeats, guest);
+      if (info) hooks.people?.(info.players, info.you, people);
       // Back in camp after a table: load again so the table's scene and interface start clean for the next one.
       if (info?.phase === 'camp') { if (atTable) { location.reload(); return; } ui.phase('camp'); }
     },
     onChat: (lines, replace) => ui.chatLines(lines, replace),
-    // The host gave this spectator a seat (or took it back): the address follows, so a reload comes back to where they are.
-    onSeated: (seat, next) => { if (next) { if (seat >= 0) localStorage.setItem(nameKey(room, seat), name); location.replace(`${location.pathname}${location.search}#seat=${next}&camp=1`); } },
+    // The host made this person a player: the address becomes their own link, so a reload (or another device) comes back as the same player.
+    onWelcome: (_id, next) => { if (next) { try { localStorage.setItem(nameKey(room, `p${parseInvite(next).identity}`), name); } catch { /* the link is still good */ } location.replace(`${location.pathname}${location.search}#seat=${next}&camp=1`); } },
     onMarkAck: id => hooks.markAck?.(id),
   });
   hooks.guest(guest);

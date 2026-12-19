@@ -10,7 +10,7 @@ import { figureStill } from './figure';
 import { createCharacterModal } from './modal';
 import { createShop } from './shop-ui';
 import { openLoadDialog, openSaveDialog, type FilesIO } from './files-ui';
-import { leaveButton, peoplePanel, watchBanner, type PeopleIO } from './people';
+import { peoplePanel, type PeopleCharacter, type PeopleIO } from './people';
 import { startCheck, type CampAction } from './state';
 import type { CampView, MemberView } from './view';
 import './camp.css';
@@ -19,16 +19,10 @@ export interface CampIO {
   send(action: CampAction): void;
   edit(action: CampaignAction): void;
   chat(text: string): void;
-  /** Host only: the seat links, null for a seat whose link is not ready yet (an online table waits for its network identity). */
-  invites?: () => { seat: number; url: string | null }[];
-  /** Host only: what the host can do with spectators and seats. */
+  /** The room's links, names and the host's say over players (src/camp/people.ts). */
   people?: PeopleIO;
   /** Host only: saving and loading the party as files. */
   files?: FilesIO;
-  /** A spectator asks the host for a seat. */
-  askSeat?(seat?: number): boolean;
-  /** A seated guest gives up their seat. */
-  leaveSeat?(): boolean;
 }
 
 export { h } from './dom';
@@ -108,7 +102,6 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
   const view = () => info?.camp ?? null;
   const me = () => info?.you ?? 0;
   const isHost = () => me() === 0;
-  const watching = () => me() < 0;
   const nameOf = (seat: number) => info?.players.find(p => p.seat === seat)?.name ?? `Player ${seat + 1}`;
   const owned = (m: MemberView) => view()?.session.assign[m.id] ?? null;
   const mayEdit = (m: MemberView) => !!view() && view()!.session.phase === 'camp' && (isHost() || owned(m) === me());
@@ -133,7 +126,7 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
       const allowed = isHost() || (p.seat === me() && seat === null);
       if (allowed && seat !== p.seat) items.push([p.seat === me() ? 'Play this character' : `Give to ${p.name}`, () => give(m.id, p.seat)]);
     }
-    if (seat !== null && (isHost() || seat === me())) items.push(['Back to the bench', () => give(m.id, null)]);
+    if (seat !== null && (isHost() || seat === me())) items.push(['Give up (back to the bench)', () => give(m.id, null)]);
     items.push(['Open', () => open(m.id)]);
     void v;
     const list = h('div', { class: 'card-menu', role: 'menu' }, ...items.map(([t, f]) => h('button', { type: 'button', role: 'menuitem', class: 'btn tiny', onclick: (e: Event) => { e.stopPropagation(); f(); } }, t)));
@@ -195,8 +188,20 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
           m.perkPoints ? h('span', { class: 'tag good', title: 'Perks to spend' }, `${m.perkPoints} perk${m.perkPoints > 1 ? 's' : ''}`) : null,
           m.problems.length ? h('span', { class: 'tag warn', title: m.problems.join(' ') }, '!') : null)),
       figureImg(m.classId)),
-    m.retired ? h('span', { class: 'tag' }, 'Retired') : menu(m));
+    m.retired ? h('span', { class: 'tag' }, 'Retired') : readyMark(m, seat),
+    m.retired ? null : menu(m));
     return el;
+  }
+
+  /** A character in play shows whether it is ready, and its player (or the host) can change that. Readiness is the character's, not the player's. */
+  function readyMark(m: MemberView, holder: number | null) {
+    if (holder === null) return null;
+    const on = Boolean(view()!.session.ready[m.id]);
+    const can = view()!.session.phase === 'camp' && (isHost() || holder === me());
+    return can
+      ? h('button', { type: 'button', class: `cc-ready${on ? ' on' : ''}`, 'aria-pressed': String(on), 'data-testid': `ready-char-${m.id}`, title: on ? 'Ready. Click to take it back.' : `Mark ${m.name} ready`,
+        onclick: (e: Event) => { e.stopPropagation(); io.send({ type: 'ready', on: !on, member: m.id }); } }, on ? 'Ready ✓' : 'Ready')
+      : h('span', { class: `tag cc-ready${on ? ' good on' : ''}` }, on ? 'Ready' : 'Not ready');
   }
 
   function dropZone(el: HTMLElement, to: number | null) {
@@ -216,35 +221,22 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
   function playerArea(p: PlayerInfo, v: CampView) {
     const mine = p.seat === me();
     const chars = v.members.filter(m => !m.retired && v.session.assign[m.id] === p.seat);
-    const ready = Boolean(v.session.ready[String(p.seat)]);
+    const ready = chars.length > 0 && chars.every(m => v.session.ready[m.id]);
     const canMark = (mine || isHost()) && v.session.phase === 'camp';
     const head = h('div', { class: 'pa-head' },
       h('b', { class: 'pa-name' }, p.name, mine ? ' (you)' : ''), p.host ? h('span', { class: 'tag host' }, 'host') : null, presence(p),
-      h('span', { class: 'pa-spacer' }), mine && !isHost() && io.leaveSeat ? leaveButton(() => io.leaveSeat!()) : null,
-      chars.length || ready ? (canMark
+      h('span', { class: 'pa-spacer' }),
+      chars.length ? (canMark
         ? h('button', { type: 'button', class: `btn small ready${ready ? ' on' : ''}`, 'aria-pressed': String(ready), 'data-testid': `ready-${p.seat}`,
           onclick: () => io.send({ type: 'ready', on: !ready, seat: p.seat }) }, ready ? (mine ? 'Ready ✓' : 'Ready ✓ (set)') : (mine ? 'Ready' : 'Mark ready'))
         : h('span', { class: `tag${ready ? ' good' : ''}` }, ready ? 'Ready' : 'Not ready'))
-        : h('span', { class: 'tag' }, 'No character'));
+        : h('span', { class: 'tag', title: 'Watching: nothing waits for a player with no character.' }, 'Watching'));
     const body = h('div', { class: 'pa-body' }, ...chars.map(m => card(m)),
       chars.length ? null : h('p', { class: 'pa-empty' }, mine ? 'Drag a character here, or open a card’s menu and choose “Play this character”.' : 'Drop a character here.'));
     return dropZone(h('section', { class: `player-area${mine ? ' mine' : ''}${ready ? ' is-ready' : ''}`, 'aria-label': `${p.name}'s area`, data: { seat: String(p.seat) } }, head, body), p.seat);
   }
 
-  function emptySeat(seat: number) {
-    const link = io.invites?.().find(i => i.seat === seat);
-    return h('section', { class: 'player-area empty', 'aria-label': `Seat ${seat + 1}, empty` },
-      h('div', { class: 'pa-head' }, h('b', { class: 'pa-name' }, `Seat ${seat + 1}`), h('span', { class: 'tag' }, 'open')),
-      h('div', { class: 'pa-body' }, h('p', { class: 'pa-empty' }, 'Nobody yet.'),
-        link?.url ? btn('Copy invite link', () => copy(link.url!), 'btn small', { 'data-testid': `invite-${seat}` })
-          : h('span', { class: 'muted' }, 'The link appears when the table is on the network.')));
-  }
   let copyNote: HTMLElement | null = null;
-  function copy(text: string) {
-    void navigator.clipboard?.writeText(text).catch(() => {});
-    notice = 'Invite link copied.'; if (copyNote) copyNote.textContent = notice;
-    setTimeout(() => { if (notice === 'Invite link copied.') { notice = ''; if (copyNote) copyNote.textContent = ''; } }, 2500);
-  }
 
   function newCharacterCard(v: CampView) {
     return h('button', { type: 'button', class: 'char-card new', onclick: () => recruit(v), 'aria-label': 'New character', 'data-testid': 'new-character' },
@@ -278,7 +270,7 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
       h('button', { type: 'button', role: 'option', 'aria-selected': String(s.scenario === sc.id), class: `scn${s.scenario === sc.id ? ' picked' : ''}`, disabled: !host || s.phase !== 'camp',
         onclick: () => io.send({ type: 'scenario', id: s.scenario === sc.id ? null : sc.id }), data: { scenario: sc.id } },
       h('span', { class: 'scn-title' }, sc.title), h('span', { class: `tag ${sc.status}` }, sc.status)))));
-    const waiting = check.waiting.map(nameOf);
+    const waiting = check.waiting.map(id => { const m = v.members.find(x => x.id === id); return `${m?.name ?? id} (${nameOf(s.assign[id])})`; });
     const lit = check.ok && check.everyoneReady;
     const start = host
       ? h('button', { type: 'button', class: `btn big start${lit ? ' primary lit' : ''}`, 'data-testid': 'start', disabled: !check.ok,
@@ -302,8 +294,19 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
   }
   let dismissedFor = '';
 
+  /** The camp's characters for the people panel: who holds each, whether it is ready, and the bench. */
+  const peopleCharacters = (v: CampView): PeopleCharacter[] => v.members.filter(m => !m.retired).map(m => {
+    const holder = v.session.assign[m.id] ?? null;
+    return { id: m.id, name: m.name, holder, ready: holder !== null && Boolean(v.session.ready[m.id]), bench: holder === null };
+  });
+  // Typing a name must not be wiped by a repaint: the paint waits until the field is left.
+  let typing = false;
+  root.addEventListener('focusout', () => { if (typing) { typing = false; setTimeout(() => paint(), 0); } });
+
   function paint() {
     if (dragging) { deferred = true; return; }
+    const at = document.activeElement as HTMLElement | null;
+    if (at && root.contains(at) && at.matches('.people input')) { typing = true; return; }
     const v = view();
     const open = root.querySelector<HTMLElement>('.card-menu:not([hidden])');
     void open;
@@ -313,11 +316,8 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
     }
     const s = v.session;
     const players = info.players;
-    const seatsShown = [0, 1, 2, 3];
-    const areas = seatsShown.map(seat => {
-      const p = players.find(x => x.seat === seat);
-      return p ? playerArea(p, v) : isHost() ? emptySeat(seat) : null;
-    });
+    // Everyone in the room has an area; one with no character only watches, and gates nothing.
+    const areas = players.map(p => playerArea(p, v));
     const live = v.members.filter(m => !m.retired);
     const bench = live.filter(m => !(m.id in s.assign));
     const retired = v.members.filter(m => m.retired);
@@ -333,13 +333,14 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
         io.files ? btn('Save…', () => openSaveDialog(io.files!), 'btn', { 'data-testid': 'open-save', title: 'Save the campaign or characters to a file' }) : null,
         io.files ? btn('Load…', () => openLoadDialog(io.files!), 'btn', { 'data-testid': 'open-load', disabled: s.phase !== 'camp', title: s.phase === 'camp' ? 'Load characters or the campaign from a file' : 'The party is at a table' }) : null,
         v.shop ? btn('Shop', () => shop.open(), 'btn', { 'data-testid': 'open-shop', disabled: s.phase !== 'camp', title: s.phase === 'camp' ? 'Buy and sell items' : 'The party is at a table' }) : null),
-      banner, watching() ? watchBanner({ openSeats: info.openSeats, note: info.openSeats.length ? ' You see the camp. Sit in an open seat to play, or start a character on the bench.' : undefined }, seat => { io.askSeat?.(seat); }) : null, resultBanner(v),
+      banner, !isHost() && s.phase === 'camp' && !Object.values(s.assign).includes(me())
+        ? h('p', { class: 'banner watch-note', role: 'status', 'data-testid': 'watch-note' }, 'You have no character yet. Take one from the bench, start a new one, or just watch; nothing waits for you.') : null,
+      resultBanner(v),
       h('div', { class: 'camp-cols' },
         h('div', { class: 'camp-main' }, h('div', { class: 'areas' }, ...areas), benchEl,
           retired.length ? h('section', { class: 'retired-row', 'aria-label': 'Retired' }, h('b', {}, 'Retired'), ...retired.map(m => card(m, true))) : null,
           v.limits.length ? h('details', { class: 'limits' }, h('summary', {}, 'What this import cannot give the camp'), h('ul', {}, ...v.limits.map(l => h('li', {}, l)))) : null),
-        h('div', { class: 'camp-side' }, scenarioPanel(v), isHost() && io.people ? peoplePanel({ spectators: info.spectators, openSeats: info.openSeats, autoSeat: info.autoSeat, players: info.players }, io.people) : null,
-          !isHost() && info.spectators.length ? h('p', { class: 'muted watchers', 'data-testid': 'watchers' }, `Watching: ${info.spectators.map(x => x.name).join(', ')}`) : null,
+        h('div', { class: 'camp-side' }, scenarioPanel(v), io.people ? peoplePanel({ players: info.players, you: me(), characters: peopleCharacters(v) }, io.people) : null,
           h('div', { class: 'chat-slot' })))].filter((x): x is HTMLElement => !!x));
     chatSlot = root.querySelector('.chat-slot');
     if (showing && chatSlot) chat.dock(chatSlot);
@@ -407,7 +408,7 @@ export type CampUi = ReturnType<typeof createCamp>;
 
 // The presence labels count up between snapshots.
 setInterval(() => {
-  for (const span of Array.from(document.querySelectorAll<HTMLElement>('.camp [data-since]'))) {
+  for (const span of Array.from(document.querySelectorAll<HTMLElement>('[data-since]'))) {
     const label = span.textContent!.split(' ')[0];
     span.textContent = `${label} ${ago(Date.now() - Number(span.dataset.since))}`;
   }

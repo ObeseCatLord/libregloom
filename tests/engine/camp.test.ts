@@ -36,7 +36,11 @@ test('the host can assign and reassign anything; a guest takes an unclaimed char
   s = run(s, 2, { type: 'assign', member: 'scoundrel', to: null });
   assert.equal('scoundrel' in s.assign, false, 'a guest puts their own character back on the bench');
   assert.throws(() => run(s, 0, { type: 'assign', member: 'nobody', to: 0 }), /Unknown character/);
-  assert.throws(() => run(s, 0, { type: 'assign', member: 'tinker', to: 3 }), /nobody in it/);
+  assert.throws(() => run(s, 0, { type: 'assign', member: 'tinker', to: 3 }), /not given a name/);
+  assert.throws(() => run(s, 0, { type: 'assign', member: 'tinker', to: -1 }), /Unknown player/);
+  // Players are not limited to four: anyone with a name can hold characters.
+  const big = run(s, 9, { type: 'join', name: 'Tenth' });
+  assert.equal(run(big, 0, { type: 'assign', member: 'tinker', to: 9 }).assign.tinker, 9);
   // Solo play: one player holds several characters, up to four.
   for (const id of ctx.members) s = run(s, 0, { type: 'assign', member: id, to: 0 });
   assert.equal(Object.keys(s.assign).length, 4);
@@ -49,14 +53,25 @@ test('ready marks, and the start that waits for them', () => {
   assert.equal(startCheck(s).reason, 'Choose a scenario first.');
   s = run(s, 0, { type: 'scenario', id: 'salt-vault' });
   assert.throws(() => run(s, 1, { type: 'scenario', id: 'x' }), /Only the host/);
-  assert.deepEqual(startCheck(s).waiting, [1, 2]);
+  assert.deepEqual(startCheck(s).waiting, ['brute', 'scoundrel'], 'the start waits for characters, not for players');
   s = run(s, 1, { type: 'ready', on: true });
+  assert.deepEqual(s.ready, { brute: true }, 'a player is ready by readying the characters they hold');
   assert.throws(() => run(s, 1, { type: 'ready', on: true, seat: 2 }), /Only the host/);
-  assert.throws(() => run(s, 0, { type: 'start' }), /Waiting for Orrin/);
+  assert.throws(() => run(s, 1, { type: 'ready', on: true, member: 'scoundrel' }), /Only Orrin or the host/);
+  assert.throws(() => run(s, 0, { type: 'ready', on: true, member: 'tinker' }), /not in play/);
+  assert.throws(() => run(s, 0, { type: 'start' }), /Waiting for Scoundrel \(Orrin\)/);
   assert.throws(() => run(s, 1, { type: 'start', anyway: true }), /Only the host/);
-  // Changing someone's party clears their mark.
-  const moved = run(s, 0, { type: 'assign', member: 'tinker', to: 1 });
-  assert.equal(moved.ready['1'], undefined);
+  // A character that changes hands is not ready for its new player; the rest keep their marks.
+  const moved = run(s, 0, { type: 'assign', member: 'brute', to: 2 });
+  assert.equal(moved.ready.brute, undefined);
+  // A player with no character is no one to wait for: watching players come and go and the start does not change.
+  const watcher = run(s, 5, { type: 'join', name: 'Mira' });
+  assert.deepEqual(startCheck(watcher).waiting, startCheck(s).waiting);
+  assert.deepEqual(run(watcher, 5, { type: 'ready', on: true }), watcher, 'nothing to ready');
+  const gone = run(run(watcher, 0, { type: 'assign', member: 'tinker', to: 5 }), 0, { type: 'remove-player', player: 5 });
+  assert.equal(gone.players['5'], undefined);
+  assert.equal('tinker' in gone.assign, false, 'a removed player\'s characters go back to the bench');
+  assert.throws(() => run(s, 1, { type: 'remove-player', player: 2 }), /Only the host/);
   s = run(s, 0, { type: 'ready', on: true, seat: 2 });
   assert.equal(startCheck(s).everyoneReady, true);
   const started = run(s, 0, { type: 'start' });
@@ -136,7 +151,7 @@ test('snapshots say where the session is; one without a phase is a table, and an
   try {
     await until(() => seen.some(Boolean));
     assert.deepEqual(seen.at(-1), { revision: 0 }, 'a snapshot from a host that knows nothing of camps lands at the table');
-    assert.deepEqual(infos, [], 'and the guest hears nothing about camps');
+    assert.ok(infos.length > 0 && infos.every(i => (i as { camp: unknown }).camp === null), 'the guest hears about the room, and nothing about camps');
     assert.equal(host.phase(), 'table');
     // The wrappers old pages call still work.
     const old = joinTable<number, { revision: number }>(seatInvite(code, 1), () => {});
@@ -205,7 +220,7 @@ test('camp to table and back: assignments seat the table, results land in the pa
     assert.equal(await host.submitCamp({ type: 'scenario', id: 'salt-vault' }), true);
     assert.equal(await host.submitCamp({ type: 'start' }), false, 'nobody is ready yet');
     guest.submitCamp({ type: 'ready', on: true });
-    await until(() => infos.at(-1)?.camp?.session.ready['1'] === true);
+    await until(() => infos.at(-1)?.camp?.session.ready[vessa] === true);
     assert.equal(await host.submitCamp({ type: 'start' }), false, 'the host has not marked ready either');
     assert.equal(await host.submitCamp({ type: 'start', anyway: true }), true);
     // The table is open, seated as assigned, and the guest is told.

@@ -145,8 +145,15 @@ export type PlanView = { rest: true } | { cards: CardFace[]; lead: number };
 export type SeatMember = PartyMember & { maxHp?: number; modifiers?: string[]; enhancements?: Enhancement[]; /** The campaign character this seat plays, for handing results back. */ campaignId?: string };
 /** A table's setup: an imported scenario and its party, or a fixture (which brings its own figures). */
 export interface Setup { scenario: string; members: SeatMember[]; edition?: string; fixture?: Fixture; /** New tables run monster turns on their own; absent means by hand. */ monsters?: MonsterMode; /** New tables run character cards an action at a time; absent means by hand. */ heroes?: 'auto' }
-/** The most seats a table has: the host and three guests. */
+/** Kept for the bundled tables that were sized by it; players are not limited to it. */
 export const MAX_SEATS = 4;
+/**
+ * A command's `seat` is a player id: the host is 0, everyone else was given a number when they joined the room (src/play/net.ts), and the
+ * saved tables that predate players read the same way (seat 1 became the player that held seat 1). A character has at most one controlling
+ * player (`Hero.seat`), and a player may control several. Ids are small integers the host hands out, never a count of chairs.
+ */
+export const MAX_PLAYER_ID = 999;
+export const isPlayerId = (id: unknown): id is number => Number.isInteger(id) && (id as number) >= 0 && (id as number) <= MAX_PLAYER_ID;
 export interface Journal { seed: number; setup: Setup; commands: Command[] }
 export interface Command { id: string; revision: number; seat: number; action: Action }
 
@@ -167,6 +174,8 @@ export type HeroStep =
 export type Action =
   /** `keep`: the seat keeps the characters it already controls (a seat may control several). Without it the seat's other character is released, as saved tables expect. */
   | { type: 'claim'; hero: string; seat?: number; keep?: boolean }
+  /** The character's player gives it up (or the host takes it from them): nobody controls it, so it waits until someone does. */
+  | { type: 'release'; hero: string }
   /** The host hands every character to one seat (the host's own by default): solo play. */
   | { type: 'claim-all'; seat?: number; reason?: string }
   /** `own`: the sender plays this character (the host with no seat taken runs the unclaimed ones), so choosing for it is no ruling. */
@@ -2321,13 +2330,23 @@ export function createRules(content: Content) {
       case 'claim': {
         const target = heroOf(s, action.hero);
         const who = action.seat ?? seat;
-        need(target && who >= 0 && who < Math.max(s.players, MAX_SEATS), 'Choose a character.');
+        need(target && isPlayerId(who), 'Choose a character.');
         need(seat === 0 || (who === seat && (target!.seat === null || target!.seat === seat)), 'Only the host can reassign a taken character.');
         const taken = target!.seat !== null && target!.seat !== who;
         if (!action.keep) for (const h of s.heroes) if (h.seat === who) h.seat = null;
         target!.seat = who;
         s.event = `Seat ${who + 1} plays ${target!.member.name} the ${target!.className}.`;
         if (action.keep && seat === 0 && taken) s.event += ruling(seat, 'reassigned by the host');
+        return s;
+      }
+      case 'release': {
+        const target = heroOf(s, action.hero);
+        need(target, 'Choose a character.');
+        need(target!.seat !== null, 'Nobody controls that character.');
+        need(seat === 0 || target!.seat === seat, 'That is not your character.');
+        const was = target!.seat!;
+        target!.seat = null;
+        s.event = `${target!.member.name} the ${target!.className} has no player now.${was !== seat ? ruling(seat, `taken from player ${was + 1}`) : ''}`;
         return s;
       }
       case 'claim-all': {
@@ -2800,8 +2819,7 @@ export function createRules(content: Content) {
       const mover = state.figures.find(f => f.id === action.figure);
       if (mover && (mover.kind === 'hero' || mover.kind === 'summon')) throw Error('Move with the card: play its move and draw the path, or use GM mode to place a figure by hand.');
     }
-    // A camp seats up to four people whatever the number of characters (`players` scales the scenario), so seats go past it.
-    if (!Number.isInteger(seat) || seat < 0 || seat >= Math.max(state.players, MAX_SEATS)) throw Error('Unknown seat.');
+    if (!isPlayerId(seat)) throw Error('Unknown player.');
     if (action.type === 'rollback') {
       const prior = history[action.to];
       if (seat !== 0 || command.revision !== revision || !Number.isSafeInteger(action.to) || !prior || action.to >= revision) {
@@ -2838,7 +2856,7 @@ export function createRules(content: Content) {
     }
     // Card choices are private and simultaneous, so they may answer an older
     // revision of the same selection phase. Everything else must be current.
-    const concurrent = action.type === 'plan' || action.type === 'claim' || action.type === 'claim-all' || action.type === 'short-rest';
+    const concurrent = action.type === 'plan' || action.type === 'claim' || action.type === 'release' || action.type === 'claim-all' || action.type === 'short-rest';
     if (concurrent) {
       const known = history[command.revision];
       if (!known || command.revision < (state.branchStart ?? 0) || known.round !== state.round || known.phase !== state.phase) throw Error('The table has advanced. Try again.');
@@ -3025,7 +3043,14 @@ export function createRules(content: Content) {
     };
   }
 
-  return { initial, apply, replay, view, steps, figureStats };
+  /** Why a live command is refused before it reaches `apply`: a player with no character only watches (they may still take one, leave a note or propose going back). Replays never ask. */
+  function allows(history: readonly PlayState[], command: { seat: number; action: Action }): string | null {
+    const state = history[history.length - 1];
+    if (command.seat === 0 || state.heroes.some(h => h.seat === command.seat)) return null;
+    return ['claim', 'note', 'propose'].includes(command.action.type) ? null : 'You are watching. Take a character to play.';
+  }
+
+  return { initial, apply, replay, view, steps, figureStats, allows };
 }
 
 export type Rules = ReturnType<typeof createRules>;

@@ -50,6 +50,16 @@ export const benchStates: BenchState[] = [
   camp('camp-host-three-peers', 'The host with three peers in camp', 'Three friends join, chat and take characters; Bram drops out at 2 s and shows as away from about 9 s.', {
     view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 2300, who: 2, away: true }, ready(3000, 1)],
   }),
+  // ---- round 8: control by character --------------------------------------------------------------------------------
+  camp('camp-control-people', 'The people panel: who controls what', 'Wren and Bram take characters, Sorrel only watches; the host sees take, give and remove beside each name.', {
+    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [assign(500, 0, V, 1), assign(700, 0, O, 2), chat(1200, 3, 'I will just watch for now.'), ready(1800, 1, true, 1)],
+  }),
+  camp('camp-control-uncontrolled', 'Ready with a watcher and a bench', 'Wren is ready and is the only one playing; Sorrel only watches and the unplayed characters sit on the bench, so nothing is waited for.', {
+    view: 'host', peers: ['Wren', 'Sorrel'], steps: [assign(500, 0, V, 1), assign(700, 0, T, null), ready(1500, 1, true, 1), chat(2000, 2, 'Watching along.')],
+  }),
+  camp('camp-control-watching', 'A guest with no character', 'Fennick joined with nothing to play: a note says to take a character, and nothing waits for them.', {
+    view: 'guest', named: 'Fennick', peers: ['Bram', 'Sorrel'], steps: [assign(500, 0, V, 2), assign(800, 0, O, 3), chat(1200, 1, 'Take Tallow if you like, Fennick.')],
+  }),
   camp('camp-guest-name', 'A guest opens an invitation', 'The name card comes first, before the guest sees the camp.', {
     view: 'guest', peers: ['Bram', 'Sorrel'], steps: [assign(500, 0, O, 2), assign(800, 0, T, 3), chat(1200, 1, 'Anyone here yet?')],
   }),

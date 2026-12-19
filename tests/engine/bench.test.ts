@@ -457,7 +457,7 @@ test('the camp states are scripts the camp reducer accepts, and the camp flight 
   const { bundledState } = await import('../../src/camp/bundled');
   const members = bundledState().members.map(m => m.id);
   const camps = benchStates.filter((s): s is Extract<typeof s, { kind: 'session' }> => s.kind === 'session' && s.scenario === 'camp');
-  assert.equal(camps.length, 12);
+  assert.equal(camps.length, 15);
   for (const state of camps) {
     const plan = state.camp!;
     let session = newSession('Hiral');

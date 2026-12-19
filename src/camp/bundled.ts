@@ -7,7 +7,6 @@ import { buildRules, type CampaignRules } from '../campaign/data';
 import { STATE_FORMAT, STATE_VERSION, type CampaignJournal, type CampaignState, type Member } from '../campaign/state';
 import { bundledFixture, zooDeck } from '../content/zoo';
 import { fixtureTable } from '../engine/table';
-import { MAX_SEATS } from '../play/rules';
 import { fixtureBundle, type StartPlan } from './table';
 import type { Table } from './host';
 
@@ -101,11 +100,11 @@ export function bundledTable(plan: StartPlan, seed: number): { table: Table; mem
   const { journal, members } = fixtureBundle(plan, fixture, seed);
   const { rules, content } = fixtureTable(fixture, zooDeck);
   const history = rules.replay(journal);
-  return { table: { game: { seats: MAX_SEATS, apply: rules.apply, view: rules.view }, history, journal, content, rules }, members };
+  return { table: { game: { apply: rules.apply, view: rules.view, allows: rules.allows }, history, journal, content, rules }, members };
 }
 export function bundledReopen(journal: import('../play/rules').Journal): Table {
   const fixture = journal.setup.fixture;
   if (!fixture) throw Error('This table is not a bundled encounter.');
   const { rules, content } = fixtureTable(fixture, zooDeck);
-  return { game: { seats: MAX_SEATS, apply: rules.apply, view: rules.view }, history: rules.replay(journal), journal, content, rules };
+  return { game: { apply: rules.apply, view: rules.view, allows: rules.allows }, history: rules.replay(journal), journal, content, rules };
 }

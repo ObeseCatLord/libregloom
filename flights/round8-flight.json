@@ -55,6 +55,18 @@
     {
       "state": "replay-reset",
       "question": "Press Restore on revision 1. Does the confirm tell you what you are about to undo, plainly enough that you would trust pressing the button? Try Replay on one of the entries it names first."
+    },
+    {
+      "state": "camp-control-people",
+      "question": "The people panel lists each person with the characters they control, and the host sees take, give and remove. Can you tell at a glance who controls what, and is there anything here you would not expect to find?"
+    },
+    {
+      "state": "camp-control-uncontrolled",
+      "question": "Wren is the only one playing and is ready; Sorrel only watches and the other characters wait on the bench. Is it clear that nothing is blocking the start, and how a bench character would be taken?"
+    },
+    {
+      "state": "camp-control-watching",
+      "question": "You joined with no character. Is it clear that you are watching, that nothing waits for you, and how to take a character?"
     }
   ]
 }

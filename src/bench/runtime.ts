@@ -54,7 +54,7 @@ function backgroundHost(code: string, journal: Journal) {
   const fixture = journal.setup.fixture!;
   const { rules } = fixtureTable(fixture, zooDeck);
   const history = rules.replay(journal);
-  const host = hostTable(code, { seats: history[0].players, apply: rules.apply, view: rules.view }, history, journal, () => {});
+  const host = hostTable(code, { apply: rules.apply, view: rules.view, allows: rules.allows }, history, journal, () => {});
   return Object.assign(host, { history, rules });
 }
 

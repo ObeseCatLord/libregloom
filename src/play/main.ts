@@ -4,9 +4,9 @@
 import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
 import { ago } from './clock';
-import { heartbeat, joinSession, LOST, hostTable, isOnline, playKey, roomOf, seatInvite, signals, spectatorInvite, SPECTATOR, tableCode, type OpenSeat } from './net';
+import { heartbeat, joinSession, LOST, hostTable, isOnline, parseInvite, playKey, roomInvite, roomOf, signals, tableCode, type PlayerInfo } from './net';
 import { readScenarioFile, scenarioFile, scenarioFileName } from './scenario-file';
-import { leaveButton, peoplePanel, watchBanner, type PeopleInfo, type PeopleIO } from '../camp/people';
+import { peoplePanel, type PeopleIO } from '../camp/people';
 import { askName } from '../camp/ui';
 import { download, openLoadDialog, openSaveDialog, type FilesIO } from '../camp/files-ui';
 import { boardFromView, drawnPlan, readout, readoutText, type Drawn } from './draw-move';
@@ -128,11 +128,13 @@ let isHost = false;
 let hostCode = '';
 let hostEdition = edition;
 let hostIdentity = '';
-let awaySeats: number[] = [];
-/** A spectator's or seated guest's seat state, and the host's list of spectators, for the seats drawer. */
-let watching: { spectating: boolean; openSeats: OpenSeat[]; sit?(seat: number): boolean; leave?(): boolean } = { spectating: false, openSeats: [] };
-let peopleInfo: PeopleInfo | null = null;
-let peopleIO: PeopleIO | null = null;
+/** Who is in the room (the host's session or the host's word to a guest), who this page is, and what this person can do about it (links, names, removing people). */
+let playersNow: PlayerInfo[] = [];
+let youId = 0;
+let peopleBase: Partial<PeopleIO> | null = null;
+const playerName = (id: number) => playersNow.find(p => p.seat === id)?.name ?? `Player ${id + 1}`;
+/** The log and decisions say "seat 2" where the engine wrote a player id: here it is the player's name. */
+const playerText = (text: string) => text.replace(/\b[Ss]eat (\d+)\b/g, (_all, n: string) => playerName(Number(n) - 1));
 /** The party's files (camp hosts only): saving and loading characters and the campaign. */
 let partyFiles: FilesIO | null = null;
 // Local, per-seat interface state; never shared.
@@ -208,7 +210,7 @@ let pendingSent = '';
 /** On a guest: the staged table being shown (its checkpoint revision and the ghosts), so a commit can be played out from it. */
 let stagedShown: { base: number; ghosts: { figure: string; hex: Hex }[] } | null = null;
 /** Play-flow actions go straight to the journal even in GM mode (fixtures open in GM mode); only hand edits wait for Commit. */
-const NOT_STAGED = new Set(['rollback', 'propose', 'dismiss', 'gm-commit', 'gm-batch', 'claim', 'claim-all', 'plan', 'short-rest', 'swap-order', 'use', 'unuse', 'monster', 'monster-mode', 'end-turn', 'result', 'note', 'long-rest', 'hero', 'item', 'section']);
+const NOT_STAGED = new Set(['rollback', 'propose', 'dismiss', 'gm-commit', 'gm-batch', 'claim', 'claim-all', 'release', 'plan', 'short-rest', 'swap-order', 'use', 'unuse', 'monster', 'monster-mode', 'end-turn', 'result', 'note', 'long-rest', 'hero', 'item', 'section']);
 
 function attachHostStage() {
   attachStage(hosted ? {
@@ -349,9 +351,8 @@ let campBack: (() => void) | null = null;
 const campHooks: PageHooks = {
   render: (v, message, ended) => render(v, message, ended),
   back(go) { inCamp = true; campBack = go; },
-  people(info, io) { peopleInfo = info; peopleIO = io; if (view) showSeats(view); },
+  people(players, you, io) { playersNow = players; youId = you; peopleBase = io; if (view) showSeats(view); },
   files(f) { partyFiles = f; },
-  seats(seat, openSeats, guest) { guestSeats(seat, openSeats, guest); },
   host(handle) {
     isHost = true; inCamp = true; seatName = undefined;
     if (!handle || !handle.table) { hostSubmit = null; hosted = null; return; }
@@ -368,7 +369,7 @@ const campHooks: PageHooks = {
   },
   guest(link) {
     guestLink = link;
-    submit = action => { const why = guestRefusal(action); if (why) $('#message').textContent = why; else if (watching.spectating) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else { feedback().action(action); if (!link.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
+    submit = action => { const why = guestRefusal(action); if (why) $('#message').textContent = why; else { feedback().action(action); if (!link.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
   },
   mark: (seat, mark) => feedback().receive(seat, mark),
   markAck: id => feedback().ack(id),
@@ -376,7 +377,7 @@ const campHooks: PageHooks = {
   presence(away) {
     for (const seat of away) if (!awaySince.has(seat)) awaySince.set(seat, Date.now() - heartbeat.lostMs);
     for (const seat of [...awaySince.keys()]) if (!away.includes(seat)) awaySince.delete(seat);
-    awaySeats = away; if (view) show(view);
+    if (view) show(view);
   },
   edition(e) { hostEdition = e; if (e !== edition) get = browserFetch(importBase(e)); },
 };
@@ -570,16 +571,18 @@ async function bootHost(code: string) {
   }
   hosted = { content, history, rules };
   attachHostStage();
-  const table = hostTable(code, { seats: journal.setup.fixture ? history[0].players : journal.setup.members.length, apply: rules.apply, view: rules.view }, history, journal, render,
+  const table = hostTable(code, { apply: rules.apply, view: rules.view, allows: rules.allows }, history, journal, render,
     identity => { hostIdentity = identity; if (view) show(view); },
     away => {
       // The host marks a seat away after a stretch of silence, so it has been gone at least that long.
       for (const seat of away) if (!awaySince.has(seat)) awaySince.set(seat, Date.now() - heartbeat.lostMs);
       for (const seat of [...awaySince.keys()]) if (!away.includes(seat)) awaySince.delete(seat);
-      awaySeats = away; if (view) show(view);
+      if (view) show(view);
     }, {
-      seatHeld: seat => Boolean(hosted?.history.at(-1)?.heroes.some(x => x.seat === seat)),
-      onSpectators: info => { peopleInfo = info; peopleIO = peopleFor(code, table); if (view) showSeats(view); },
+      holds: id => Boolean(hosted?.history.at(-1)?.heroes.some(x => x.seat === id)),
+      onInfo: info => { playersNow = info.players; youId = 0; peopleBase = hostPeople(code, table); if (view) showSeats(view); },
+      // A removed player's characters wait for someone to take them.
+      onRemoved: id => { for (const x of hosted?.history.at(-1)?.heroes ?? []) if (x.seat === id) table.submit({ type: 'release', hero: x.id }); },
       onMark: (seat, mark) => feedback().receive(seat, mark),
     });
   commitSubmit = action => { table.submit(action); };
@@ -593,31 +596,27 @@ async function bootHost(code: string) {
 function bootGuest(invite: string) {
   void (async () => {
     try {
-      const parsed = parseInviteLoose(invite);
-      let name = '';
-      if (parsed) {
-        const key = `libregloom-name:${parsed.room}:${parsed.seat}`;
-        name = localStorage.getItem(key) ?? '';
-        if (!name && parsed.seat === SPECTATOR) { name = await askName({ title: 'Watch the table', button: 'Watch', note: 'Your friends see this name. You can sit in an open seat once you are in.' }); localStorage.setItem(key, name); }
+      const parsed = parseInvite(invite);
+      // The room link asks for a name every time (each tab is a new player); a player's own link and an older seat link remember it.
+      const who = parsed.kind === 'room' ? null : parsed.kind === 'player' ? `p${parsed.identity}` : String(parsed.seat);
+      const key = `libregloom-name:${parsed.room}:${who}`;
+      let name = who === null ? '' : localStorage.getItem(key) ?? '';
+      if (!name && parsed.kind === 'room') {
+        name = await askName({ title: 'Join the table', button: 'Join', note: 'Your friends see this name. Take a character from the Table drawer to play, or just watch.' });
+        if (who !== null) localStorage.setItem(key, name);
       }
       const guest = joinSession<Action, PlayView>(invite, { render, name, onMarkAck: id => feedback().ack(id),
-        onSeated: (seat, next) => { if (next) location.replace(`${location.pathname}${location.search}#seat=${next}`); void seat; },
-        onSeats: info => guestSeats(info.seat, info.openSeats, guest) });
+        // The address becomes this player's own link: a reload, or another device, comes back as the same player.
+        onWelcome: (_id, next) => { if (next) { try { localStorage.setItem(`libregloom-name:${parsed.room}:p${parseInvite(next).identity}`, name); } catch { /* the link is still good */ } location.replace(`${location.pathname}${location.search}#seat=${next}`); } },
+        onInfo: info => { if (!info) return; playersNow = info.players; youId = info.you; peopleBase = { rename: next => { name = next; guest.rename(next); } }; if (view) showSeats(view); } });
       guestLink = guest;
-      guestSeats(guest.seat, [], guest);
-      submit = action => { const why = guestRefusal(action); if (why) $('#message').textContent = why; else if (guest.spectating()) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else { feedback().action(action); if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
+      submit = action => { const why = guestRefusal(action); if (why) $('#message').textContent = why; else { feedback().action(action); if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
       $('#message').textContent = 'Connecting to the host…';
     } catch (error) {
       endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link, or start a game of your own.`, inviteExits());
     }
   })();
 }
-/** A guest's seat state, for the seats drawer: whether they only watch, which seats are open, and how to sit or get up. */
-function guestSeats(seat: number, openSeats: OpenSeat[], guest: { askSeat(seat?: number): boolean; leaveSeat(): boolean }) {
-  watching = { spectating: seat === SPECTATOR, openSeats, sit: s => guest.askSeat(s), leave: () => guest.leaveSeat() };
-  if (view) showSeats(view);
-}
-function parseInviteLoose(invite: string) { const [room, seat] = invite.split('.'); return room ? { room, seat: seat === 'w' ? SPECTATOR : Number(seat) } : null; }
 function render(next: PlayView | null, message?: string, ended?: boolean) {
   if (ended) { flowEnded(message ?? ''); return; }
   connText = message ?? (next ? '' : LOST);
@@ -644,7 +643,7 @@ function render(next: PlayView | null, message?: string, ended?: boolean) {
 /** The messages the network layer marks as the end of a flow, each with what comes next. */
 function flowEnded(message: string) {
   if (/no longer valid/.test(message)) endFlow('This invitation is no longer valid', 'The table it pointed to has been replaced or closed. Ask the host for a new link, or start a game of your own.', inviteExits());
-  else if (/another tab\.$/.test(message) && /seat was opened/.test(message)) endFlow('This seat was taken over', 'The seat was opened in another tab, so this one has stopped. Close this tab, or take the seat back here.', [{ label: 'Take the seat back', run: () => location.reload(), primary: true }]);
+  else if (/from another tab/.test(message)) endFlow('You joined from another tab', 'This player was opened in another tab, so this one has stopped. Close this tab, or take over here.', [{ label: 'Take over here', run: () => location.reload(), primary: true }]);
   else if (/already hosted/.test(message)) endFlow('This table is open in another tab', 'Only one tab can host a table at a time. Close the other tab, then try again.', [{ label: 'Try again', run: () => location.reload(), primary: true }]);
   else endFlow('This table has stopped', message, [leaveAction()]);
 }
@@ -693,7 +692,7 @@ const figureById = (v: PlayView, id?: string) => v.figures.find(f => f.id === id
 const sideOf = (f: FigureView) => (f.kind === 'monster' || (f.kind === 'objective' && !f.ally) ? 'monster' : 'party');
 const myTurn = (v: PlayView) => v.current?.kind === 'hero' && v.controls.includes((v.current as { id: string }).id);
 function canControl(v: PlayView, f: FigureView) {
-  return v.seat === 0 || (v.seat > 0 && (f.kind === 'monster' || f.controller === v.seat));
+  return v.seat === 0 || (v.seat > 0 && v.controls.length > 0 && (f.kind === 'monster' || f.controller === v.seat));
 }
 function onTurn(v: PlayView, f: FigureView) {
   const c = v.current;
@@ -1170,15 +1169,12 @@ function offerSeats(v: PlayView) {
   else if (!isHost && !needs && seatsAuto && openDrawer === 'table-panel') { seatsAuto = false; setDrawer(null); }
 }
 
-/** The people section for a host: spectators to seat or remove, the watch link, and the scenario and party files. */
-function peopleParts(v: PlayView): Child[] {
-  const parts: Child[] = [];
-  if (peopleInfo && peopleIO) parts.push(peoplePanel(peopleInfo, peopleIO));
+/** The host's scenario and party files. */
+function fileParts(v: PlayView): Child[] {
   const row: Child[] = [button('Save scenario', () => saveScenario(v), { title: 'Download the exact state of this scenario, with its undo history' }),
     button('Load scenario…', () => pickScenarioFile(v), { title: 'Replace this table with a saved scenario' })];
   if (partyFiles) row.push(button('Save party…', () => openSaveDialog(partyFiles!), { title: 'Save the campaign or characters to a file' }), button('Load party…', () => openLoadDialog(partyFiles!), { title: 'Characters and campaign load in camp', disabled: true }));
-  parts.push(h('div', { className: 'seat-tools' }, h('div', { className: 'insp-eyebrow', textContent: 'Files' }), h('div', { className: 'row' }, ...row)));
-  return parts;
+  return [h('div', { className: 'seat-tools' }, h('div', { className: 'insp-eyebrow', textContent: 'Files' }), h('div', { className: 'row' }, ...row))];
 }
 function saveScenario(v: PlayView) {
   const raw = localStorage.getItem(playKey(roomOf(hostCode)));
@@ -1206,67 +1202,42 @@ function pickScenarioFile(v: PlayView) {
   };
   input.click();
 }
-/** Builds the host's controls for spectators and seats from the live session. */
-function peopleFor(code: string, net: { seatSpectator(id: string, seat: number): string | null; unseat(seat: number): string | null; kick(who: { spectator: string } | { seat: number }): void; note(text: string): void }): PeopleIO {
+/** What a table-only host can do about the room: its links, its name, removing people. (A camp host brings the same from src/camp/page.ts.) */
+function hostPeople(code: string, net: { playerLink(id: number): string | null; invite(name?: string): { id: number }; kick(id: number): void; note(text: string): void; setHostName(name: string): void }): Partial<PeopleIO> {
+  const href = (invite: string) => `${location.origin}${location.pathname}?edition=${currentEdition()}#seat=${invite}${inCamp ? '&camp=1' : ''}`;
   return {
-    give: (id, seat) => { const why = net.seatSpectator(id, seat); if (why) net.note(why); },
-    unseat: seat => { const why = net.unseat(seat); if (why) net.note(why); },
-    kick: who => net.kick(who),
-    watchLink: () => { const online = isOnline(code); const invite = online && !hostIdentity ? null : spectatorInvite(code, online ? hostIdentity : undefined); return invite ? `${location.origin}${location.pathname}?edition=${currentEdition()}#seat=${invite}${inCamp ? '&camp=1' : ''}` : null; },
-    copy: text => { void navigator.clipboard?.writeText(text).catch(() => {}); net.note('Watch link copied.'); },
+    roomLink: () => { const online = isOnline(code); const invite = online && !hostIdentity ? null : roomInvite(code, online ? hostIdentity : undefined); return invite ? href(invite) : null; },
+    playerLink: id => { const link = net.playerLink(id); return link ? href(link) : null; },
+    invite: name => { const made = net.invite(name); net.note(`${name || `Player ${made.id + 1}`} has a link.`); },
+    kick: id => net.kick(id),
+    rename: name => net.setHostName(name),
+    copy: (text, what) => { void navigator.clipboard?.writeText(text).catch(() => {}); net.note(`${what} copied.`); },
   };
 }
+/** At the table control is the character's: taking, giving and giving up are table commands (src/play/rules.ts), whoever's links and names `peopleBase` carries. */
+const tableIO = (): PeopleIO => ({
+  copy: () => {}, rename: () => {}, ...peopleBase,
+  take: id => submit({ type: 'claim', hero: id, keep: true }),
+  give: (id, to) => submit({ type: 'claim', hero: id, seat: to, keep: true }),
+  release: id => submit({ type: 'release', hero: id }),
+});
 
+/** The Table drawer: who is in the room and who controls what, the host's files, and the solo shortcut. */
 function showSeats(v: PlayView) {
   offerSeats(v);
   const panel = $('#seats');
+  // A name being typed is not wiped by the next view.
+  const at = document.activeElement as HTMLElement | null;
+  if (at && panel.contains(at) && at.matches('input')) return;
   const parts: Child[] = [];
-  if (!isHost && v.seat < 0) {
-    // Someone with the link and no seat: they see the table, and may sit in an open seat.
-    panel.replaceChildren(...[watchBanner({ openSeats: watching.openSeats, note: watching.openSeats.length ? ' Sit in an open seat to play.' : undefined }, seat => { watching.sit?.(seat); })]);
-    return;
-  }
-  if (!isHost && v.seat > 0 && watching.leave) parts.push(h('div', { className: 'seat-tools' }, h('p', { textContent: `You are in seat ${v.seat + 1}.` }), leaveButton(() => watching.leave?.())));
-  if (isHost) parts.push(...peopleParts(v));
-  if (isHost && v.heroes.length > 1) {
-    const links = v.heroes.map((_, i) => i).filter(i => i > 0).map(i => {
-      const online = isOnline(hostCode);
-      const invite = seatInvite(hostCode, i, online ? hostIdentity : undefined);
-      const ready = !online || hostIdentity;
-      const href = `${location.pathname}?edition=${currentEdition()}#seat=${invite}${inCamp ? '&camp=1' : ''}`;
-      if (ready && awaySeats.includes(i)) return h('span', { className: 'seat-away' }, h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }), ' (',
-        h('span', { data: { awaySince: String(awaySince.get(i) ?? Date.now()) }, textContent: `away ${ago(Date.now() - (awaySince.get(i) ?? Date.now()))}` }), ')');
-      return ready ? h('a', { href, target: '_blank', textContent: `Open seat ${i + 1}` }) : h('span', { textContent: `Seat ${i + 1}: waiting…` });
-    });
-    parts.push(h('div', { className: 'invites' }, 'Seats: ', ...links));
-  }
-  const mine = controlled(v);
-  const unclaimed = v.heroes.filter(x => x.seat === null);
-  const explicit = v.heroes.some(x => x.seat === v.seat);
+  if (playersNow.length && peopleBase) parts.push(peoplePanel({ players: playersNow, you: v.seat, characters: v.heroes.map(x => ({ id: x.id, name: x.name, holder: x.seat, ready: x.ready && !x.exhausted })) }, tableIO()));
+  if (isHost) parts.push(...fileParts(v));
   if (isHost && v.heroes.length > 1) {
     // Solo is the default until someone takes a character; one click brings it back after a table broke up.
+    const mine = controlled(v);
     const all = mine.length === v.heroes.length;
     parts.push(h('p', { className: 'solo-line', textContent: all ? 'You play every character. Invite friends to hand some over.' : `You play ${mine.map(x => x.name).join(', ') || 'no one'}.` }));
     if (!all) parts.push(button('Play all heroes myself', () => submit({ type: 'claim-all' }), { className: 'solo-btn' }));
-  }
-  if (!explicit && (!isHost || v.heroes.length > 1)) {
-    parts.push(h('p', { textContent: isHost ? 'Or take just one:' : `Seat ${v.seat + 1} · claim:` }),
-      h('div', { className: 'claims' }, ...v.heroes.filter(x => x.seat === null || isHost).map(x => button(`Play ${x.name}`, () => submit({ type: 'claim', hero: x.id }), {
-        title: `${x.className} level ${x.level}${x.seat !== null ? ` (seat ${x.seat + 1})` : ''}` }))));
-  } else if (!isHost && unclaimed.length) {
-    parts.push(h('div', { className: 'claims' }, ...unclaimed.map(x => button(`Also play ${x.name}`, () => submit({ type: 'claim', hero: x.id, keep: true }), { title: `${x.className} level ${x.level}` }))));
-  } else if (isHost && unclaimed.length && !mine.length) {
-    parts.push(h('p', { textContent: `Unclaimed: ${unclaimed.map(x => x.name).join(', ')}` }));
-  }
-  if (isHost && v.players > 1) {
-    parts.push(h('details', { className: 'assign' }, h('summary', { textContent: 'Assign' }),
-      ...v.heroes.map(x => {
-        const pick = h('select', { aria: { label: `Seat for ${x.name}` } },
-          h('option', { value: '', textContent: 'nobody', selected: x.seat === null }),
-          ...Array.from({ length: v.players }, (_, i) => h('option', { value: String(i), textContent: `seat ${i + 1}`, selected: x.seat === i })));
-        pick.onchange = () => { if (pick.value) submit({ type: 'claim', hero: x.id, seat: Number(pick.value), keep: true }); };
-        return h('label', { className: 'row' }, `${x.name} → `, pick);
-      })));
   }
   panel.replaceChildren(...parts.filter(Boolean) as Node[]);
 }
@@ -1569,7 +1540,7 @@ function heroTurnDecision(v: PlayView): Decision {
 /** The pick, ready and rest controls of card selection. */
 function selectDecision(v: PlayView): Decision {
   const x = me(v);
-  const waiting = v.heroes.filter(h2 => !h2.exhausted && !h2.ready).map(h2 => h2.name);
+  const waiting = v.heroes.filter(h2 => !h2.exhausted && !h2.ready).map(h2 => (h2.seat === null && v.heroes.length > 1 ? `${h2.name} (no player)` : h2.name));
   const detail = v.lastDraw?.text;
   if (!x || x.exhausted) return { prompt: waiting.length ? `Waiting for ${waiting.join(', ')}.` : 'Revealing…', detail, buttons: [] };
   if (x.ready && x.plan) {
@@ -1624,7 +1595,7 @@ function selectDecision(v: PlayView): Decision {
 function proposalDecision(v: PlayView): Decision | undefined {
   const p = v.proposal;
   if (!p) return undefined;
-  return { prompt: `Seat ${p.seat + 1} proposes going back to revision ${p.to}${p.text ? `: ${p.text}` : ''}.`,
+  return { prompt: `${playerName(p.seat)} proposes going back to revision ${p.to}${p.text ? `: ${p.text}` : ''}.`,
     buttons: [...(isHost ? [{ label: 'Accept and restore', primary: true, run: () => submit({ type: 'rollback', to: p.to }) }] : []), { label: 'Dismiss', run: () => submit({ type: 'dismiss' }) }] };
 }
 
@@ -2167,7 +2138,7 @@ function showParty(v: PlayView) {
   $('#party').replaceChildren(...v.heroes.map(x => {
     const f = figureById(v, x.id);
     return h('div', { className: 'party-row' },
-      h('strong', { textContent: `${x.name}` }), ` ${x.className === x.name ? '' : `${x.className} `}${x.level} · seat ${x.seat === null ? '—' : x.seat + 1}${x.exhausted ? ' · exhausted' : ''}`,
+      h('strong', { textContent: `${x.name}` }), ` ${x.className === x.name ? '' : `${x.className} `}${x.level} · ${x.seat === null ? 'no player' : playerName(x.seat)}${x.exhausted ? ' · exhausted' : ''}`,
       f ? h('div', { className: 'row' }, hpBar(f), conditionChips(f)) : null,
       f ? pendingDiff(f) : null,
       h('div', { className: 'help', textContent: `hand ${x.counts.hand} · discard ${x.counts.discard} · lost ${x.counts.lost} · active ${x.counts.active} · ${x.xp} XP · ${x.coins} gold${x.resources && Object.keys(x.resources).length ? ` · ${Object.entries(x.resources).map(([k, n]) => `${n} ${k}`).join(', ')}` : ''}${x.modifiers.bless ? ` · ${x.modifiers.bless} bless` : ''}${x.modifiers.curse ? ` · ${x.modifiers.curse} curse` : ''}${v.phase === 'select' && !x.exhausted ? (x.ready ? ' · ready' : ' · choosing') : ''}` }));
@@ -2329,7 +2300,7 @@ function showLog(v: PlayView) {
   const follow = list.scrollHeight - list.scrollTop - list.clientHeight < 32;
   list.replaceChildren(...v.log.filter(entry => !entry.grouped).map(entry => h('li', { className: `${entry.active ? '' : 'undone'}${entry.batchFrom !== undefined ? ' batch' : ''}`.trim() },
     h('span', { className: 'log-revision', textContent: String(entry.revision) }),
-    h('span', { textContent: entry.text }),
+    h('span', { textContent: playerText(entry.text) }),
     h('span', { className: 'log-actions' },
       typeof entry.from === 'number' ? replayButton('Replay', String(entry.revision), () => startReplay([entry]), { title: 'Watch this happen again on your screen only', aria: { label: `Replay revision ${entry.revision}` } }) : null,
       entry.revision !== v.revision && entry.active ? (isHost

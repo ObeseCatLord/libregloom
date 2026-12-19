@@ -93,7 +93,7 @@ test('skipping an action asks nothing but is logged as a ruling when a reason is
   await page.getByLabel('Reason for skipping').fill('the table agreed');
   await page.getByRole('button', { name: 'Skip this action' }).click();
   await expect(page.locator('#game-log')).toContainText('skips Attack 2');
-  await expect(page.locator('#game-log')).toContainText('ruling by seat 1: the table agreed');
+  await expect(page.locator('#game-log')).toContainText('ruling by Host: the table agreed');
   await page.getByRole('button', { name: 'End turn' }).click();
 });
 
