@@ -32,8 +32,23 @@ the placement test can account for them.
 
 `camp.html?edition=gh2e&new` (or the "New campaign" box on the pitch page) makes an empty party kept with the camp
 session. Scenario 1 is open, the six starting classes are offered, and each new character gets the rulebook's starting
-gold. A won scenario opens the scenarios the import says it unlocks and applies its rewards. The first shop visit
-(any item with no reputation requirement) is done on the party page; the camp has no shop yet.
+gold. A won scenario opens the scenarios the import says it unlocks and applies its rewards.
+
+The camp has a **Shop** (the button beside the camp's name, and on the Items heading of a character's modal). It sells
+the available supply at the campaign's prosperity: items 001-016 at prosperity 1, then 8 more a level to level 5 and
+5 more a level after (rulebook p. 52), plus anything a design, a treasure or a sale has put back. A character owns one
+copy of an item and the box holds the printed number of copies, so a held copy is out of the supply; a sale pays half
+the cost rounded down and puts the item back (p. 57). The seat only names the item: prices are the rules' own. A bought
+item goes to the character's items and is equipped from the modal as before. The import carries no reputation
+requirements, so the shop says to check the item card for one. Jaws of the Lion items are not sold (the rulebook does
+not say a GH2E campaign uses them).
+
+## Figures
+
+The camp's party cards and turntable use the owner's private model pack (the same optional ZIP the table uses,
+`standees.zip` in the private art folder) for the classes it has a model for: Bruiser, Cragheart, Silent Knife,
+Spellweaver, Tinkerer, Wildfury and Hatchet. Mindthief, Demolitionist, Red Guard and Voidwarden have none yet and keep
+the CC0 stand-in. A client without the pack keeps the stand-in for every class.
 
 ## Tests
 
@@ -75,8 +90,7 @@ the placement test can account for them.
 
 `camp.html?edition=gh2e&new` (or the "New campaign" box on the pitch page) makes an empty party kept with the camp
 session. Scenario 1 is open, the six starting classes are offered, and each new character gets the rulebook's starting
-gold. A won scenario opens the scenarios the import says it unlocks and applies its rewards. The first shop visit
-(any item with no reputation requirement) is done on the party page; the camp has no shop yet.
+The camp's shop and figures are described above.
 
 ## Tests
 

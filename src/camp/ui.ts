@@ -8,6 +8,7 @@ import type { ChatLine, PlayerInfo, SessionInfo } from '../play/net';
 import { btn, crest, h } from './dom';
 import { figureStill } from './figure';
 import { createCharacterModal } from './modal';
+import { createShop } from './shop-ui';
 import { startCheck, type CampAction } from './state';
 import type { CampView, MemberView } from './view';
 import './camp.css';
@@ -89,6 +90,10 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
   let showing = true;
   let chatSlot: HTMLElement | null = null;
   const cm = createCharacterModal({ edit: action => io.edit(action) }, () => refreshModal());
+  const shop = createShop({ edit: action => io.edit(action) }, {
+    view: () => view(), mayEdit: m => mayEdit(m), openCharacter: id => open(id),
+    whyNot: m => (view()?.session.phase !== 'camp' ? 'The party is at a table. Shop in camp.' : `Only ${owned(m) === null ? 'the host' : `${nameOf(owned(m)!)} or the host`} can shop for ${m.name}.`),
+  });
 
   const view = () => info?.camp ?? null;
   const me = () => info?.you ?? 0;
@@ -312,7 +317,8 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
     root.replaceChildren(...[
       h('div', { class: 'camp-head' },
         h('h1', {}, `${info.players.find(p => p.host)?.name ?? 'Host'}’s camp`), h('span', { class: 'muted' }, `${v.campaign} · ${live.length} character${live.length === 1 ? '' : 's'}`),
-        h('span', { class: 'pa-spacer' }), copyNote),
+        h('span', { class: 'pa-spacer' }), copyNote,
+        v.shop ? btn('Shop', () => shop.open(), 'btn', { 'data-testid': 'open-shop', disabled: s.phase !== 'camp', title: s.phase === 'camp' ? 'Buy and sell items' : 'The party is at a table' }) : null),
       banner, resultBanner(v),
       h('div', { class: 'camp-cols' },
         h('div', { class: 'camp-main' }, h('div', { class: 'areas' }, ...areas), benchEl,
@@ -322,6 +328,7 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
     chatSlot = root.querySelector('.chat-slot');
     if (showing && chatSlot) chat.dock(chatSlot);
     if (openMember) refreshModal();
+    shop.refresh();
   }
 
   // ---- the character modal --------------------------------------------------------------------------------------------
@@ -345,6 +352,7 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
     if (cm.busy()) return;
     const seat = owned(m);
     cm.fill(modal, m, {
+      shop: v.shop && v.session.phase === 'camp' ? () => { modal!.close(); shop.open(m.id); } : undefined,
       edit: mayEdit(m), holder: seat === null ? 'On the bench' : `Played by ${nameOf(seat)}`, close: () => modal!.close(),
       note: mayEdit(m) ? null : v.session.phase !== 'camp' ? 'The party is at a table. Characters can be changed in camp.' : `Only ${seat === null ? 'the host' : `${nameOf(seat)} or the host`} can change ${m.name}.`,
     });

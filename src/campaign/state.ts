@@ -223,12 +223,14 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       if (!item) throw Error('Unknown item.');
       // Frosthaven items are crafted from resources, not bought; crafting is not modelled yet.
       if (action.type === 'buy' && rules.outpost && item.cost === 0 && action.price === undefined) throw Error(`${item.name} has no shop price (it is crafted or found). Use Add instead.`);
-      if (action.type === 'buy' && rules.progress && !inSupply(state, rules, item.id)) throw Error(`${item.name} is not in the shop yet (prosperity or a design unlocks it). Use Add for items found another way.`);
+      if (action.type === 'buy' && (rules.progress || rules.ruleset === 'gh2e') && !inSupply(state, rules, item.id)) throw Error(`${item.name} is not in the shop yet (prosperity or a design unlocks it). Use Add for items found another way.`);
       const adding = action.type === 'buy' || action.type === 'add-item';
       const price = action.type === 'buy' ? int(action.price ?? item.cost, 'Price')
         : action.type === 'sell' ? int(action.price ?? sellPrice(item), 'Price') : 0;
       if (adding) {
         if (m.items.includes(item.id)) throw Error(`${m.name} already owns ${item.name}.`);
+        // The box holds `count` copies of an item (GH2E rulebook p. 57): once the characters hold them all the supply has none.
+        if (action.type === 'buy' && rules.ruleset === 'gh2e' && state.members.reduce((n, x) => n + x.items.filter(i => i === item.id).length, 0) >= item.count) throw Error(`No copy of ${item.name} is left in the supply.`);
         if (price > m.gold) throw Error(`${item.name} costs ${price} gold; ${m.name} has ${m.gold}.`);
         const verb = action.type === 'buy' ? `bought ${item.name} for ${price} gold` : `added ${item.name}`;
         return { state: withMember(state, m.id, x => ({ ...x, gold: x.gold - price, items: [...x.items, item.id] })), event: `${m.name} ${verb}.` };
@@ -236,10 +238,12 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
       const at = m.items.indexOf(item.id);
       if (at < 0) throw Error(`${m.name} does not own ${item.name}.`);
       const verb = action.type === 'sell' ? `sold ${item.name} for ${price} gold` : `removed ${item.name}`;
+      // A sold item returns to the available supply (GH2E rulebook p. 52), even one that came from a treasure or a design.
+      const back = action.type === 'sell' && rules.ruleset === 'gh2e' && !(state.unlockedItems ?? []).includes(item.id) ? { unlockedItems: [...(state.unlockedItems ?? []), item.id] } : {};
       return {
-        state: withMember(state, m.id, x => ({
+        state: { ...withMember(state, m.id, x => ({
           ...x, gold: x.gold + price, items: x.items.filter((_, i) => i !== at), equipped: x.equipped.filter(id => id !== item.id),
-        })),
+        })), ...back },
         event: `${m.name} ${verb}.`,
       };
     }

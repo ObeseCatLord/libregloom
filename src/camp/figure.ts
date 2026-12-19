@@ -1,10 +1,15 @@
 // A class's figure for the camp: one small turntable in the character's modal and a still on every party card. One
 // WebGL renderer serves them all (a context per card would not last), and the model for a class comes through
 // `figureRecipe`, so a better model per class swaps in with `registerClassModel`. The stand-ins are the CC0 kit
-// figures of src/art/kit.ts.
+// figures of src/art/kit.ts. Where the owner's private model pack is on this client (the same optional ZIP the play table
+// uses, src/art/skin/library.ts), a class that has a model in it stands as that model instead; the pack is never bundled.
 import * as T from 'three';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { noDraw } from '../gl';
 import { buildFigure, heroRecipe, type Figure, type Recipe } from '../art/kit';
+import { library } from '../art/skin/library';
+import { modelFor } from '../art/skin/figures';
+import type { Pack } from '../art/skin/figures';
 
 const overrides = new Map<string, Recipe>();
 /** Gives a class its own figure (a recipe over the kit, or a model of its own once the kit can load one). */
@@ -31,11 +36,59 @@ function stage() {
   return gl;
 }
 
+/** The model pack once it has been tried: its models, or null when this client has none. Asks for it once. */
+let packTried: Promise<Pack | null> | undefined;
+function settledPack(): Promise<Pack | null> {
+  packTried ??= new Promise(resolve => {
+    library.requestPack();
+    const done = () => {
+      const { state, value } = library.pack;
+      if (state === 'idle' || state === 'loading') return false;
+      resolve(state === 'ready' && value ? value : null);
+      return true;
+    };
+    if (done()) return;
+    const listener = () => { if (done()) library.listeners.delete(listener); };
+    library.listeners.add(listener);
+  });
+  return packTried;
+}
+
+/**
+ * The pack's tallest hero stands this high. The others keep their order but not the whole difference (the pack's cast
+ * sheet has a Tinkerer about half a Hatchet), so the smallest still reads in a 170 px turntable.
+ */
+const MODEL_HEIGHT = 2.05;
+const TALLEST = 2.96;
+const SQUASH = 0.6;
+/** A pack model as a camp figure: scaled, feet on the floor, centred on its footprint so it turns about itself. */
+function standee(model: T.Object3D): Figure {
+  const body = clone(model);
+  const raw = new T.Box3().setFromObject(body).max.y || TALLEST;
+  body.scale.setScalar(MODEL_HEIGHT * (raw / TALLEST) ** SQUASH / raw);
+  body.updateMatrixWorld(true);
+  const box = new T.Box3().setFromObject(body);
+  body.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+  const object = new T.Group();
+  object.add(body);
+  return { object };
+}
+
 const built = new Map<string, Promise<Figure>>();
+async function makeFigure(classId: string): Promise<Figure> {
+  const name = overrides.has(classId) ? null : modelFor(classId, 'hero');
+  if (name) {
+    const model = (await settledPack())?.models.get(name);
+    if (model) return standee(model);
+  }
+  return buildFigure(figureRecipe(classId), HEIGHT);
+}
 const figureOf = (classId: string) => {
-  if (!built.has(classId)) built.set(classId, buildFigure(figureRecipe(classId), HEIGHT));
+  if (!built.has(classId)) built.set(classId, makeFigure(classId));
   return built.get(classId)!;
 };
+/** Whether a class stands as a model of the private pack on this client (after the pack has been tried). */
+export const hasPackModel = async (classId: string) => Boolean(modelFor(classId, 'hero') && (await settledPack())?.models.has(modelFor(classId, 'hero')!));
 
 // A 1x1 transparent PNG: what a still is in the no-draw test build, where nothing is rasterized.
 const BLANK = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -48,7 +101,9 @@ function draw(fig: Figure, w: number, h: number, yaw: number, into?: CanvasRende
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   const top = heightOf(fig);
-  camera.position.set(0, top * 0.58, top * 2.45);
+  // Back off (a little) so the widest reach, a weapon or a shield, mostly turns inside the frame.
+  const across = Math.min(top * 2.9, reachOf(fig) / (Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * camera.aspect));
+  camera.position.set(0, top * 0.58, Math.max(top * 2.45, across));
   camera.lookAt(0, top * 0.5, 0);
   camera.updateProjectionMatrix();
   fig.object.rotation.y = yaw;
@@ -63,6 +118,19 @@ const heights = new WeakMap<Figure, number>();
 function heightOf(fig: Figure) {
   if (!heights.has(fig)) heights.set(fig, Math.max(HEIGHT, new T.Box3().setFromObject(fig.object).max.y));
   return heights.get(fig)!;
+}
+
+const reaches = new WeakMap<Figure, number>();
+/** How far the figure reaches from the turntable's axis (its box's farthest corner, upright), measured once. */
+function reachOf(fig: Figure) {
+  if (!reaches.has(fig)) {
+    const turned = fig.object.rotation.y;
+    fig.object.rotation.y = 0; fig.object.updateMatrixWorld(true);
+    const b = new T.Box3().setFromObject(fig.object);
+    fig.object.rotation.y = turned; fig.object.updateMatrixWorld(true);
+    reaches.set(fig, Math.max(Math.hypot(b.min.x, b.min.z), Math.hypot(b.max.x, b.min.z), Math.hypot(b.min.x, b.max.z), Math.hypot(b.max.x, b.max.z)));
+  }
+  return reaches.get(fig)!;
 }
 
 const stills = new Map<string, Promise<string | null>>();

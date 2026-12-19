@@ -401,9 +401,13 @@ export class PlayScene {
       if (!this.framed) {
         // Look at the rooms already open, not at the whole board with its rooms still in the dark.
         const focus = new T.Box3();
-        for (const h of view.board.rooms.filter(r => r.revealed).flatMap(r => r.tiles)) { const { x, z } = hexToWorld(h); focus.expandByPoint(new T.Vector3(x, 0, z)); }
-        // Doors too: they sit on the edge of the next room, and the table clicks them.
-        for (const p of view.board.props) if (p.kind === 'door') { const { x, z } = hexToWorld(p.hex); focus.expandByPoint(new T.Vector3(x, 0, z)); }
+        const open = view.board.rooms.filter(r => r.revealed).flatMap(r => r.tiles);
+        for (const h of open) { const { x, z } = hexToWorld(h); focus.expandByPoint(new T.Vector3(x, 0, z)); }
+        // Doors too: they sit on the edge of the next room, and the table clicks them. Only those on an open room: a door
+        // deeper in the board would pull the frame toward rooms nobody can see yet and leave the open one low on the screen.
+        const floor = new Set(open.map(hexKey));
+        const near = (h: Hex) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]].some(([q, r]) => floor.has(hexKey({ q: h.q + q, r: h.r + r })));
+        for (const p of view.board.props) if (p.kind === 'door' && near(p.hex)) { const { x, z } = hexToWorld(p.hex); focus.expandByPoint(new T.Vector3(x, 0, z)); }
         focus.expandByScalar(3);
         frameBoard(art ? art.proxies : this.board, this.camera, this.orbit.target, this.moon, focus);
         // The decision bar covers the bottom of the screen: put the room a little higher with the art (move the view toward the camera).

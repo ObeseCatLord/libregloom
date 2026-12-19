@@ -195,7 +195,7 @@ test('@visual camp acceptance: plan marks, move, door, trap, chest, kill and dro
   expect(await page.evaluate(() => (window as unknown as W).playScene.markCount())).toBeGreaterThan(3);
   await page.evaluate(vw => { void (window as unknown as W).playScene.show(vw as PlayView, {}); }, v);
   expect(await page.evaluate(() => (window as unknown as W).playScene.markCount())).toBe(0);
-  // Move: the figure is drawn on its new hex and a click there picks it.
+  // Move: the figure is drawn on its new hex and a click there picks it (a little above the hex's centre, where its body is: a tall neighbour in front covers the centre itself).
   const startRev = v.revision;
   const dest = v.board.rooms[0].tiles.find(t => !v.figures.some(f => key(f.hex) === key(t)) && !v.board.props.some(p => (p.hexes ?? [p.hex]).some(h => key(h) === key(t))))!;
   await act(page, { type: 'move', figure: hero.id, hex: dest, reason: 'art spec' });
@@ -203,7 +203,7 @@ test('@visual camp acceptance: plan marks, move, door, trap, chest, kill and dro
   expect(key(v.figures.find(f => f.id === hero.id)!.hex)).toBe(key(dest));
   await page.waitForFunction(id => !(window as unknown as W).playScene.moving(), hero.id);
   const at = await page.evaluate(h => (window as unknown as W).playScene.screenOf(h), dest);
-  expect((await page.evaluate(([x, y]) => (window as unknown as W).playScene.pickAt(x, y + 8), [at.x, at.y] as const))?.figure).toBe(hero.id);
+  expect((await page.evaluate(([x, y]) => (window as unknown as W).playScene.pickAt(x, y - 12), [at.x, at.y] as const))?.figure).toBe(hero.id);
   expect(await picksAgree(page)).toEqual([]);
   // Open the first door and walk through it.
   const door = v.board.props.filter(p => p.kind === 'door')[0];
