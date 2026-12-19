@@ -104,6 +104,8 @@ const ui = {
   gm: false, gmInit: false,
   /** Leaving GM mode with edits pending opens the summary first (`gmReview`); `gmNote` is the log note for the next commit. */
   gmReview: false, gmNote: '',
+  /** A monster tie option picked (by button or on the board) and waiting for Confirm, and the tie it belongs to. */
+  tiePick: null as string | null, tieKey: '',
   /** Whether the goal panel is open (it starts open). */
   goalOpen: true,
 };
@@ -764,6 +766,9 @@ function show(v: PlayView) {
   if (v.monsters.turn?.figure && (v.monsters.mode ?? 'off') !== 'off') ui.actor = v.monsters.turn.figure;
   if (v.phase === 'select') ui.zones = {};
   const stepKey = v.hero ? JSON.stringify([v.hero.source, v.hero.steps.map(s => s.state), v.hero.choice?.kind, v.hero.forces, v.hero.left]) : '';
+  const pendingTie = v.monsters.turn?.pending;
+  const tieKey = pendingTie ? `${v.revision}|${pendingTie.kind}|${pendingTie.options.map(o => o.value).join(',')}` : '';
+  if (tieKey !== ui.tieKey) { ui.tieKey = tieKey; ui.tiePick = null; }
   if (stepKey !== ui.heroKey) { ui.heroKey = stepKey; ui.heroPick = []; ui.heroHex = null; ui.area = null; ui.skipReason = ''; }
   // A push or pull with one place to end shows its arrow at once; the table only has to confirm.
   const lone = v.hero?.choice;
@@ -800,6 +805,7 @@ function show(v: PlayView) {
   showDecision(v);
   showLog(v);
   showFixture(v);
+  showPieceBox(v);
 
   const actor = figureById(v, ui.actor);
   const budget = actor && onTurn(v, actor) ? moveBudget(v, actor) : 0;
@@ -813,7 +819,7 @@ function show(v: PlayView) {
   if (engineRuns && chosen && !chosen.moved && v.monsters.turn?.figure) scene.hintPath(v.monsters.turn.figure, chosen.path);
   const snap = snapNext;
   snapNext = false;
-  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: snap || /^Host restored revision/.test(v.log.at(-1)?.text ?? ''), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v), batch: ui.gm ? stagedGhosts() : [] })
+  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: snap || /^Host restored revision/.test(v.log.at(-1)?.text ?? ''), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v, ui.tiePick), batch: ui.gm ? stagedGhosts() : [] })
     .then(() => {
       if (view !== v) return;
       // The figure whose turn it is must not sit behind a panel: pan once when the acting figure changes.
@@ -1073,10 +1079,22 @@ function tieDecision(v: PlayView): Decision | null {
   if (!mt || !pending) return null;
   const label = mt.figureLabel;
   const prompt = pending.kind === 'focus' ? `Tie: who is ${label}'s focus?` : pending.kind === 'destination' ? `Tie: where does ${label} move?` : pending.kind === 'effect' ? `Tie: ${pending.what ?? 'what the card does'}` : `Tie: whom does ${label} attack?`;
-  return { prompt, detail: `${label}${mt.text ? ` · ${mt.text}` : ''}${mt.focus ? ` · focus ${mt.focus.picked ?? mt.focus.ids.join(' or ')}` : ''}`, tie: true,
-    buttons: pending.options.map(o => ({ label: o.label, primary: true, aria: `Choose ${o.label}`, option: o.value,
-      run: () => { scene.emphasize([]); submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: o.value } }); },
-      hover: (on: boolean) => scene.emphasize(on ? optionHexes(v, o) : []) })) };
+  const picked = pending.options.find(o => o.value === ui.tiePick);
+  const confirm = (o: typeof pending.options[number]) => {
+    scene.emphasize([]);
+    const plan = o.hex ? mt.options.find(x => x.destination.q === o.hex!.q && x.destination.r === o.hex!.r) : undefined;
+    if (plan && mt.figure) scene.hintPath(mt.figure, plan.path);
+    ui.tiePick = null;
+    submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: o.value } });
+  };
+  // Choosing an option shows it first (the ghost and the path, or the targets); the bar then asks to confirm, as for a player's move.
+  const choose = (o: typeof pending.options[number]) => { ui.tiePick = o.value; show(v); };
+  return { prompt: picked ? `${prompt} · ${picked.label}` : prompt, detail: picked ? 'Shown on the board. Confirm to play it, or pick another option.' : `${label}${mt.text ? ` · ${mt.text}` : ''}${mt.focus ? ` · focus ${mt.focus.picked ?? mt.focus.ids.join(' or ')}` : ''}`, tie: true,
+    buttons: [
+      ...pending.options.map(o => ({ label: o.label, primary: !picked, className: picked?.value === o.value ? 'selected' : undefined, aria: `Choose ${o.label}`, option: o.value,
+        run: () => choose(o), hover: (on: boolean) => scene.emphasize(on ? optionHexes(v, o) : []) })),
+      ...(picked ? [{ label: `Confirm: ${picked.label}`, primary: true, testid: 'confirm-tie', run: () => confirm(picked) }] : []),
+    ] };
 }
 /** The hexes an option stands for on the board: its destination, or the hexes of the figures it names. */
 function optionHexes(v: PlayView, o: { hex?: Hex; ids?: string[] }): Hex[] {
@@ -1858,7 +1876,11 @@ scene.onPick = (pick: Pick) => {
   const pending = v.monsters.turn?.pending;
   if (pending) {
     const hits = pending.options.filter(o => (pick.hex && o.hex && hexKey(o.hex) === hexKey(pick.hex)) || (pick.figure && o.ids?.includes(pick.figure)));
-    if (hits.length === 1) { submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: hits[0].value } }); return; }
+    if (hits.length === 1) {
+      // The first click shows the option (ghost, path); clicking it again confirms, like a player's move.
+      if (ui.tiePick === hits[0].value) { document.querySelector<HTMLButtonElement>('#decision [data-testid="confirm-tie"]')?.click(); return; }
+      ui.tiePick = hits[0].value; show(v); return;
+    }
   }
   if (heroPicked(v, pick)) return;
   if (pick.figure) {
@@ -1889,6 +1911,92 @@ scene.onDrag = (figure, hex) => {
   const f = figureById(view, figure);
   if (f && canControl(view, f) && ui.gm) submit({ type: 'move', figure, hex });
 };
+// ---- GM drag: the piece lifts and follows the pointer, the hex it would land on lights, off the board removes it ----
+scene.canDrag = id => Boolean(ui.gm && view && figureById(view, id) && canControl(view, figureById(view, id)!));
+/** Whether a hex is free for a piece: floor, no obstacle, nobody else standing there. */
+function hexFree(v: PlayView, hex: Hex, except?: string) {
+  const k = hexKey(hex);
+  if (v.figures.some(f => f.id !== except && f.alive && hexKey(f.hex) === k)) return false;
+  return !v.board.props.some(p => !p.gone && p.kind === 'obstacle' && p.hexes.some(x => hexKey(x) === k));
+}
+scene.canDrop = (id, hex) => Boolean(view && hexFree(view, hex, id));
+const dragNote = h('div', { id: 'drag-note', className: 'drag-note', hidden: true, role: 'status' });
+document.body.append(dragNote);
+function showDragNote(text: string, x: number, y: number, tone: 'ok' | 'bad' | 'off') {
+  dragNote.hidden = false; dragNote.textContent = text; dragNote.dataset.tone = tone;
+  dragNote.style.left = `${Math.min(x + 18, innerWidth - 220)}px`; dragNote.style.top = `${Math.max(y - 40, 8)}px`;
+  stage.classList.toggle('drag-off', tone === 'off');
+}
+function clearDragNote() { dragNote.hidden = true; stage.classList.remove('drag-off'); }
+scene.onDragState = state => {
+  if (!state || !view) { clearDragNote(); return; }
+  const f = figureById(view, state.figure);
+  if (!state.hex) showDragNote(f?.kind === 'hero' ? 'Off the board: a character cannot be removed' : 'Off the board: release to remove', state.x, state.y, 'off');
+  else showDragNote(state.ok ? `Move to (${state.hex.q}, ${state.hex.r})` : 'Not here: the hex is taken', state.x, state.y, state.ok ? 'ok' : 'bad');
+};
+scene.onDragOff = figure => {
+  const f = view && figureById(view, figure);
+  if (f && f.kind !== 'hero' && ui.gm) submit({ type: 'gm', edit: { kind: 'remove', figure } });
+};
+
+// ---- the piece box: monsters of the scenario (normal and elite), obstacles, traps, coins and treasure, dragged onto the board ----
+interface Piece { key: string; label: string; icon?: string; elite?: boolean; spawn: (hex: Hex) => Action }
+function pieces(v: PlayView): Piece[] {
+  const list: Piece[] = [];
+  for (const m of v.monsterClasses) {
+    list.push({ key: `monster:${m.classId}:n`, label: m.name, spawn: hex => ({ type: 'gm', edit: { kind: 'place', figure: { kind: 'monster', classId: m.classId, hex, elite: false } } }) });
+    list.push({ key: `monster:${m.classId}:e`, label: m.name, elite: true, spawn: hex => ({ type: 'gm', edit: { kind: 'place', figure: { kind: 'monster', classId: m.classId, hex, elite: true } } }) });
+  }
+  list.push(
+    { key: 'obstacle', label: 'Obstacle', spawn: hex => ({ type: 'gm', edit: { kind: 'terrain', hex, terrain: 'obstacle' } }) },
+    { key: 'trap', label: 'Trap', icon: 'trap', spawn: hex => ({ type: 'gm', edit: { kind: 'terrain', hex, terrain: 'trap' } }) },
+    { key: 'coin', label: 'Coin', icon: 'loot', spawn: hex => ({ type: 'gm', edit: { kind: 'coins', hex, coins: 1 } }) },
+    { key: 'treasure', label: 'Treasure', spawn: hex => ({ type: 'gm', edit: { kind: 'chest', hex } }) });
+  return list;
+}
+const pieceBox = h('aside', { id: 'piece-box', className: 'piece-box hud-panel', hidden: true, aria: { label: 'Piece box' } });
+document.body.append(pieceBox);
+let pieceKey = '';
+function showPieceBox(v: PlayView) {
+  pieceBox.hidden = !(ui.gm && isHost);
+  if (pieceBox.hidden) { pieceKey = ''; return; }
+  const list = pieces(v);
+  const key = list.map(p => p.key).join('|');
+  if (key === pieceKey) return;
+  pieceKey = key;
+  pieceBox.replaceChildren(
+    h('div', { className: 'section-micro-label', textContent: 'Piece box · drag onto the board' }),
+    h('div', { className: 'piece-grid' }, ...list.map(p => {
+      const chip = h('div', { className: `piece${p.elite ? ' elite' : ''}`, tabIndex: 0, role: 'button', data: { piece: p.key }, aria: { label: `${p.elite ? 'Elite ' : ''}${p.label}: drag onto the board` } },
+        h('span', { className: 'piece-name', textContent: p.label }), h('span', { className: 'piece-kind', textContent: p.elite ? 'elite' : p.key.startsWith('monster') ? 'normal' : '' }));
+      chip.addEventListener('pointerdown', event => startPieceDrag(event, p, chip));
+      return chip;
+    })));
+}
+/** Dragging a piece out of the box: a card follows the pointer, the hex under it lights, and letting go on a free hex spawns it. */
+function startPieceDrag(event: PointerEvent, piece: Piece, chip: HTMLElement) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const card = h('div', { className: `piece-drag${piece.elite ? ' elite' : ''}`, textContent: `${piece.elite ? '★ ' : ''}${piece.label}` });
+  document.body.append(card);
+  const move = (e: PointerEvent) => {
+    card.style.left = `${e.clientX + 10}px`; card.style.top = `${e.clientY + 10}px`;
+    const hex = scene.hexUnder(e.clientX, e.clientY);
+    const ok = Boolean(hex && view && hexFree(view, hex));
+    scene.showDrop(hex, ok);
+    if (hex) showDragNote(ok ? `Place at (${hex.q}, ${hex.r})` : 'Not here: the hex is taken', e.clientX, e.clientY, ok ? 'ok' : 'bad');
+    else clearDragNote();
+  };
+  const end = (e: PointerEvent) => {
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+    card.remove(); scene.showDrop(null, true); clearDragNote();
+    const hex = e.type === 'pointerup' ? scene.hexUnder(e.clientX, e.clientY) : null;
+    if (hex && view && hexFree(view, hex)) submit(piece.spawn(hex));
+  };
+  move(event);
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+  chip.blur();
+}
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && view) {
     if (openDrawer) { setDrawer(null); return; }

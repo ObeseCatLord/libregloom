@@ -42,6 +42,22 @@ export type Marks = {
 };
 /** Milliseconds a figure takes per hex when it walks. */
 export const TWEEN_MS_PER_HEX = 200;
+/** A monster's exit takes about half a second; a trap flares for a moment before it. */
+export const DEATH_MS = 500;
+const TRAP_MS = 260;
+/** A small label that rises over a hero who has fallen. */
+function exhaustedMarker() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 72;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgba(10, 14, 20, .92)'; ctx.beginPath(); ctx.roundRect(2, 2, 252, 68, 10); ctx.fill();
+  ctx.strokeStyle = '#d94f63'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.fillStyle = '#ffe2e6'; ctx.font = '600 34px "Cinzel", Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('Exhausted', 128, 38);
+  const sprite = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(canvas), transparent: true, depthTest: false }));
+  sprite.scale.set(2.6, .73, 1);
+  return sprite;
+}
 /** Whether the player has asked for less motion; walking, reveals and camera moves then happen at once. */
 const calm = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const ease = (t: number) => (t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
@@ -233,6 +249,12 @@ export class PlayScene {
   private readonly torches = new Torchlight();
   private readonly mixers = new Map<string, T.AnimationMixer>();
   private readonly figures = new Map<string, { group: T.Group; label: T.Sprite; key: string; hex: string }>();
+  /** Figures that have left the table and are still playing out their exit (a walk, a trap, a fade). */
+  private readonly leavers = new Map<string, { group: T.Group; label: T.Sprite }>();
+  /** Loot coins already on the table, so a new one pops in. */
+  private readonly seenLoot = new Set<string>();
+  /** How long the exits of this revision take before a dropped coin pops. */
+  private popAfter = 0;
   private pickables: Pickable[] = [];
   private boardKey = '';
   private drawing = 0;
@@ -265,6 +287,15 @@ export class PlayScene {
   revealMs = 750;
   onPick: (pick: Pick) => void = () => {};
   onDrag: (figure: string, hex: Hex) => void = () => {};
+  /** Whether this figure may be picked up and dragged (GM mode), and whether a hex is a place it may be dropped. */
+  canDrag: (figure: string) => boolean = () => false;
+  canDrop: (figure: string, hex: Hex) => boolean = () => true;
+  /** A figure dropped off the board (GM mode removes it). */
+  onDragOff: (figure: string) => void = () => {};
+  /** The drag in progress, for the page's note beside the pointer: where it would land (null off the board). */
+  onDragState: (state: { figure: string; hex: Hex | null; ok: boolean; x: number; y: number } | null) => void = () => {};
+  private readonly dropMark = new T.Mesh(hintGeometry, new T.MeshBasicMaterial({ color: '#6fd6a4', transparent: true, opacity: .55, depthWrite: false }));
+  private dragging: { id: string; group: T.Group } | null = null;
   /** The pointer moved over the board: what is under it (null off the board or over something that is not pickable). */
   onHover: (pick: Pick | null) => void = () => {};
   /** Called after each drawn frame (the page keeps popups beside the figures they are about). */
@@ -288,6 +319,8 @@ export class PlayScene {
     this.moon.shadow.mapSize.set(2048, 2048);
     this.moon.shadow.bias = -.0015;
     scene.add(this.moon, this.moon.target, this.board, this.pieces, this.hints, this.planMarks, this.emphasis, this.ghosts, this.torches.group);
+    this.dropMark.rotation.x = -Math.PI / 2; this.dropMark.rotation.z = Math.PI / 6; this.dropMark.visible = false;
+    scene.add(this.dropMark);
     for (const m of [this.actor, this.target, this.active]) { m.rotation.x = -Math.PI / 2; m.position.y = .13; m.visible = false; scene.add(m); }
     const clock = new T.Clock();
     renderer.setAnimationLoop(() => {
@@ -319,6 +352,7 @@ export class PlayScene {
     const snap = marks.snap || (this.lastRevision >= 0 && view.revision < this.lastRevision);
     this.lastRevision = view.revision;
     this.snapNext = snap;
+    this.exits(view);
     const reveal = fresh.size > 0 && !snap && !calm() && this.shownOnce;
     if (key !== this.boardKey) {
       this.boardKey = key;
@@ -331,6 +365,7 @@ export class PlayScene {
       loads.push(drawn.then(() => {
         if (request !== this.drawing) return;
         this.pickables = [...picks, ...this.pickables.filter(p => p.kind === 'figure')];
+        this.popCoins(picks, view, snap);
         if (this.top) this.setTopView(true);
       }));
       this.pickables = [...picks, ...this.pickables.filter(p => p.kind === 'figure')];
@@ -392,9 +427,118 @@ export class PlayScene {
   /** Whether any figure is walking or anything is rising in (for tests). */
   moving() { return this.walks.size > 0 || this.anims.size > 0; }
 
+
+  /**
+   * Plays out the figures that left the table in this revision. A forced move walks to where the figure fell (the push tween), a
+   * trap flashes, then it sinks and fades over half a second, a hero tips over with a short marker, and a coin it dropped pops in.
+   * A rollback or reduced motion skips all of it: they are simply gone.
+   */
+  private exits(view: PlayView) {
+    const quick = this.snapNext || calm() || !this.shownOnce;
+    if (this.snapNext) { for (const l of this.leavers.values()) l.group.removeFromParent(); this.leavers.clear(); }
+    this.popAfter = 0;
+    for (const g of view.fallen) {
+      const entry = this.figures.get(g.id);
+      if (!entry || quick) continue;
+      this.figures.delete(g.id);
+      this.mixers.delete(g.id);
+      this.pickables = this.pickables.filter(p => !(p.kind === 'figure' && p.id === g.id));
+      this.leavers.set(g.id, { group: entry.group, label: entry.label });
+      const from = entry.hex ? entry.hex.split(',').map(Number) : null;
+      const start = from ? { q: from[0], r: from[1] } : null;
+      const hops = start && hexKey(start) !== hexKey(g.hex) ? Math.max(1, hexDistance(start, g.hex)) : 0;
+      this.popAfter = Math.max(this.popAfter, hops * this.tweenMs + (g.trap ? TRAP_MS : 0) + (g.kind === 'hero' ? 0 : 120));
+      this.leave(g.id, entry, start, g);
+    }
+  }
+
+  private leave(id: string, entry: { group: T.Group; label: T.Sprite }, from: Hex | null, g: PlayView['fallen'][number]) {
+    entry.label.visible = false;
+    const group = entry.group;
+    const fadeMats: { mat: T.Material; base: number }[] = [];
+    group.traverse(o => {
+      const m = o as T.Mesh;
+      if (!m.isMesh) return;
+      const own = (mat: T.Material) => { const c = mat.clone(); c.transparent = true; fadeMats.push({ mat: c, base: c.opacity }); return c; };
+      m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
+    });
+    const opacity = (k: number) => { for (const f of fadeMats) f.mat.opacity = f.base * k; };
+    const walking = from !== null && hexKey(from) !== hexKey(g.hex);
+    if (walking) this.walk(id, group, from, g.hex);
+    const hero = g.kind === 'hero';
+    let phase = walking ? 0 : 1, t0 = performance.now(), ring: T.Mesh | null = null, marker: T.Sprite | null = null;
+    const base = group.position.clone();
+    let baseY = base.y;
+    this.anims.add(now => {
+      if (!this.leavers.has(id)) { ring?.removeFromParent(); marker?.removeFromParent(); return true; }
+      if (phase === 0) {
+        if (this.walks.has(id)) return false;
+        phase = 1; t0 = now;
+      }
+      if (phase === 1) {
+        // The trap it fell into: a red ring flares on the hex.
+        if (g.trap && !ring) {
+          ring = new T.Mesh(markGeometry, targetMark);
+          const { x, z } = hexToWorld(g.hex);
+          ring.rotation.x = -Math.PI / 2; ring.position.set(x, FLOOR_TOP + .03, z);
+          this.planMarks.add(ring);
+        }
+        const k = Math.min(1, (now - t0) / TRAP_MS);
+        if (ring) ring.scale.setScalar(.6 + 1.1 * k);
+        if (k < 1 && g.trap) return false;
+        ring?.removeFromParent(); ring = null;
+        phase = 2; t0 = now; baseY = group.position.y;
+        if (hero) { marker = exhaustedMarker(); const { x, z } = hexToWorld(g.hex); marker.position.set(x, 2.3, z); this.scene.add(marker); }
+      }
+      const total = hero ? 900 : DEATH_MS;
+      const k = Math.min(1, (now - t0) / total);
+      if (hero) {
+        // Tips over sideways, then the body fades.
+        const tip = Math.min(1, k / .55);
+        group.rotation.z = (Math.PI / 2) * (1 - Math.pow(1 - tip, 3));
+        group.position.y = baseY + .22 * Math.sin(Math.PI * tip);
+        opacity(k < .55 ? 1 : 1 - (k - .55) / .45);
+        if (marker) { marker.position.y = 2.3 + .5 * k; (marker.material as T.SpriteMaterial).opacity = k < .7 ? 1 : 1 - (k - .7) / .3; }
+      } else {
+        const e = k * k;
+        group.position.y = baseY - .7 * e;
+        group.scale.setScalar(1 - .35 * e);
+        opacity(1 - k);
+      }
+      if (k < 1) return false;
+      group.removeFromParent();
+      marker?.removeFromParent();
+      this.leavers.delete(id);
+      return true;
+    });
+  }
+
+  /** A coin that turned up on the table pops in with a small bounce, once the figure that dropped it has gone. */
+  private popCoins(picks: Pickable[], view: PlayView, snap: boolean) {
+    const fresh = view.board.props.filter(p => p.kind === 'loot' && !this.seenLoot.has(p.id));
+    for (const p of view.board.props) if (p.kind === 'loot') this.seenLoot.add(p.id);
+    if (!fresh.length || snap || calm() || !this.shownOnce) return;
+    const start = performance.now() + this.popAfter;
+    for (const p of fresh) {
+      const pick = picks.find(x => x.kind === 'prop' && x.id === p.id);
+      if (!pick) continue;
+      const o = pick.object, y0 = o.position.y, s0 = o.scale.x;
+      o.visible = false;
+      this.anims.add(now => {
+        if (now < start) return false;
+        o.visible = true;
+        const k = Math.min(1, (now - start) / 420);
+        o.scale.setScalar(s0 * (k < .6 ? 1.3 * (k / .6) : 1.3 - .3 * ((k - .6) / .4)));
+        o.position.y = y0 + .5 * Math.sin(Math.PI * Math.min(1, k * 1.2));
+        if (k >= 1) { o.scale.setScalar(s0); o.position.y = y0; return true; }
+        return false;
+      });
+    }
+  }
+
   private step(now: number) {
     for (const [id, w] of this.walks) {
-      const entry = this.figures.get(id);
+      const entry = this.figures.get(id) ?? this.leavers.get(id);
       const hops = w.points.length - 1;
       const t = Math.min(1, (now - w.start) / (w.perHex * hops));
       if (!entry) { this.walks.delete(id); continue; }
@@ -677,6 +821,35 @@ export class PlayScene {
     return tile ? { hex: tile.hex } : null;
   }
 
+  /** The floor hex under a screen point, or null off the board. Only tiles count: a figure or prop in the way does not. */
+  hexUnder(clientX: number, clientY: number): Hex | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+    this.raycaster.setFromCamera(new T.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1), this.camera);
+    const tiles = this.pickables.filter(p => p.kind === 'tile' && p.object instanceof T.Mesh && p.object.geometry === tileGeometry);
+    const hit = this.raycaster.intersectObjects(tiles.map(p => p.object), true)[0];
+    if (!hit) return null;
+    return tiles.find(p => { let o: T.Object3D | null = hit.object; while (o) { if (o === p.object) return true; o = o.parent; } return false; })?.hex ?? null;
+  }
+  /** The point on the table plane under a screen point. */
+  private groundAt(clientX: number, clientY: number) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.raycaster.setFromCamera(new T.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1), this.camera);
+    return this.raycaster.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -.05), new T.Vector3());
+  }
+  /** Lights a hex as a drop target (green when the piece may land there, red when it may not); null clears it. */
+  showDrop(hex: Hex | null, ok: boolean) {
+    this.dropMark.visible = Boolean(hex);
+    if (!hex) return;
+    (this.dropMark.material as T.MeshBasicMaterial).color.set(ok ? '#6fd6a4' : '#e0605a');
+    const { x, z } = hexToWorld(hex);
+    this.dropMark.position.set(x, FLOOR_TOP + .03, z);
+  }
+  /** Test hook: the figures still playing out an exit. */
+  leaving() { return [...this.leavers.keys()]; }
+  /** Test hook: whether a drag is under way, and the hex lit for it. */
+  dragState() { return { dragging: this.dragging?.id ?? null, drop: this.dropMark.visible ? { x: this.dropMark.position.x, z: this.dropMark.position.z } : null, lift: this.dragging?.group.position.y ?? 0 }; }
+
   private listen() {
     const canvas = this.renderer.domElement;
     let down: { x: number; y: number; figure?: string } | null = null;
@@ -685,6 +858,24 @@ export class PlayScene {
       down = { x: event.clientX, y: event.clientY, figure: pick?.figure };
       // Dragging a figure moves it instead of orbiting the camera.
       if (pick?.figure) this.orbit.enabled = false;
+    });
+    // A figure that may be dragged lifts off the table and follows the pointer; the hex it would land on lights, and the page says what a drop does.
+    window.addEventListener('pointermove', event => {
+      if (!down?.figure || !this.canDrag(down.figure)) return;
+      if (!this.dragging) {
+        if (Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 6) return;
+        const entry = this.figures.get(down.figure);
+        if (!entry) return;
+        this.walks.delete(down.figure);
+        this.dragging = { id: down.figure, group: entry.group };
+        entry.group.scale.setScalar(1.12);
+      }
+      const ground = this.groundAt(event.clientX, event.clientY);
+      if (ground) this.dragging.group.position.set(ground.x, .6, ground.z);
+      const hex = this.hexUnder(event.clientX, event.clientY);
+      const ok = hex ? this.canDrop(this.dragging.id, hex) : true;
+      this.showDrop(hex, ok);
+      this.onDragState({ figure: this.dragging.id, hex, ok, x: event.clientX, y: event.clientY });
     });
     let hovering = false;
     canvas.addEventListener('pointermove', event => {
@@ -699,6 +890,21 @@ export class PlayScene {
       this.orbit.enabled = true;
       if (!start || event.target !== canvas) return;
       const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6;
+      if (this.dragging) {
+        const { id, group } = this.dragging;
+        this.dragging = null;
+        const hex = this.hexUnder(event.clientX, event.clientY);
+        this.showDrop(null, true);
+        this.onDragState(null);
+        // Back on its own hex (or the glide to the new one starts from here).
+        const entry = this.figures.get(id);
+        group.scale.setScalar(1);
+        const [q, r] = entry?.hex ? entry.hex.split(',').map(Number) : [NaN, NaN];
+        if (entry && Number.isFinite(q)) { const w = hexToWorld({ q, r }); group.position.set(w.x, 0, w.z); } else group.position.y = 0;
+        if (!hex) this.onDragOff(id);
+        else if (this.canDrop(id, hex)) this.onDrag(id, hex);
+        return;
+      }
       const pick = this.hit(event);
       if (moved && start.figure && pick?.hex) this.onDrag(start.figure, pick.hex);
       else if (!moved && pick) this.onPick(pick);

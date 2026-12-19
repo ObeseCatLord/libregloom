@@ -324,3 +324,19 @@ body.play .zoo-panel { top: var(--edge); right: auto; left: 320px; width: 228px;
 
 /* GM edits waiting to be committed: the old value beside the new one. */
 .was-note { display: block; margin: 3px 0 0; font: 600 11px var(--font-mono); color: #f0cf6e; }
+
+/* GM drag: the note beside the pointer, the red edge when a drop would remove the piece, and the piece box. */
+.drag-note { position: fixed; z-index: 70; pointer-events: none; padding: 4px 10px; border-radius: 6px; font: 600 12px var(--font-body); background: rgba(10, 14, 20, .92); border: 1px solid #6fd6a4; color: #d8f6e6; white-space: nowrap; }
+.drag-note[hidden] { display: none; }
+.drag-note[data-tone="bad"] { border-color: #e0605a; color: #ffd9d6; }
+.drag-note[data-tone="off"] { border-color: #ff8a3d; color: #ffe3c9; background: rgba(60, 22, 8, .92); }
+#stage.drag-off { box-shadow: inset 0 0 0 4px rgba(255, 138, 61, .7), inset 0 0 90px rgba(255, 138, 61, .35); }
+.piece-box { position: fixed; z-index: 30; right: 84px; top: 128px; width: 214px; padding: 10px; display: grid; gap: 8px; }
+.piece-box[hidden] { display: none; }
+.piece-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.piece { display: grid; gap: 1px; padding: 6px 8px; border-radius: 6px; cursor: grab; user-select: none; touch-action: none; background: var(--panel-inset); border: 1px solid var(--border-btn); font-size: 12px; color: var(--ink-primary); }
+.piece:hover, .piece:focus-visible { border-color: var(--brass-end); outline: none; }
+.piece.elite { border-color: #b89a3e; background: linear-gradient(180deg, #2a2412, #14110a); }
+.piece-kind { font: 600 9.5px var(--font-mono); text-transform: uppercase; letter-spacing: .05em; color: var(--ink-muted); min-height: 1em; }
+.piece-drag { position: fixed; z-index: 80; pointer-events: none; padding: 6px 10px; border-radius: 6px; font: 700 12px var(--font-body); background: #1a2231; border: 1px solid var(--brass-end); color: #fff0c2; box-shadow: 0 8px 20px rgba(0, 0, 0, .6); }
+.piece-drag.elite { background: #2a2412; }
