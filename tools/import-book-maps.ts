@@ -30,10 +30,10 @@ type XY = [number, number];
 interface BookRoom {
   number: string; image?: string; hexes: XY[]; walls?: XY[]; start?: XY[];
   monsters?: { name: string; hex: XY; p2?: string; p3?: string; p4?: string }[];
-  overlays?: { name: string; type: string; hexes: XY[]; effect?: string }[];
+  overlays?: { name: string; type: string; hexes: XY[]; effect?: string; treasure?: string }[];
   doors?: { label: string; hex: XY; section?: string }[];
 }
-interface BookMap { scenario: string; rooms: BookRoom[]; joins?: { rooms: string[]; door: string }[]; notes?: string }
+interface BookMap { scenario: string; name?: string; rooms: BookRoom[]; joins?: { rooms: string[]; door: string }[]; notes?: string; goal?: { type: string; section?: string } }
 interface Expected { scenario: string; name: string; rooms: { room: string; monsters: { name: string; p2: string; p3: string; p4: string }[] }[] }
 
 /** Doubled-width (x, y) to axial: r = y, q = (x - y) / 2. */
@@ -43,7 +43,7 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 const place = (p: string | undefined): Placement => (p === 'elite' ? 'elite' : p === 'normal' || p === 'boss' ? 'normal' : null);
 const KIND: Record<string, string> = {
   obstacle: 'obstacle', trap: 'trap', hazardous: 'hazard', difficult: 'difficult', icy: 'icy',
-  treasure: 'chest', 'pressure-plate': 'plate', other: 'prop',
+  treasure: 'chest', coin: 'loot', 'pressure-plate': 'plate', other: 'prop',
 };
 
 const problems: string[] = [];
@@ -98,7 +98,7 @@ for (const file of readdirSync(results).filter(f => f.endsWith('.json')).sort())
       const hexes = o.hexes.map(s);
       if (o.type === 'corridor') { for (const h of hexes) if (!floor.some(f => key(f) === key(h))) floor.push(h); continue; }
       if (o.type === 'objective') { objectives.push({ name: o.name, health: 1, hexes, escort: false }); continue; }
-      props.push({ kind: KIND[o.type] ?? 'prop', name: o.name, hexes });
+      props.push({ kind: KIND[o.type] ?? 'prop', name: o.name, hexes, ...(o.treasure ? { treasure: o.treasure } : {}) });
     }
     return {
       number: r.number, floor, walls: (r.walls ?? []).map(s), start: (r.start ?? []).map(s), tiles: [],
@@ -159,7 +159,7 @@ for (const file of readdirSync(results).filter(f => f.endsWith('.json')).sort())
       }
     }
   }
-  layouts[map.scenario] = { index: map.scenario, name: expected?.name ?? map.scenario, rooms: out, doors, goal: null, source: 'book' };
+  layouts[map.scenario] = { index: map.scenario, name: (map as { name?: string }).name ?? expected?.name ?? map.scenario, rooms: out, doors, goal: map.goal ?? null, source: 'book' };
 }
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'layouts.json'), JSON.stringify(layouts));

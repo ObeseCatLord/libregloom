@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "gh2e-flight",
+  "title": "The GH2E start flight",
+  "intro": "The first two scenarios of a new Gloomhaven 2nd Edition campaign, built from your private import. Keep the scenario book open: for each board, compare the room shapes, walls, doors, obstacles, traps, treasure and the monsters at that player count with the book, and say what differs. The last state is the camp a new campaign starts in.",
+  "entries": [
+    {
+      "state": "gh2e-1-three",
+      "question": "Scenario 1 at three players. Does the first room match the book (its shape, the start hexes, the obstacles, the door), and are the monsters the right kind, standee and elite or normal, in the right hexes?"
+    },
+    {
+      "state": "gh2e-1-two",
+      "question": "The same scenario at two players. Which monsters should be missing, and are they?"
+    },
+    {
+      "state": "gh2e-1-four",
+      "question": "At four players. Does the extra monster show where the book puts it? Step a hero onto the door to check the next rooms against the book as well."
+    },
+    {
+      "state": "gh2e-2-three",
+      "question": "Scenario 2 at three players. Compare the start room, the corridor and the main room: is the map the book's, hex for hex, and are the Cultists' and Ritual's places right?"
+    },
+    {
+      "state": "gh2e-new-campaign",
+      "question": "A new campaign in camp. Is it clear that the party is empty and that scenario 1 is the only one open? Press New character: are only the six starting classes offered, and does a new character start with 25 gold and no items?"
+    }
+  ]
+}

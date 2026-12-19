@@ -28,8 +28,12 @@ export interface BenchUi {
   gm?: boolean;
 }
 
+/** A table built from the private import on the machine that opens it: a new campaign of the edition with these classes seated. */
+export interface ImportSource { edition: string; scenario: string; classes: string[] }
+
 /** Where a table state starts: a bundled fixture by name, a fixture carried inline, or a setup saved from a table over a private import. */
 export type BenchSource =
+  | { import: ImportSource }
   | { fixture: string }
   | { fixtureInline: Fixture }
   | { setup: Setup };
@@ -114,6 +118,8 @@ export interface CampPlan {
   named?: string;
   /** Scripted peers (names). With the host on screen they take seats 1, 2, 3; with a guest on screen, 2 and 3. */
   peers: string[];
+  /** A new campaign of this edition over the private import, in place of the bundled demo party. */
+  newCampaign?: string;
   /** What the last table left in camp (a win to come back from). */
   last?: CampResult;
   steps: CampStep[];
@@ -137,7 +143,7 @@ export function validateBenchState(raw: unknown): BenchState {
   for (const k of ['id', 'title', 'group', 'label'] as const) if (typeof raw[k] !== 'string' || !(raw[k] as string).trim()) throw Error(`A bench state needs a ${k}.`);
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(raw.id as string)) throw Error('Use lowercase letters, digits and dashes in the id.');
   if (raw.kind === 'table') {
-    if (!isObject(raw.source) || !('fixture' in raw.source || 'fixtureInline' in raw.source || 'setup' in raw.source)) throw Error('A table state needs a source.');
+    if (!isObject(raw.source) || !('import' in raw.source || 'fixture' in raw.source || 'fixtureInline' in raw.source || 'setup' in raw.source)) throw Error('A table state needs a source.');
     if (!Array.isArray(raw.steps)) throw Error('A table state needs steps.');
     if (raw.leadIn !== undefined && !(Number.isInteger(raw.leadIn) && (raw.leadIn as number) >= 0 && (raw.leadIn as number) <= 12)) throw Error('A lead-in is a whole number of commands, 0 to 12.');
   } else if (raw.kind === 'session') {
@@ -162,6 +168,7 @@ const hexOf = (at: Spot) => offsetToHex(at[0], at[1]);
 export function buildJournal(source: BenchSource, steps: Step[], opts: { seed?: number; monsters?: MonsterMode } = {}): BuiltTable {
   const fixture = fixtureOf(source);
   let journal: Journal;
+  if ('import' in source) throw Error('A state over the private import is built when it opens (src/bench/private.ts).');
   if ('setup' in source) {
     journal = { seed: opts.seed ?? 1, setup: structuredClone(source.setup), commands: [] };
     const raw = steps.every(s => 'action' in s);

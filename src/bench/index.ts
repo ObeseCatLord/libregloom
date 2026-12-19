@@ -3,6 +3,7 @@ import '../style.css';
 import './bench.css';
 import { benchStates } from './states';
 import { SESSION_GROUPS, TABLE_GROUPS } from './states';
+import { privateStates } from './private';
 import type { BenchState } from './state';
 import { importBenchFile, removeBenchState, savedBenchStates } from './store';
 import { flightHref, bundledFlights, flightFromFile, savedFlights } from './flight';
@@ -48,6 +49,9 @@ function render() {
     el('div', { className: 'bench-columns' },
       el('div', {}, el('h2', { textContent: 'Table' }), ...TABLE_GROUPS.map(g => group(g, benchStates.filter(s => s.kind === 'table' && s.group === g)))),
       el('div', {}, el('h2', { textContent: 'Session' }), ...SESSION_GROUPS.map(g => group(g, benchStates.filter(s => s.kind === 'session' && s.group === g))))),
+    el('h2', { textContent: 'Over your private import' }),
+    el('p', { className: 'bench-intro', textContent: 'These build their table from the game files this machine serves (they open the lobby page where there are none).' }),
+    group('Gloomhaven 2nd Edition, new campaign', privateStates)!,
     ...(saved.length ? [el('h2', { textContent: `Saved in this browser (${saved.length})` }), group('From live tables and files', saved, s => { removeBenchState(s.id); render(); })!] : []),
   );
 }

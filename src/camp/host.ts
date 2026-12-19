@@ -12,6 +12,7 @@ import type { Action, Journal, PlayState, PlayView, Rules } from '../play/rules'
 import { outcomeResult, type TableOutcome } from './result';
 import { applySession, campKey, newSession, readSave, replaySession, type CampAction, type CampResult, type CampSave, type CampSession } from './state';
 import { planOf, type StartPlan } from './table';
+import { newCampaignKind, recruitDefaults, withUnlocks } from './new-campaign';
 import { campView, type CampView } from './view';
 
 /** A table the host runs, with the content and engine behind it (the page keeps them to save a moment). */
@@ -23,6 +24,8 @@ export interface CampDeps {
   /** The party: loaded and saved by the page (the party page's journal, or the session's own for a bundled camp). */
   party: { load(): CampaignJournal; save(journal: CampaignJournal): void };
   hostName?: string;
+  /** A fresh campaign made in camp: new characters get the rulebook's starting gold. */
+  newCampaign?: boolean;
   /** Builds the table's journal for a plan, opens its content and replays it. Throws a message when it cannot. */
   openTable(plan: StartPlan, seed: number): Promise<{ table: Table; members: string[] }>;
   /** Reopens a table from its stored journal (a host that reloaded mid-scenario). */
@@ -82,7 +85,7 @@ export function openCamp(deps: CampDeps) {
     if (!EDITS.has(action.type)) throw Error('That change is not available from camp.');
     if (action.type === 'recruit') {
       const name = session.players[String(seat)];
-      const event = stepCampaign(seat, { ...action, ...(name ? { player: name } : {}) });
+      const event = stepCampaign(seat, deps.newCampaign ? recruitDefaults(state(), rules, { ...action, ...(name ? { player: name } : {}) }, newCampaignKind(deps.edition)) : { ...action, ...(name ? { player: name } : {}) });
       net?.note(event);
       return;
     }
@@ -122,9 +125,10 @@ export function openCamp(deps: CampDeps) {
     if (out) {
       const built = outcomeResult(out, tableMembers, names);
       result = built.result;
-      try { stepCampaign(seat, built.record); } catch (error) {
+      const record = withUnlocks(built.record, rules);
+      try { stepCampaign(seat, record); } catch (error) {
         // A treasure the campaign cannot place must not lose the experience and gold: record without it.
-        try { stepCampaign(seat, { ...built.record, treasures: [] }); notes = ` Treasures were not recorded (${(error as Error).message})`; }
+        try { stepCampaign(seat, { ...record, treasures: [] }); notes = ` Treasures were not recorded (${(error as Error).message})`; }
         catch (second) { notes = ` The results could not be recorded in the campaign (${(second as Error).message})`; }
       }
     }
@@ -137,7 +141,12 @@ export function openCamp(deps: CampDeps) {
   const hooks: CampHooks<CampView> = {
     view() {
       const r = revision();
-      if (!cache || cache.revision !== r) cache = { revision: r, view: campView(state(), rules, session, r, { edition: deps.edition, limits: deps.limits }) };
+      if (!cache || cache.revision !== r) {
+        const view = campView(state(), rules, session, r, { edition: deps.edition, limits: deps.limits });
+        const kind = deps.newCampaign ? newCampaignKind(deps.edition) : undefined;
+        if (kind) view.classes = view.classes.filter(c => kind.startingClasses.includes(c.id));
+        cache = { revision: r, view };
+      }
       return cache.view;
     },
     async apply(seat, raw) {

@@ -13,6 +13,7 @@ import { openCamp, type Table } from './host';
 import { outcomeOf } from './result';
 import { campKey, chatKey, nameKey, readSave, type CampAction, type CampSave } from './state';
 import { importedJournal, seatMembers } from './table';
+import { newCampaignKind, newCampaignState } from './new-campaign';
 import { askName, createCamp, type CampIO } from './ui';
 import type { CampView } from './view';
 
@@ -56,6 +57,17 @@ async function rulesAndParty(room: string, save: CampSave): Promise<{ rules: Cam
   }
   const files = await fetchImport(importBase(save.meta?.edition));
   const rules = buildRules(files);
+  if (save.meta?.newCampaign) {
+    const kind = newCampaignKind(save.meta.edition);
+    if (!kind) throw Error('This game has no new-campaign start yet.');
+    return {
+      rules, limits: [`A new ${kind.label} campaign, kept with this camp. ${kind.shopNote}`],
+      party: {
+        load: () => { const raw = localStorage.getItem(partyKey(room)); return raw ? JSON.parse(raw) as CampaignJournal : { base: newCampaignState(rules, kind), commands: [] }; },
+        save: j => localStorage.setItem(partyKey(room), JSON.stringify(j)),
+      },
+    };
+  }
   let first = loadJournal();
   if (!first) {
     if (!files.party) throw Error('The import has no party and this browser has no campaign yet. Make one on the party page.');
@@ -100,7 +112,7 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
   let identity = '';
   const handle = (): HostHandle => ({ code, submit: a => net!.submit(a), error: () => net!.error(), table: current });
   const camp = openCamp({
-    room, edition, rules, party, limits, hostName: save.base.players['0'],
+    room, edition, rules, party, limits, hostName: save.base.players['0'], newCampaign: Boolean(save.meta?.newCampaign),
     openTable: async (plan, seed) => {
       if (bundled) { const opened = bundledTable(plan, seed); current = opened.table; return opened; }
       const state = camp.campaign;

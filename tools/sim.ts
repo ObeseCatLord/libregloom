@@ -18,6 +18,8 @@ import { actionOf, planMonster, sceneFromBoard, sceneFromFixture, type MonsterAc
 import { fixtureJournal, fixtureTable } from '../src/engine/table';
 import { loadContent } from '../src/play/content';
 import { createRules, type Action, type Journal, type PlayState, type SeatMember } from '../src/play/rules';
+import { autoplay } from './lib/autoplay';
+import { GH2E_STARTERS, openCampaignTable } from './lib/campaign-table';
 import { nodeFetch } from './lib/node-fetch';
 
 const args = process.argv.slice(2);
@@ -26,6 +28,9 @@ const json = args.includes('--json'); const preview = args.includes('--preview')
 for (const f of ['--json', '--preview']) { const i = args.indexOf(f); if (i >= 0) args.splice(i, 1); }
 const seed = Number(flag('--seed') ?? 1);
 const importDir = flag('--import'); const scenarioId = flag('--scenario');
+// A table for a new campaign's first characters (the camp's new-campaign start), played to a result by the simple autoplayer.
+const newCampaign = flag('--new-campaign'); const heroCount = Number(flag('--heroes') ?? 3); const auto = args.includes('--autoplay');
+if (auto) args.splice(args.indexOf('--autoplay'), 1);
 const planFigure = flag('--plan'); const planRules = (flag('--rules') ?? 'gh') as AiRuleSetId; const planAction = flag('--action');
 
 function usage(): never {
@@ -50,6 +55,17 @@ function printPlan(plan: MonsterPlan, label: string) {
 async function main() {
   let rules; let journal: Journal; let content;
   let commandsPath: string | undefined;
+  if (importDir && newCampaign) {
+    if (!scenarioId) usage();
+    const t = await openCampaignTable(importDir, newCampaign, scenarioId, GH2E_STARTERS.slice(0, heroCount), seed);
+    const outcome = auto ? autoplay(t) : null;
+    const s = t.now();
+    const view = t.rules.view(t.history, 0);
+    const summary = { title: s.title, level: s.level, heroes: s.heroes.map(h => `${h.member.name} (${h.className})${h.exhausted ? ' exhausted' : ''}`), round: s.round, result: s.result, autoplay: outcome, monstersAlive: s.figures.filter(f => f.kind === 'monster' && f.alive).length, log: view.log.map(l => l.text) };
+    if (json) console.log(JSON.stringify(summary, null, 1));
+    else console.log(`${summary.title} · level ${summary.level} · ${summary.heroes.join(', ')}\nround ${summary.round}, result: ${summary.result ?? 'none'}${outcome ? ` (autoplay: ${outcome.rounds} rounds, ${outcome.commands} commands${outcome.stuck ? `, stuck: ${outcome.stuck}` : ''})` : ''}; ${summary.monstersAlive} monsters still standing`);
+    return;
+  }
   if (importDir) {
     if (!scenarioId) usage();
     const get = nodeFetch(importDir);

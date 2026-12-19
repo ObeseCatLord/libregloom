@@ -49,7 +49,7 @@ export type CampAction =
   | { type: 'edit'; action: unknown; member?: string };
 export interface CampCommand { id: string; seat: number; action: CampAction }
 /** How a camp was made: `bundled` runs on the invented party and the bundled encounters; otherwise the edition's private import. */
-export interface CampMeta { bundled?: boolean; edition: string }
+export interface CampMeta { bundled?: boolean; edition: string; /** A fresh campaign of this edition, kept with the session instead of the party page's (src/camp/new-campaign.ts). */ newCampaign?: boolean }
 export interface CampSave { version: typeof CAMP_VERSION; base: CampSession; commands: CampCommand[]; meta?: CampMeta }
 
 /** What the reducer needs to know about the campaign: the characters that can be assigned. */
