@@ -3,8 +3,11 @@ import { defineConfig } from '@playwright/test';
 const port = process.env.LIBREGLOOM_TEST_PORT ?? '4187';
 const url = `http://127.0.0.1:${port}`;
 
-// LIBREGLOOM_OFFLINE=1 (the cluster runner) fails every non-loopback lookup at once; the pages' web font links would otherwise hang their load event.
-const offline = process.env.LIBREGLOOM_OFFLINE ? ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] : [];
+// LIBREGLOOM_OFFLINE=1 (the cluster runner, a pod with only a loopback interface): fail every non-loopback lookup at once, since the
+// pages' web font links would otherwise hang their load event, and let WebRTC peers connect over loopback with plain host candidates.
+const offline = process.env.LIBREGLOOM_OFFLINE
+  ? ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns']
+  : [];
 
 export default defineConfig({
   testDir: './tests',

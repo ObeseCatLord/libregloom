@@ -20,6 +20,11 @@ else
   echo "cc-test: no private imports; specs that need them will skip"
 fi
 
+# Some specs read the checkout's git HEAD, and the job's copy has no .git: make a throwaway one.
+if [ ! -d .git ]; then
+  git init -q && git add -A >/dev/null 2>&1 && git -c user.name=cc-test -c user.email=cc-test@localhost commit -qm snapshot >/dev/null 2>&1 || true
+fi
+
 mkdir -p out
 export LIBREGLOOM_OFFLINE=1
 export PLAYWRIGHT_HTML_OUTPUT_DIR="$PWD/out/report" PLAYWRIGHT_HTML_OPEN=never
