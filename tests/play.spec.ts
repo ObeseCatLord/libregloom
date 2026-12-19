@@ -64,6 +64,13 @@ async function gm(page: Page) {
   const toggle = page.locator('#gm-toggle');
   if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
 }
+/** GM edits wait for Commit; play on after committing them. */
+async function commitGm(page: Page) {
+  const commit = page.getByRole('button', { name: 'Commit changes' });
+  await expect(commit).toBeVisible();
+  await commit.click();
+  await expect(commit).toBeHidden();
+}
 async function clickHex(page: Page, hex: Hex) {
   const at = await page.evaluate(h => (window as unknown as { playScene: { screenOf(h: Hex): { x: number; y: number } } }).playScene.screenOf(h), hex);
   await page.mouse.click(at.x, at.y);
@@ -121,6 +128,7 @@ async function heroTurn(s: Seat, attackValue?: number) {
       await gm(s.page);
       await clickHex(s.page, spot);
       await expect.poll(async () => key((await viewOf(s.page))!.figures.find(f => f.id === me.id)!.hex)).toBe(key(spot));
+      await commitGm(s.page);
       await ready(s.page);
     }
     await clickHex(s.page, target.hex);
@@ -137,6 +145,7 @@ async function heroTurn(s: Seat, attackValue?: number) {
       await gm(s.page);
       await clickHex(s.page, door.hex);
       await expect.poll(async () => (await viewOf(s.page))!.board.rooms.filter(r => r.revealed).length).toBeGreaterThan(v.board.rooms.filter(r => r.revealed).length);
+      await commitGm(s.page);
     }
   }
   if ((await viewOf(s.page))!.result) return;
@@ -237,7 +246,7 @@ test('Hidden Tumor plays two rounds with a door reveal, a conditioned attack and
       const hero = v.figures.find(f => f.id === me.id)!;
       const zealot = v.figures.filter(f => f.classId === 'ZealotID').sort((x, y) => x.standee - y.standee)[0];
       const spot = besideOf(v, zealot.hex, hero.hex);
-      if (spot) { await gm(s.page); await clickHex(s.page, spot); await expect.poll(async () => key((await viewOf(s.page))!.figures.find(f => f.id === me.id)!.hex)).toBe(key(spot)); await ready(s.page); }
+      if (spot) { await gm(s.page); await clickHex(s.page, spot); await expect.poll(async () => key((await viewOf(s.page))!.figures.find(f => f.id === me.id)!.hex)).toBe(key(spot)); await commitGm(s.page); await ready(s.page); }
       await clickHex(s.page, zealot.hex);
       await s.page.getByLabel('Add poison').check();
       await s.page.getByRole('button', { name: `Attack ${zealot.label}` }).click();
@@ -263,6 +272,7 @@ test('Hidden Tumor plays two rounds with a door reveal, a conditioned attack and
       const door = v.board.props.find(p => p.kind === 'door')!;
       await gm(s.page);
       await clickHex(s.page, door.hex);
+      await commitGm(s.page);
       await expect(page.locator('#monsters')).toContainText('10 monsters on the board');
       await expect(page.locator('#monsters')).toContainText('Blood Tumor');
       opened = true;
@@ -282,6 +292,7 @@ test('Hidden Tumor plays two rounds with a door reveal, a conditioned attack and
     void c;
     await gm(s.page);
     await clickHex(s.page, v.board.props.find(p => p.kind === 'door')!.hex);
+    await commitGm(s.page);
     await expect(page.locator('#monsters')).toContainText('10 monsters on the board');
     opened = true;
     v = await settled(seats);

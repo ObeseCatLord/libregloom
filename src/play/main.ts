@@ -176,6 +176,7 @@ const stagedGhosts = () => gmStage && hosted ? batchGhosts(hosted.history[gmStag
 const wasFigure = (id: string) => gmStage && hosted ? hosted.history[gmStage.base]?.figures.find(f => f.id === id) : undefined;
 /** Wraps the host's own submit: in GM mode every edit is staged, not sent. */
 const gmGate = (send: (action: Action) => void) => (action: Action) => {
+  if (action.type === 'rollback') dropStage();
   if (isHost && ui.gm && hosted && !NOT_STAGED.has(action.type)) stageEdit(action); else send(action);
 };
 function commitStage() {

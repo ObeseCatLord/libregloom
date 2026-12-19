@@ -45,6 +45,10 @@ const settle: Record<string, (page: Page) => Promise<void>> = {
 };
 const camp = (text: string | RegExp) => async (page: Page) => expect(page.getByTestId('camp')).toContainText(text, { timeout: 15_000 });
 Object.assign(settle, {
+  'condition-tooltips': async (page: Page) => expect(page.locator('.cond[data-tip="poison"]:visible').first()).toBeVisible({ timeout: 15_000 }),
+  'push-into-trap-death': async (page: Page) => expect(page.locator('#decision')).toContainText('Push', { timeout: 15_000 }),
+  'exhausted-animation': async (page: Page) => expect(page.locator('#decision')).toBeVisible({ timeout: 15_000 }),
+  'gm-drag': async (page: Page) => expect(page.locator('#gm-toggle')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 }),
   'camp-host-three-peers': camp('Sorrel'),
   'camp-guest-name': async (page: Page) => expect(page.locator('.name-card')).toBeVisible(),
   'camp-guest-joined': camp('Fennick'),

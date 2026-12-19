@@ -39,12 +39,12 @@ test('a GM edit survives reload, appears in the log and can be rolled back', asy
   await expect(page.locator('#inspect h2')).toContainText('Gravel Monk');
   await page.getByLabel('Gravel Monk HP', { exact: true }).fill('4');
   await page.getByRole('button', { name: 'Set Gravel Monk HP' }).click();
-  await expect(page.locator('#game-log')).toContainText('GM: Gravel Monk HP 11 → 4/12.');
   await page.getByRole('button', { name: 'stun on Gravel Monk' }).click();
-  await expect(page.locator('#game-log')).toContainText('Gravel Monk gains stun');
+  await page.getByRole('button', { name: 'Commit changes' }).click();
+  await expect(page.locator('#game-log')).toContainText(/GM commit, 2 changes/);
   await page.reload();
   await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready');
-  await expect(page.locator('#game-log li')).toHaveCount(3);
+  await expect(page.locator('#game-log li')).toHaveCount(2);
   expect((await viewOf(page))!.figures.find(f => f.id === 'monk')!.hp).toBe(4);
   await page.locator('[data-drawer="history-panel"]').click();
   await page.getByRole('button', { name: 'Restore revision 0' }).click();
@@ -58,7 +58,8 @@ test('previews confirm through the journal: push into trap, save as a fixture', 
   await expect(preview).toContainText('Push 2 on Gravel Hound 1');
   const option = preview.locator('button', { hasText: 'trap' }).first();
   await option.click();
-  await expect(page.locator('#game-log')).toContainText(/pushed 2 hexes.*Trap sprung/);
+  await page.getByRole('button', { name: 'Commit changes' }).click();
+  await expect(page.locator('#game-log')).toContainText(/GM commit, 1 change/);
   const hound = (await viewOf(page))!.figures.find(f => f.id === 'hound-1')!;
   expect(hound.hp).toBe(2);
   await page.getByText('Save as fixture').click();
