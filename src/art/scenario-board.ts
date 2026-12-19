@@ -218,10 +218,12 @@ export function standFigure(hex: Hex, plate: T.Material, recipe: Parameters<type
 }
 
 /** Points the camera at the board and fits the moon's shadow to it. */
-export function frameBoard(group: T.Object3D, camera: T.PerspectiveCamera, target: T.Vector3, moon: T.DirectionalLight) {
+export function frameBoard(group: T.Object3D, camera: T.PerspectiveCamera, target: T.Vector3, moon: T.DirectionalLight, focus?: T.Box3) {
   const box = new T.Box3().setFromObject(group);
-  const center = box.getCenter(new T.Vector3());
-  const radius = Math.max(7, box.getSize(new T.Vector3()).length() / 2.1);
+  // `focus` (the floor already revealed) decides where the camera looks and how far back; the shadow covers the whole board.
+  const look = focus && !focus.isEmpty() ? focus : box;
+  const center = look.getCenter(new T.Vector3());
+  const radius = Math.max(7, look.getSize(new T.Vector3()).length() / 2.1);
   target.copy(center);
   const half = box.getSize(new T.Vector3()).length() / 2 + 2;
   Object.assign(moon.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 80 });

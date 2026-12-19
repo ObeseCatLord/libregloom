@@ -7,6 +7,7 @@ import { hostTable, joinTable, playKey, roomOf, seatInvite, tableCode, useTransp
 import { createRules, type Action, type Journal } from '../play/rules';
 import { buildJournal, journalOf, NET_MODES, splitLeadIn, type BenchSession, type BenchState, type BenchUi, type NetMode } from './state';
 import { benchState } from './states';
+import { hasImport, importedTable, privateStates } from './private';
 import { FAKE_HOST_ID, fakeNet, type FakeNet } from './fake-net';
 import { loadBenchState } from './store';
 import { openCampState, type CampBoot, type CampGuestBoot } from './camp';
@@ -31,7 +32,7 @@ export interface OpenBench {
 
 /** A state by id: bundled, or saved in this browser (local/<id> or the bare id). */
 export function findBenchState(id: string): BenchState | null {
-  return benchState(id) ?? loadBenchState(id.replace(/^local\//, ''));
+  return benchState(id) ?? privateStates.find(s => s.id === id) ?? loadBenchState(id.replace(/^local\//, ''));
 }
 
 /** Stores a journal as a table saved in this browser and returns its code. */
@@ -64,12 +65,20 @@ export async function openBench(id: string): Promise<OpenBench> {
   const closers: (() => void)[] = [() => net.close()];
   const done = (boot: BenchBoot, lead: Action[] = []): OpenBench => ({ state, net, boot, ui: state.ui ?? {}, lead, close: () => { for (const t of timers) clearTimeout(t); for (const c of closers) c(); } });
 
+  if (state.kind === 'table' && 'import' in state.source) {
+    // Built from the import this machine serves; with none, the lobby says so.
+    const journal = await importedTable(state.source.import, state.seed);
+    if (!journal) return done({ kind: 'lobby', fault: 'import' });
+    const { journal: head, lead } = splitLeadIn(journal, state.leadIn);
+    return done({ kind: 'host', code: storeTable(head) }, lead);
+  }
   if (state.kind === 'table') {
     const { journal, lead } = splitLeadIn(journalOf(state), state.leadIn);
     return done({ kind: 'host', code: storeTable(journal) }, lead);
   }
 
   for (const e of state.net.script ?? []) timers.push(setTimeout(() => net.setMode(e.mode), e.at));
+  if (state.scenario === 'camp' && state.camp?.newCampaign && !await hasImport(state.camp.newCampaign)) return done({ kind: 'lobby', fault: 'import' });
   if (state.scenario === 'camp') return done(await openCampState(state.camp!, timers, closers));
   const journal = journalFor(state);
   switch (state.scenario) {

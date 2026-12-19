@@ -3,8 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildRules, fetchImport, type CampaignRules } from '../../src/campaign/data';
-import { step, type CampaignAction, type CampaignState, type Revision } from '../../src/campaign/state';
-import { newCampaignKind, newCampaignState, recruitDefaults } from '../../src/camp/new-campaign';
+import { newCampaignKind, recruitParty, type Recruit } from '../../src/camp/new-campaign';
 import { importedJournal, seatMembers } from '../../src/camp/table';
 import { loadContent, type Content } from '../../src/play/content';
 import { createRules, type Action, type PlayState, type Rules } from '../../src/play/rules';
@@ -19,21 +18,16 @@ export async function importRules(dir: string): Promise<CampaignRules> {
   try { return buildRules(await fetchImport('/private/import/')); } finally { globalThis.fetch = real; }
 }
 
-export interface Recruit { name: string; classId: string }
+export type { Recruit };
 
 /** A new campaign of the edition with these characters recruited the way the camp does it. */
-export function recruited(rules: CampaignRules, edition: string, who: Recruit[]): { state: CampaignState; history: Revision[] } {
+export function recruited(rules: CampaignRules, edition: string, who: Recruit[]) {
   const kind = newCampaignKind(edition);
   if (!kind) throw Error(`${edition} has no new-campaign start.`);
-  let history: Revision[] = [{ state: newCampaignState(rules, kind), event: 'start', parent: null }];
-  who.forEach((r, i) => {
-    const action = recruitDefaults(history.at(-1)!.state, rules, { type: 'recruit', name: r.name, classId: r.classId, gold: 0, player: `P${i + 1}` } as CampaignAction, kind);
-    history = [...history, step(history, { id: `r${i}`, seat: i, revision: history.length - 1, action }, rules)];
-  });
-  return { state: history.at(-1)!.state, history };
+  return recruitParty(rules, kind, who);
 }
 
-export interface CampaignTable { content: Content; rules: Rules; history: PlayState[]; state: CampaignState; act(action: Action, seat?: number): PlayState; now(): PlayState }
+export interface CampaignTable { content: Content; rules: Rules; history: PlayState[]; state: import('../../src/campaign/state').CampaignState; act(action: Action, seat?: number): PlayState; now(): PlayState }
 
 /** A table on `scenario` with the recruits seated (hero i is who[i]); monsters run on their own and characters a step at a time. */
 export async function openCampaignTable(dir: string, edition: string, scenario: string, who: Recruit[], seed = 1, rules?: CampaignRules): Promise<CampaignTable> {

@@ -20,7 +20,7 @@ export interface CampGuestBoot { kind: 'camp-guest'; invite: string }
 export async function openCampState(plan: CampPlan, timers: ReturnType<typeof setTimeout>[], closers: (() => void)[]): Promise<CampBoot | CampGuestBoot> {
   const code = tableCode(true);
   const room = roomOf(code);
-  const save: CampSave = { version: 1, base: { ...newSession(HOST_NAME), last: plan.last ?? null }, commands: [], meta: { bundled: true, edition: 'digital' } };
+  const save: CampSave = { version: 1, base: { ...newSession(HOST_NAME), last: plan.last ?? null }, commands: [], meta: plan.newCampaign ? { edition: plan.newCampaign, newCampaign: true } : { bundled: true, edition: 'digital' } };
   localStorage.setItem(campKey(room), JSON.stringify(save));
   localStorage.removeItem(partyKey(room));
   const guestOnScreen = plan.view === 'guest';

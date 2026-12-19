@@ -369,7 +369,12 @@ export class PlayScene {
         if (this.top) this.setTopView(true);
       }));
       this.pickables = [...picks, ...this.pickables.filter(p => p.kind === 'figure')];
-      if (!this.framed) { frameBoard(this.board, this.camera, this.orbit.target, this.moon); this.orbit.update(); this.framed = true; }
+      if (!this.framed) {
+        // Look at the rooms already open, not at the whole board with its rooms still in the dark.
+        const focus = new T.Box3();
+        for (const h of view.board.rooms.filter(r => r.revealed).flatMap(r => r.tiles)) { const { x, z } = hexToWorld(h); focus.expandByPoint(new T.Vector3(x, 0, z)); }
+        focus.expandByScalar(3);
+        frameBoard(this.board, this.camera, this.orbit.target, this.moon, focus); this.orbit.update(); this.framed = true; }
     }
     loads.push(...this.placeFigures(view.figures, marks.target ?? marks.actor, reveal ? this.revealMs * .7 : 0));
     this.mark(this.actor, view.figures.find(f => f.id === marks.actor && f.id !== marks.active));

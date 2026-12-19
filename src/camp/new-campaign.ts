@@ -3,7 +3,7 @@
 // No DOM, no private data: the classes, cards and scenarios come from the edition's import.
 import type { CampaignRules } from '../campaign/data';
 import { startingGold, tracksClasses } from '../campaign/progress';
-import type { CampaignAction, CampaignState } from '../campaign/state';
+import { step, type CampaignAction, type CampaignState, type Revision } from '../campaign/state';
 import type { RecordScenario } from './result';
 
 export interface NewCampaignKind {
@@ -48,4 +48,16 @@ export function withUnlocks(record: RecordScenario, rules: CampaignRules): Recor
   if (!record.success) return record;
   const unlocks = (rules.progress?.scenarioRewards.get(record.scenario)?.unlocks ?? []).filter(id => rules.scenarioTitle(id));
   return unlocks.length ? { ...record, unlock: [...new Set([...record.unlock, ...unlocks])] } : record;
+}
+
+export interface Recruit { name: string; classId: string }
+
+/** A new campaign of the edition with these characters recruited the way the camp does it. */
+export function recruitParty(rules: CampaignRules, kind: NewCampaignKind, who: Recruit[]): { state: CampaignState; history: Revision[] } {
+  let history: Revision[] = [{ state: newCampaignState(rules, kind), event: 'start', parent: null }];
+  who.forEach((r, i) => {
+    const action = recruitDefaults(history.at(-1)!.state, rules, { type: 'recruit', name: r.name, classId: r.classId, gold: 0, player: `P${i + 1}` } as CampaignAction, kind);
+    history = [...history, step(history, { id: `r${i}`, seat: i, revision: history.length - 1, action }, rules)];
+  });
+  return { state: history.at(-1)!.state, history };
 }

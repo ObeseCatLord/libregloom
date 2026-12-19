@@ -21,7 +21,7 @@ async function newCampaign(page: Page, heroes: { name: string; cls: string }[]) 
   await page.waitForFunction(() => Boolean((window as unknown as CampWindow).campHost));
   for (const h of heroes) {
     await page.getByTestId('new-character').click();
-    const dlg = page.locator('dialog.new-char');
+    const dlg = page.locator('dialog.new-char[open]');
     await dlg.getByLabel('Class').selectOption({ label: h.cls });
     await dlg.getByLabel('Name').fill(h.name);
     await dlg.getByRole('button', { name: 'Create' }).click();
@@ -44,9 +44,10 @@ test('a new campaign starts empty with scenario 1 open; characters get level 1, 
   const classes = await page.locator('dialog.new-char select option').allTextContents();
   expect(classes.sort()).toEqual(['Bruiser', 'Cragheart', 'Mindthief', 'Silent Knife', 'Spellweaver', 'Tinkerer']);
   await page.keyboard.press('Escape');
+  await expect(page.locator('dialog.new-char[open]')).toHaveCount(0);
   for (const [i, h] of [['Brin', 'Bruiser'], ['Tessa', 'Spellweaver'], ['Pike', 'Silent Knife']].entries()) {
     await page.getByTestId('new-character').click();
-    const dlg = page.locator('dialog.new-char');
+    const dlg = page.locator('dialog.new-char[open]');
     await dlg.getByLabel('Class').selectOption({ label: h[1] });
     await dlg.getByLabel('Name').fill(h[0]);
     await dlg.getByRole('button', { name: 'Create' }).click();
@@ -80,11 +81,11 @@ test('scenario 1 plays on its authored map for three characters: start, then aft
   await shot(page, 'scenario1-start-3p');
   // Open door 1 (a ruling from the host): the next room and its monsters appear.
   const door = await page.evaluate(() => {
-    const v = (window as unknown as { playView(): { props?: { id: string; kind: string; open?: boolean }[] } }).playView();
-    return v.props?.find(p => p.kind === 'door' && !p.open)?.id ?? null;
+    const v = (window as unknown as { playView(): { board: { props: { kind: string; open?: boolean; hex: { q: number; r: number } }[] } } }).playView();
+    return v.board.props.find(p => p.kind === 'door' && !p.open)?.hex ?? null;
   });
   expect(door).not.toBeNull();
-  await page.evaluate(d => (window as unknown as { playSubmit(a: unknown): void }).playSubmit({ type: 'door', prop: d, reason: 'screenshot' }), door);
+  await page.evaluate(hex => (window as unknown as { playSubmit(a: unknown): void }).playSubmit({ type: 'gm', edit: { kind: 'door', hex, open: true }, reason: 'screenshot' }), door);
   await page.waitForTimeout(1500);
   await shot(page, 'scenario1-after-door-3p');
   expect(errors).toEqual([]);
@@ -114,4 +115,40 @@ test('scenario 2 opens on its authored map', async ({ page }) => {
   await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 60_000 });
   await page.waitForTimeout(1500);
   await shot(page, 'scenario2-start-3p');
+});
+
+// ---- the bench states over the private import ---------------------------------------------------------------------
+const privateTables = ['gh2e-1-two', 'gh2e-1-three', 'gh2e-1-four', 'gh2e-2-three'];
+for (const id of privateTables) {
+  test(`bench state ${id} opens the table over the import`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+    await page.goto(`/play.html#bench=${id}`);
+    await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 60_000 });
+    await expect(page.locator('#bench-toggle')).toBeVisible();
+    const v = await page.evaluate(() => (window as unknown as { playView(): { heroes: unknown[]; title: string } }).playView());
+    expect(v.heroes).toHaveLength(Number(/-(two|three|four)$/.exec(id)![1] === 'two' ? 2 : /three$/.test(id) ? 3 : 4));
+    await page.waitForTimeout(1200);
+    await shot(page, `bench-${id}`);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('the new-campaign bench state opens an empty camp over the import', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/play.html#bench=gh2e-new-campaign');
+  await expect(page.getByTestId('camp')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.camp .char-card:not(.new)')).toHaveCount(0);
+  await expect(page.getByRole('option', { name: /Bandit Camp/ })).toBeVisible();
+  await shot(page, 'bench-gh2e-new-campaign');
+});
+
+test('without the import a private bench state says so and does not crash', async ({ page }) => {
+  await page.route('**/private/gh2e/manifest.json', route => route.fulfill({ status: 404, body: '' }));
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/play.html#bench=gh2e-1-three');
+  await expect(page.locator('#flow-end')).toContainText('No private import', { timeout: 20_000 });
+  await page.goto('/play.html#bench=gh2e-new-campaign');
+  await expect(page.locator('#flow-end')).toContainText('No private import', { timeout: 20_000 });
+  expect(errors).toEqual([]);
 });
