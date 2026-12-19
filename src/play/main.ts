@@ -35,7 +35,7 @@ import { paintDecision, type Decision, type DecisionButton } from './decision';
 import { undoTarget } from './gm-batch';
 import { drawPicker, setDrawVariant, type DrawOption } from './draw-picker';
 import { attachStage, HAND_EDITS, overlayPending, pauseGate, paused, stageEdit, staged, type PendingBatch } from './gm-stage';
-import { drawKey, drawToPop, isRestoreView, moveHints, type StepPlan } from './animate';
+import { drawKey, isRestoreView, moveHints, type StepPlan } from './animate';
 import { createReplay, type ReplayState, type ReplayStep } from './replay';
 import { roundSteps, undoneBy } from './replay-span';
 import { confirmReset, guardInput, paintBar } from './replay-ui';
@@ -913,7 +913,7 @@ let drawTextSeen: string | undefined;
 /** Names of the figures seen so far: the target of an attack may be gone from the view by the time its draw is shown. */
 const seenNames = new Map<string, string>();
 function popDraw(v: PlayView) {
-  const d = drawToPop(v);
+  const d = v.lastDraw;
   for (const f of v.figures) seenNames.set(f.id, f.label);
   const last = v.log.at(-1);
   // A GM commit holds the draw the host staged: it plays when it is new, though the log's last line is the commit's.

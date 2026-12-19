@@ -175,6 +175,8 @@ test('art that never arrives falls back to the plain board after a while, and re
 type V = PlayView;
 const view = (page: Page) => page.evaluate(() => (window as unknown as W).playView());
 const act = async (page: Page, action: unknown) => {
+  // A bare move is refused outside GM mode (moves come from a card or a GM ruling), so the spec's placements are one-edit GM commits.
+  if ((action as { type?: string }).type === 'move') action = { type: 'gm-commit', actions: [action], summary: ['art spec move'] };
   const before = (await view(page)).revision;
   await page.evaluate(a => (window as unknown as W).playSubmit(a), action);
   await expect.poll(async () => (await view(page)).revision, { timeout: 20_000 }).toBeGreaterThan(before);

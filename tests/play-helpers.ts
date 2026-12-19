@@ -35,7 +35,11 @@ export async function joinRoom(page: Page, url: string, name: string) {
   return page.url();
 }
 
+/** GM mode belongs to the host, so a seat that plays a GM move acts through the host page of the table opened last. */
+let hostPage: Page | null = null;
+const hostFor = (page: Page) => hostPage ?? page;
 export async function openTable(context: BrowserContext, page: Page, scenario: string) {
+  hostPage = page;
   await page.goto(`/play.html?scenario=${scenario}&monsters=off&heroes=off`);
   await expect(page.getByRole('button', { name: 'Host this scenario' })).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/lobby-${scenario}.png` });
@@ -74,19 +78,26 @@ export async function step(page: Page, control: ReturnType<Page['getByRole']>) {
 
 /** Placing a figure on any hex is a GM move now: switch GM mode on first. */
 export async function gm(page: Page) {
+  page = hostFor(page);
   const toggle = page.locator('#gm-toggle');
   if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
 }
 /** GM edits wait for Commit; play on after committing them. */
 export async function commitGm(page: Page) {
+  page = hostFor(page);
   const commit = page.getByRole('button', { name: 'Commit changes' });
   // Only the host stages GM edits; a guest's edit goes straight to the journal.
   if (!(await commit.isVisible())) return;
   await commit.click();
   await expect(commit).toBeHidden();
+  // GM mode pauses everyone else's play, so leave it once the ruling is in.
+  const toggle = page.locator('#gm-toggle');
+  if ((await toggle.getAttribute('aria-pressed')) === 'true') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 }
 /** A GM moves a piece by dragging it: press on the figure's hex, carry it to the hex, let go. (A click never moves a piece.) */
 export async function dragFigure(page: Page, from: Hex, to: Hex) {
+  page = hostFor(page);
   const at = (hex: Hex) => page.evaluate(h => (window as unknown as { playScene: { screenOf(h: Hex): { x: number; y: number } } }).playScene.screenOf(h), hex);
   const [a, b] = [await at(from), await at(to)];
   await page.mouse.move(a.x, a.y);
