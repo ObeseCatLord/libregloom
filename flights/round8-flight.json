@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "round8-flight",
   "title": "The round eight flight",
-  "intro": "Moments from round eight, one lane at a time: the GM mode batch and draw pickers, then replay. Each entry opens at the right moment.",
+  "intro": "Moments from round eight, one lane at a time: GM mode, moving and targeting, then replay. Each entry opens at the right moment.",
   "entries": [
     {
       "state": "gm-staged-batch",
@@ -23,6 +23,26 @@
     {
       "state": "gm-draw-rest",
       "question": "A short rest in GM mode lets the host name the lost card. Is the picker findable and is it obvious that leaving it alone means random?"
+    },
+    {
+      "state": "move-draw-path",
+      "question": "Drag the Ropewright along a path of your own (go the long way round the hex beside you, then try dragging all the way back to where it started). Do the ghost and the line follow the pointer, is the points count beside the pointer and in the bar easy to read, and does dragging back over a hex take a step off the path? Try dragging onto the hound or past the four points: is the refusal clear? Confirm commits it. Did the cards fading away while you drag help, or would you rather they stayed?"
+    },
+    {
+      "state": "attack-targets",
+      "question": "Bolt can pick two targets. Can you tell at a glance which hounds you may pick (the breathing ring) from the ones you have picked (solid, numbered in the order you clicked)? Does the bar naming who is selected help? Click one again to put it back."
+    },
+    {
+      "state": "initiative-cards",
+      "question": "Point at each portrait in the initiative bar: do the figures it stands for light up on the board, and does the card that pops up (a monster group's ability card, a hero's two) tell you what you wanted to know? Click a portrait: does the camera land on the figure and select it?"
+    },
+    {
+      "state": "turn-cards-panel-hero",
+      "question": "The figure panel for a character now shows the two chosen cards as cards, in the place a monster group's card goes. Are they big enough to read at this size, or should the panel be wider?"
+    },
+    {
+      "state": "turn-cards-panel-monster",
+      "question": "A hound selected: its group's ability card in the same place and the same size as a hero's cards. Does it read the same way, and is anything lost compared with the old, narrower monster card?"
     },
     {
       "state": "replay-attack-draws",

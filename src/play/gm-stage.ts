@@ -52,7 +52,7 @@ function restage(list: Action[]): boolean {
   if (!table) return false;
   const history = [...table.history];
   try {
-    for (const action of list) history.push(table.rules.apply(history, { id: `gm${history.length}`, revision: history.length - 1, seat: 0, action }));
+    for (const action of list) history.push(table.rules.apply(history, { id: `gm${history.length}`, revision: history.length - 1, seat: 0, action }, true));
   } catch (error) { env!.refused(`GM edit refused: ${(error as Error).message}`); return false; }
   actions = list; states = history; base = table.history.length - 1;
   if (!list.length) { states = []; }

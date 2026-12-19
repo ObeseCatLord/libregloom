@@ -12,7 +12,7 @@ import { cardFace, monsterCardDeltas, monsterCardLines, monsterStats, statLine, 
 import { evalExpr, evalFormula, FH_LOOT_CARDS, type HalfEffect, type ImportedObjective, type RuleIdentifier, type ScenarioRule } from '../import/ghs';
 import { readHalf, describeAct, noBonus, type Bonus, type Command as HeroCommand, type HeroAct } from '../engine/hero-read';
 import { heldRules, covers, applyBonus, applyDouble, guards, describeRule, ruleKey, type Held } from '../engine/bonus';
-import { areaLegal, areaTargets, bonusText, choiceFor, commandSub, commandTargets, isAuto, isPositive, payable, placeArea, stepLines, summonDef, type Choice, type HeroTurn } from '../engine/hero-turn';
+import { areaLegal, areaTargets, bonusText, choiceFor, commandSub, commandTargets, drawnRoute, isAuto, isPositive, payable, placeArea, stepLines, summonDef, type Choice, type HeroTurn } from '../engine/hero-turn';
 import { boardOf } from '../engine/geometry';
 import { replayFrom } from './replay-span';
 import type { BlastAct, TileAct } from '../engine/text-rules';
@@ -153,7 +153,7 @@ export interface Command { id: string; revision: number; seat: number; action: A
 /** One pick in a character's turn (see src/engine/hero-turn.ts). */
 export type HeroStep =
   | { kind: 'pay'; option: number; element?: Element }
-  | { kind: 'move'; hex: Hex; /** Choose not to spring the traps the move crosses (only where the card allows). */ spare?: boolean }
+  | { kind: 'move'; hex: Hex; /** The path the player drew, hex by hex from the figure's own hex to `hex`: the move walks exactly this (it may cross itself or come back to the start). Without it the table picks the cheapest way. */ route?: Hex[]; /** Choose not to spring the traps the move crosses (only where the card allows). */ spare?: boolean }
   | { kind: 'attack'; targets?: string[]; anchor?: Hex; orient?: number; /** Move the character's token from its card to the target for the card's extra attack (ranged attacks on one target). */ favorite?: boolean; /** With several targets: which one takes the token and its bonus (rulebook p. 23: each target is its own attack). */ favoriteAt?: string }
   | { kind: 'targets'; targets: string[] }
   | { kind: 'force'; hex: Hex }
@@ -2043,11 +2043,14 @@ export function createRules(content: Content) {
       case 'move': {
         need(a?.kind === 'move' && !ht!.forces.length, 'There is no move to make now.');
         const c = choiceFor(content, s, ht!) as Extract<Choice, { kind: 'move' }>;
-        const opt = c.hexes.find(x => hexKey(x.hex) === hexKey(step.hex));
+        const drawn = step.route ? drawnRoute(content, s, root!, step.route) : null;
+        if (drawn) need(drawn.ok, drawn.ok ? '' : drawn.reason);
+        const opt = drawn?.ok ? drawn.opt : c.hexes.find(x => hexKey(x.hex) === hexKey(step.hex));
         need(opt, 'That hex is out of reach.');
+        need(hexKey(opt!.hex) === hexKey(step.hex), 'The route ends on a different hex than the move.');
         const trap = (h: Hex) => s.props.some(p => !p.gone && p.kind === 'trap' && hexKey(p.hex) === hexKey(h));
         need(!step.spare || (a as Extract<HeroAct, { kind: 'move' }>).spare, 'This move cannot avoid traps.');
-        const springs = step.spare || c.mode === 'fly' ? [] : c.mode === 'walk' ? opt!.path.slice(1).filter(trap) : trap(opt!.hex) ? [opt!.hex] : [];
+        const springs = step.spare || c.mode === 'fly' ? [] : drawn?.ok ? drawn.springs : c.mode === 'walk' ? opt!.path.slice(1).filter(trap) : trap(opt!.hex) ? [opt!.hex] : [];
         const door = s.props.find(p => p.kind === 'door' && !p.open && hexKey(p.hex) === hexKey(step.hex));
         run({ type: 'move', figure: ht!.hero, hex: opt!.hex, route: opt!.path, springs });
         if (!live(cur)) break;
@@ -2444,7 +2447,7 @@ export function createRules(content: Content) {
         const door = s.props.find(p => p.kind === 'door' && hexKey(p.hex) === key);
         need(rooms.some(r => shown(s, r)) || door, 'That room is not revealed.');
         need(!blocking(s, action.hex), 'An obstacle fills that hex.');
-        need(!occupant(s, action.hex), 'Another figure is there.');
+        need(!occupant(s, action.hex) || occupant(s, action.hex)!.id === f!.id, 'Another figure is there.');
         const offRules = action.forced ? forcedProblem(s, f!, action) : null;
         need(!offRules || action.reason, `${offRules} Give a reason to rule it anyway.`);
         need(!action.route || (action.route.length >= 2 && hexKey(action.route[0]) === hexKey(f!.hex) && hexKey(action.route.at(-1)!) === key), 'The route must run from the figure to the destination.');
@@ -2787,10 +2790,16 @@ export function createRules(content: Content) {
     }
   }
 
-  function apply(history: readonly PlayState[], command: Command): PlayState {
+  /** `viaGm`: the host's GM edit (staged in the page, or carried in a gm-commit): the only way a character moves outside its card's move. */
+  function apply(history: readonly PlayState[], command: Command, viaGm = false): PlayState {
     const revision = history.length - 1;
     const state = history[revision];
     const { action, seat } = command;
+    // With characters played a card action at a time, a figure of the party moves by its card's move (a hero step, which spends the points) or by a GM edit: a bare move would walk it any distance, any number of times.
+    if (action.type === 'move' && !action.forced && !viaGm && state.heroMode === 'auto') {
+      const mover = state.figures.find(f => f.id === action.figure);
+      if (mover && (mover.kind === 'hero' || mover.kind === 'summon')) throw Error('Move with the card: play its move and draw the path, or use GM mode to place a figure by hand.');
+    }
     // A camp seats up to four people whatever the number of characters (`players` scales the scenario), so seats go past it.
     if (!Number.isInteger(seat) || seat < 0 || seat >= Math.max(state.players, MAX_SEATS)) throw Error('Unknown seat.');
     if (action.type === 'rollback') {
@@ -2821,7 +2830,7 @@ export function createRules(content: Content) {
       const scratch = [...history];
       for (const edit of action.actions) {
         if (!edit || typeof edit !== 'object' || ['rollback', 'propose', 'gm-batch', 'gm-commit'].includes(edit.type)) throw Error('That cannot be part of a GM commit.');
-        scratch.push(apply(scratch, { id: command.id, revision: scratch.length - 1, seat, action: edit }));
+        scratch.push(apply(scratch, { id: command.id, revision: scratch.length - 1, seat, action: edit }, true));
       }
       const note = action.note?.trim();
       return { ...scratch[scratch.length - 1], parentRevision: revision, batchFrom: revision,

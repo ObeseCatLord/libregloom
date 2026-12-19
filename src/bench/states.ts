@@ -105,6 +105,24 @@ export const benchStates: BenchState[] = [
     source: { fixture: 'zoo/hero-areas' }, monsters: 'run', ui: { actor: 'rope' },
     steps: [solo, { choose: { rope: ['hero-burst', 'hero-cleave'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-burst', half: 'top' } }],
   }),
+  // ---- round 8: moving and reading the board ----------------------------------------------------------------------
+  table('move-draw-path', 'Your turn', 'Drawing a move', 'Stride\u2019s bottom is played: drag the Ropewright along the path you want (a loop back to where it started is fine), watch the points count down, then confirm.', {
+    source: { fixture: 'zoo/hero-moves' }, monsters: 'run', ui: { actor: 'rope' },
+    steps: [solo, { choose: { rope: ['hero-vault', 'hero-stride'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-stride', half: 'bottom' } }],
+  }),
+  table('attack-targets', 'Your turn', 'Picking attack targets', 'Bolt\u2019s top is played: the hounds you can pick wear a breathing ring; click two and they turn solid and numbered, and the bar names them in order.', {
+    source: { fixture: 'zoo/hero-attacks' }, monsters: 'run', ui: { actor: 'rope' },
+    steps: [solo, { choose: { rope: ['hero-bolt', 'hero-jab'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-bolt', half: 'top' } }],
+  }),
+  table('initiative-cards', 'Monsters', 'The initiative bar and its cards', 'Point at a portrait: its figures ring on the board and its card (a monster\u2019s ability card, or a hero\u2019s two) opens under it. Click one to centre and select it.', {
+    source: { fixture: 'zoo/monster-round' }, monsters: 'run', steps: [solo, { choose: 'first' }],
+  }),
+  table('turn-cards-panel-hero', 'Your turn', 'A hero\u2019s turn cards in the figure panel', 'The Ropewright is selected: the two chosen cards sit in the figure panel, the same layout a monster group\u2019s card uses.', {
+    source: { fixture: 'zoo/monster-round' }, monsters: 'run', ui: { inspect: 'rope' }, steps: [solo, { choose: 'first' }],
+  }),
+  table('turn-cards-panel-monster', 'Monsters', 'A monster group\u2019s card in the figure panel', 'A hound is selected: its group\u2019s ability card sits where a hero\u2019s two cards go.', {
+    source: { fixture: 'zoo/monster-round' }, monsters: 'run', ui: { inspect: 'hound-1' }, steps: [solo, { choose: 'first' }],
+  }),
   // ---- round 4 ---------------------------------------------------------------------------------------------------
   table('condition-tooltips', 'Your turn', 'Conditions on figures and cards', 'Poison and wound on the Ropewright, stun and muddle on a hound: hover a chip, a card icon or an element for what it does.', {
     source: { fixture: 'zoo/push-into-trap' }, monsters: 'run', ui: { actor: 'rope', inspect: 'rope' },

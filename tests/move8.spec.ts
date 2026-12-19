@@ -1,0 +1,230 @@
+// Round 8, moving and reading the board: a move is drawn by dragging the figure (a click never moves a piece), attack targets show
+// who is selectable and who is selected, the initiative bar shows and selects what it stands for, and a monster's and a hero's turn
+// cards share one layout in the figure panel. The rules of a drawn path are checked headlessly in tests/engine/draw-path.test.ts.
+// LIBREGLOOM_SHOTS=<dir> saves 1440x900 screenshots.
+import { expect, test, type Page } from '@playwright/test';
+import { zooDeck, bundledFixture } from '../src/content/zoo';
+import type { Action, PlayView } from '../src/play/rules';
+import { hexKey, type Hex } from '../src/hex';
+
+const shots = process.env.LIBREGLOOM_SHOTS;
+const viewOf = (page: Page) => page.evaluate(() => (window as unknown as { playView(): PlayView | null }).playView());
+const submit = (page: Page, action: Action) => page.evaluate(a => (window as unknown as { playSubmit(a: unknown): void }).playSubmit(a), action);
+const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
+const draft = (page: Page) => page.evaluate(() => (window as unknown as { playDraw(): { route: Hex[]; why?: string; live?: boolean } | null }).playDraw());
+const screenOf = (page: Page, hex: Hex) => page.evaluate(h => (window as unknown as { playScene: { screenOf(h: Hex): { x: number; y: number } } }).playScene.screenOf(h), hex);
+async function open(page: Page, name: string, query = '') {
+  await page.goto(`/play.html?fixture=${name}&host=1&monsterDelay=0${query}`);
+  await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 30_000 });
+  // A zoo fixture opens in GM mode, where any piece drags anywhere; the plain rules are what these tests are about.
+  const gm = page.locator('#gm-toggle');
+  if ((await gm.getAttribute('aria-pressed')) === 'true') await gm.click();
+}
+async function toRope(page: Page, name: string, keys: [string, string]) {
+  const fixture = bundledFixture(name)!;
+  const cardOf = (key: string) => [...zooDeck, ...(fixture.cards ?? [])].filter((c, i, all) => all.findIndex(x => x.id === c.id) === i).findIndex(c => c.id === key) + 1;
+  for (const hero of fixture.figures.filter(f => f.kind === 'hero')) {
+    const hand = fixture.hands![hero.id]!.hand!;
+    const cards = (hero.id === 'rope' ? keys : hand.slice(0, 2)).map(cardOf) as [number, number];
+    await submit(page, { type: 'plan', plan: { cards, lead: cards[0] }, hero: hero.id });
+  }
+  for (let guard = 0; guard < 8; guard++) {
+    const v = (await viewOf(page))!;
+    if (v.current?.kind === 'hero' && v.current.id === 'rope') return;
+    await submit(page, { type: 'end-turn' });
+    await page.waitForFunction(n => (window as unknown as { playView(): PlayView }).playView().revision > n, v.revision);
+  }
+}
+/** Presses on a figure and drags through the hexes, in order, with the pointer held; releases on the last (or leaves the button down when `hold`). */
+async function drag(page: Page, from: Hex, through: Hex[], hold = false) {
+  const start = await screenOf(page, from);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  for (const h of through) { const at = await screenOf(page, h); await page.mouse.move(at.x, at.y, { steps: 4 }); }
+  if (!hold) await page.mouse.up();
+}
+const RING = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]].map(([q, r]) => ({ q, r }));
+const around = (c: Hex, i: number): Hex => ({ q: c.q + RING[((i % 6) + 6) % 6].q, r: c.r + RING[((i % 6) + 6) % 6].r });
+type Move = Extract<NonNullable<NonNullable<PlayView['hero']>['choice']>, { kind: 'move' }>;
+/** Three neighbours in a row around the figure that cost one point each, in ring order (each touches the next, the last also touches the figure). */
+function ringOfThree(v: PlayView, me: Hex): Hex[] {
+  const c = v.hero!.choice as Move;
+  const cheap = new Set(c.hexes.filter(o => o.cost === 1).map(o => hexKey(o.hex)));
+  for (let i = 0; i < 6; i++) { const r = [around(me, i), around(me, i + 1), around(me, i + 2)]; if (r.every(h => cheap.has(hexKey(h)))) return r; }
+  throw Error('no free ring of three beside the figure');
+}
+async function strideTurn(page: Page) {
+  await open(page, 'zoo/hero-moves');
+  await toRope(page, 'zoo/hero-moves', ['hero-stride', 'hero-vault']);
+  await page.getByRole('button', { name: 'Use bottom of Stride' }).click();
+  await expect(page.locator('.hero-step')).toBeVisible();
+  return (await viewOf(page))!;
+}
+
+test('a move is drawn by dragging: the detour is the path played, the budget is shown, and confirm commits it', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const v0 = await strideTurn(page);
+  const me = v0.figures.find(f => f.id === 'rope')!.hex;
+  const route = ringOfThree(v0, me);
+  await expect(page.locator('#decision')).toContainText('drag your figure');
+  await drag(page, me, route);
+  // Staged, not played: the figure has not moved, the ghost and the line show, and the bar says what the path costs.
+  const d = (await draft(page))!;
+  expect(d.route.map(hexKey)).toEqual([me, ...route].map(hexKey));
+  expect(d.live).toBe(false);
+  await expect(page.locator('#decision')).toContainText('3 hexes, 3 of 4 points, 1 left');
+  expect((await viewOf(page))!.revision).toBe(v0.revision);
+  expect((await viewOf(page))!.figures.find(f => f.id === 'rope')!.hex).toEqual(me);
+  expect(await page.evaluate(() => (window as unknown as { playScene: { markCount(): number } }).playScene.markCount())).toBeGreaterThan(2);
+  await shot(page, 'move8-drawn-detour');
+  await page.getByRole('button', { name: 'Confirm move', exact: true }).click();
+  await expect(page.locator('#game-log')).toContainText('Ropewright moves 3 hexes');
+  expect((await viewOf(page))!.figures.find(f => f.id === 'rope')!.hex).toEqual(route[2]);
+  expect(errors).toEqual([]);
+});
+
+test('a path may loop back to the figure\'s own hex', async ({ page }) => {
+  const v0 = await strideTurn(page);
+  const me = v0.figures.find(f => f.id === 'rope')!.hex;
+  const [a, b] = ringOfThree(v0, me);
+  await drag(page, me, [a, b, me]);
+  expect((await draft(page))!.route.map(hexKey)).toEqual([me, a, b, me].map(hexKey));
+  await expect(page.getByRole('button', { name: 'Confirm move', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Confirm move', exact: true }).click();
+  await expect(page.locator('#game-log')).toContainText('Ropewright moves 3 hexes');
+  expect((await viewOf(page))!.figures.find(f => f.id === 'rope')!.hex).toEqual(me);
+});
+
+test('an enemy hex is refused as it is drawn, with the reason; dragging back retraces a step', async ({ page }) => {
+  const v0 = await strideTurn(page);
+  const me = v0.figures.find(f => f.id === 'rope')!.hex;
+  const hound = v0.figures.find(f => f.id === 'hound-1')!.hex;
+  // Walk toward the hound along the engine's own path to a hex beside it, then onto the hound itself.
+  const c = v0.hero!.choice as Move;
+  const dist = (a: Hex, b: Hex) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs(a.q + a.r - b.q - b.r));
+  const beside = c.hexes.filter(o => dist(o.hex, hound) === 1).sort((x, y) => x.cost - y.cost)[0];
+  await drag(page, me, [...beside.path.slice(1), hound], true);
+  await expect(page.locator('#drag-note')).toContainText(/enemy/i);
+  expect((await draft(page))!.route.map(hexKey)).toEqual(beside.path.map(hexKey));
+  // Back onto the hex before the last one takes a step off the path.
+  const prev = beside.path.at(-2)!;
+  const at = await screenOf(page, prev);
+  await page.mouse.move(at.x, at.y, { steps: 4 });
+  expect((await draft(page))!.route.map(hexKey)).toEqual(beside.path.slice(0, -1).map(hexKey));
+  await shot(page, 'move8-refused-step');
+  await page.mouse.up();
+  // Over the budget is refused too: five steps cost five points.
+  await page.getByRole('button', { name: 'Clear path' }).click();
+  const far = [around(me, 0), around(me, 1), around(me, 2), around(me, 3), around(me, 4)];
+  await drag(page, me, far, true);
+  const d = (await draft(page))!;
+  expect(d.route.length).toBeLessThanOrEqual(5);
+  await page.mouse.up();
+});
+
+test('a click never moves a piece: it shows the shortest way and the figure stays until confirm', async ({ page }) => {
+  const v0 = await strideTurn(page);
+  const c = v0.hero!.choice as Move;
+  const dist = (a: Hex, b: Hex) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs(a.q + a.r - b.q - b.r));
+  const far = c.hexes.filter(o => o.cost >= 2).sort((a, b) => Math.min(...v0.figures.map(f => dist(b.hex, f.hex))) - Math.min(...v0.figures.map(f => dist(a.hex, f.hex))))[0];
+  const at = await screenOf(page, far.hex);
+  await page.mouse.click(at.x, at.y);
+  await page.mouse.click(at.x, at.y);
+  await expect(page.locator('#decision')).toContainText(`${far.path.length - 1} hex`);
+  expect((await viewOf(page))!.revision).toBe(v0.revision);
+  expect((await viewOf(page))!.figures.find(f => f.id === 'rope')!.hex).toEqual(v0.figures.find(f => f.id === 'rope')!.hex);
+  await page.keyboard.press('Escape');
+  expect(await draft(page)).toBeNull();
+  // The keyboard's way to the same move: click shows it, Enter confirms.
+  await page.mouse.click(at.x, at.y);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#game-log')).toContainText('Ropewright moves');
+});
+
+test('by hand: a table that resolves cards itself still moves by drawn path, and a click on a hex only explains', async ({ page }) => {
+  await open(page, 'zoo/hero-elements-hand');
+  await toRope(page, 'zoo/hero-elements-hand', ['hero-kindle', 'hero-gust']);
+  await submit(page, { type: 'use', card: 'basic', half: 'bottom' });
+  await expect(page.locator('#decision')).toContainText('drag your figure along the path');
+  const v0 = (await viewOf(page))!;
+  const me = v0.figures.find(f => f.id === 'rope')!.hex;
+  const free = RING.map((_, i) => around(me, i)).filter(h => v0.board.rooms.some(r => r.revealed && r.tiles.some(t => hexKey(t) === hexKey(h))) && !v0.figures.some(f => hexKey(f.hex) === hexKey(h)));
+  expect(free.length).toBeGreaterThan(1);
+  const at = await screenOf(page, free[0]);
+  await page.mouse.click(at.x, at.y);
+  expect((await viewOf(page))!.figures.find(f => f.id === 'rope')!.hex).toEqual(me);
+  await drag(page, me, [free[0]]);
+  await expect(page.locator('#decision')).toContainText('1 hex, 1 of 2 points');
+  await page.getByTestId('confirm-move').click();
+  await expect(page.locator('#game-log')).toContainText('moves 1 hex');
+  expect((await viewOf(page))!.figures.find(f => f.id === 'rope')!.hex).toEqual(free[0]);
+});
+
+test('attack targets: a pickable figure is ringed and breathing, a picked one is solid and numbered, and the bar names them in order', async ({ page }) => {
+  await open(page, 'zoo/hero-attacks');
+  await toRope(page, 'zoo/hero-attacks', ['hero-bolt', 'hero-jab']);
+  await page.getByRole('button', { name: 'Use top of Bolt' }).click();
+  const v0 = (await viewOf(page))!;
+  const c = v0.hero!.choice as Extract<NonNullable<NonNullable<PlayView['hero']>['choice']>, { kind: 'attack' }>;
+  expect(c.targets.length).toBeGreaterThanOrEqual(2);
+  const marks = () => page.evaluate(() => (window as unknown as { playScene: { targetMarks(): { selectable: number; picked: number } } }).playScene.targetMarks());
+  expect(await marks()).toEqual({ selectable: c.targets.length, picked: 0 });
+  await expect(page.locator('#decision')).toContainText('Selected: nobody yet');
+  await shot(page, 'move8-targets-selectable');
+  const [first, second] = c.targets;
+  for (const id of [second, first]) {
+    const f = v0.figures.find(x => x.id === id)!;
+    const at = await screenOf(page, f.hex);
+    await page.mouse.click(at.x, at.y);
+  }
+  const label = (id: string) => v0.figures.find(x => x.id === id)!.label;
+  await expect(page.locator('#decision')).toContainText(`Selected: 1. ${label(second)}, 2. ${label(first)}`);
+  expect(await marks()).toEqual({ selectable: c.targets.length - 2, picked: 2 });
+  await shot(page, 'move8-targets-selected');
+});
+
+test('the initiative bar: pointing shows the cards and rings the figures, a click centres and selects', async ({ page }) => {
+  await open(page, 'zoo/monster-round');
+  const hand = bundledFixture('zoo/monster-round')!.hands!.rope!.hand!;
+  await toRope(page, 'zoo/monster-round', [hand[0], hand[1]]);
+  const v = (await viewOf(page))!;
+  const monster = page.locator('#order li.monster').first();
+  void v;
+  await monster.hover();
+  await expect(page.locator('#order-pop')).toBeVisible();
+  await expect(page.locator('#order-pop .gcard')).toHaveCount(1);
+  expect(await page.evaluate(() => (window as unknown as { playScene: { emphasized(): number } }).playScene.emphasized())).toBe(v.figures.filter(f => f.kind === 'monster' && f.alive).length);
+  await shot(page, 'move8-order-monster');
+  const hero = page.locator('#order li.hero').first();
+  await hero.hover();
+  await expect(page.locator('#order-pop .gcard')).toHaveCount(2);
+  await shot(page, 'move8-order-hero');
+  await page.mouse.move(700, 600);
+  await expect(page.locator('#order-pop')).toBeHidden();
+  await monster.click();
+  await expect(page.locator('#inspect')).toBeVisible();
+  const f = (await viewOf(page))!.figures.find(x => x.kind === 'monster')!;
+  await expect(page.locator('#inspect')).toHaveAttribute('data-figure', f.id);
+});
+
+test('the figure panel: a monster and a hero show their turn cards in one layout', async ({ page }) => {
+  await open(page, 'zoo/monster-round');
+  const hand = bundledFixture('zoo/monster-round')!.hands!.rope!.hand!;
+  await toRope(page, 'zoo/monster-round', [hand[0], hand[1]]);
+  const box = async (who: string) => {
+    await page.locator(`#order li[data-order="${who}"]`).click();
+    const row = page.locator('#inspect .fp-cards');
+    await expect(row).toBeVisible();
+    return { cards: await row.locator('.gcard').count(), size: await row.locator('.gcard').first().boundingBox(), where: await row.boundingBox() };
+  };
+  const v = (await viewOf(page))!;
+  const mon = await box(v.monsterClasses[0].classId);
+  const hero = await box('rope');
+  expect(mon.cards).toBe(1); expect(hero.cards).toBe(2);
+  expect(Math.round(mon.size!.width)).toBe(Math.round(hero.size!.width));
+  expect(Math.round(mon.where!.x)).toBe(Math.round(hero.where!.x));
+  await shot(page, 'move8-panel-hero');
+  await page.locator(`#order li[data-order="${v.monsterClasses[0].classId}"]`).click();
+  await shot(page, 'move8-panel-monster');
+});

@@ -6,8 +6,8 @@ import type { PlayView } from './rules';
 /** A translucent copy of a figure standing where a proposed move would leave it (or a forced move would leave its target). */
 export type Ghost = { figure: string; hex: Hex };
 /** A path drawn over the board: hex centres in order; `arrow` ends it in an arrowhead (a push or pull). */
-export type PathLine = { path: Hex[]; arrow?: boolean; color?: string };
-export type PlanMarks = { route: Hex[]; destinations: Hex[]; targets: string[]; /** Hexes of an area being placed, and figures picked as targets. */ area?: Hex[]; ghost?: Ghost; line?: PathLine };
+export type PathLine = { path: Hex[]; arrow?: boolean; color?: string; /** A thicker line (a path the player is drawing). */ bold?: boolean };
+export type PlanMarks = { route: Hex[]; destinations: Hex[]; targets: string[]; /** Hexes of an area being placed, and figures picked as targets. */ area?: Hex[]; /** Figures picked as targets, in the order picked (drawn solid and numbered); `targets` are the ones still open to pick. */ picked?: string[]; ghost?: Ghost; line?: PathLine };
 
 /** What the board shows of the engine's plan: its route, the hexes a tie leaves open, and whom it may attack. */
 export function planMarks(v: PlayView, tiePick?: string | null): PlanMarks | undefined {

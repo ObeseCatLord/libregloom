@@ -98,6 +98,24 @@ export function walkPath(from: Hex, to: Hex, floor: Set<string>): Hex[] {
   return Array.from({ length: n + 1 }, (_, i) => cubeRound(from.q + (to.q - from.q) * i / n, from.r + (to.r - from.r) * i / n));
 }
 const areaMaterial = new T.MeshBasicMaterial({ color: '#d94f63', transparent: true, opacity: .42, depthWrite: false });
+// Targets: a figure that can be picked wears a thin ring that pulses; one that is picked is filled solid, ringed in white and numbered by the order it was picked in.
+const pickedFill = new T.MeshBasicMaterial({ color: '#d94f63', transparent: true, opacity: .92, depthWrite: false, side: T.DoubleSide });
+const pickedRing = new T.MeshBasicMaterial({ color: '#fff4f4', transparent: true, opacity: 1, depthWrite: false, side: T.DoubleSide });
+const pickedRingGeometry = new T.RingGeometry(.8, .9, 6);
+const selectableGeometry = new T.RingGeometry(.74, .82, 48);
+/** A round numbered badge that floats over a picked target. */
+function numberBadge(n: number) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 96; canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff4f4'; ctx.beginPath(); ctx.arc(48, 48, 43, 0, Math.PI * 2); ctx.fill();
+  ctx.lineWidth = 8; ctx.strokeStyle = '#c4263f'; ctx.stroke();
+  ctx.fillStyle = '#8f1329'; ctx.font = '800 58px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(n), 48, 52);
+  const sprite = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(canvas), transparent: true, depthTest: false, toneMapped: false }));
+  sprite.scale.set(.85, .85, 1);
+  return sprite;
+}
 
 export class PlayScene {
   readonly renderer = makeRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -159,6 +177,15 @@ export class PlayScene {
   revealMs = 750;
   onPick: (pick: Pick) => void = () => {};
   onDrag: (figure: string, hex: Hex) => void = () => {};
+  /** Drawing a move: a figure the page lets the player draw a path with. The pointer going down on it and moving starts a path (instead of orbiting the camera or lifting the figure). */
+  canDraw: (figure: string) => boolean = () => false;
+  /** A path begins on this figure; the pointer is over a hex (null off the board) at screen x, y; the path ends where the pointer was released. */
+  onPathStart: (figure: string) => void = () => {};
+  onPath: (hex: Hex | null, x: number, y: number) => void = () => {};
+  onPathEnd: (hex: Hex | null) => void = () => {};
+  private pathing: { figure: string } | null = null;
+  /** Target rings that breathe, to tell a figure that can be picked from one that is. */
+  private readonly pulsers: T.Mesh[] = [];
   /** Whether this figure may be picked up and dragged (GM mode), and whether a hex is a place it may be dropped. */
   canDrag: (figure: string) => boolean = () => false;
   canDrop: (figure: string, hex: Hex) => boolean = () => true;
@@ -304,26 +331,56 @@ export class PlayScene {
       m.position.set(x, FLOOR_TOP + .004 + this.lift, z);
       this.hints.add(m);
     }
+    this.drawPlan(view, marks.plan);
+    await Promise.all(loads);
+  }
+
+  /** The plan's route, destinations, area, targets and path line. */
+  private drawPlan(view: PlayView, plan?: PlanMarks) {
     this.planMarks.clear();
+    this.pulsers.length = 0;
     const flat = (geometry: T.BufferGeometry, material: T.Material, hex: Hex, y: number) => {
       const m = new T.Mesh(geometry, material);
       const { x, z } = hexToWorld(hex);
       m.rotation.x = -Math.PI / 2; m.rotation.z = Math.PI / 6;
       m.position.set(x, y, z);
       this.planMarks.add(m);
+      return m;
     };
-    for (const hex of marks.plan?.route ?? []) flat(hintGeometry, routeMaterial, hex, FLOOR_TOP + .008 + this.lift);
-    for (const hex of marks.plan?.destinations ?? []) flat(hintGeometry, destinationMaterial, hex, FLOOR_TOP + .014 + this.lift);
-    for (const hex of marks.plan?.area ?? []) flat(hintGeometry, areaMaterial, hex, FLOOR_TOP + .02 + this.lift);
-    for (const id of marks.plan?.targets ?? []) {
+    for (const hex of plan?.route ?? []) flat(hintGeometry, routeMaterial, hex, FLOOR_TOP + .008 + this.lift);
+    for (const hex of plan?.destinations ?? []) flat(hintGeometry, destinationMaterial, hex, FLOOR_TOP + .014 + this.lift);
+    for (const hex of plan?.area ?? []) flat(hintGeometry, areaMaterial, hex, FLOOR_TOP + .02 + this.lift);
+    // Can be picked: a thin ring that breathes. Picked: filled solid, ringed white, numbered in the order picked.
+    for (const id of plan?.targets ?? []) {
       const f = view.figures.find(x => x.id === id);
-      if (f) flat(markGeometry, targetMark, f.hex, FLOOR_TOP + .026 + this.lift);
+      if (f) this.pulsers.push(flat(selectableGeometry, targetMark.clone(), f.hex, FLOOR_TOP + .026 + this.lift));
     }
-    const line = marks.plan?.line;
-    if (line && line.path.length > 1) this.planMarks.add(this.ribbon(line.path, line.color ?? '#f0cf6e', line.arrow ? .2 : .13, Boolean(line.arrow)));
-    for (const l of marks.batchLines ?? []) if (l.path.length > 1) this.planMarks.add(this.ribbon(l.path, l.color ?? '#9fd0ff', .1, Boolean(l.arrow)));
-    await Promise.all(loads);
+    (plan?.picked ?? []).forEach((id, i, all) => {
+      const f = view.figures.find(x => x.id === id);
+      if (!f) return;
+      flat(hintGeometry, pickedFill, f.hex, FLOOR_TOP + .02 + this.lift);
+      flat(pickedRingGeometry, pickedRing, f.hex, FLOOR_TOP + .03 + this.lift);
+      const badge = numberBadge(i + 1);
+      const { x, z } = hexToWorld(f.hex);
+      badge.position.set(x, 2.35, z);
+      badge.userData.picked = all.length;
+      this.planMarks.add(badge);
+    });
+    const line = plan?.line;
+    if (line && line.path.length > 1) this.planMarks.add(this.ribbon(line.path, line.color ?? '#f0cf6e', line.arrow ? .2 : line.bold ? .2 : .13, Boolean(line.arrow)));
+    // The GM batch's lines, from where each moved figure stood to where it would stand (kept when only the plan is redrawn).
+    for (const l of this.lastShow?.marks.batchLines ?? []) if (l.path.length > 1) this.planMarks.add(this.ribbon(l.path, l.color ?? '#9fd0ff', .1, Boolean(l.arrow)));
   }
+  /** Redraws only the plan marks and the ghost (a path being drawn changes with every hex the pointer crosses). */
+  setPlan(plan?: PlanMarks) {
+    const last = this.lastShow;
+    if (!last) return;
+    last.marks = { ...last.marks, plan };
+    this.updateGhost(last.view, plan?.ghost);
+    this.drawPlan(last.view, plan);
+  }
+  /** Test hook: marks on the targets, by kind. */
+  targetMarks() { return { selectable: this.pulsers.length, picked: this.planMarks.children.filter(c => c instanceof T.Sprite).length }; }
 
   /** Rings the given hexes brightly (replacing any earlier emphasis); an empty list clears it. */
   emphasize(hexes: Hex[]) {
@@ -469,6 +526,11 @@ export class PlayScene {
     for (const [mesh, id] of this.following) {
       const entry = this.figures.get(id);
       if (entry) { mesh.position.x = entry.group.position.x; mesh.position.z = entry.group.position.z; }
+    }
+    for (const m of this.pulsers) {
+      const k = .5 + .5 * Math.sin(now / 260);
+      m.scale.setScalar(1 + .1 * k);
+      (m.material as T.MeshBasicMaterial).opacity = .55 + .45 * k;
     }
     for (const a of [...this.anims]) if (a(now)) this.anims.delete(a);
   }
@@ -905,6 +967,16 @@ export class PlayScene {
     // A figure that may be dragged lifts off the table and follows the pointer; the hex it would land on lights, and the page says what a drop does.
     window.addEventListener('pointermove', event => {
       if (down?.prop) { this.dragProp(down, event); return; }
+      if (down?.figure && !this.dragging && this.canDraw(down.figure)) {
+        if (!this.pathing) {
+          if (Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 6) return;
+          this.pathing = { figure: down.figure };
+          this.walks.delete(down.figure);
+          this.onPathStart(down.figure);
+        }
+        this.onPath(this.hexUnder(event.clientX, event.clientY), event.clientX, event.clientY);
+        return;
+      }
       if (!down?.figure || !this.canDrag(down.figure)) return;
       if (!this.dragging) {
         if (Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 6) return;
@@ -932,6 +1004,8 @@ export class PlayScene {
       const start = down;
       down = null;
       this.orbit.enabled = true;
+      // A path being drawn ends wherever the pointer is let go (over a panel too: the path stays staged).
+      if (this.pathing) { this.pathing = null; this.onPathEnd(this.hexUnder(event.clientX, event.clientY)); return; }
       // A token released over a panel (not the table) is put back where it was.
       if (this.draggingProp && event.target !== canvas) { this.draggingProp.look.removeFromParent(); this.draggingProp = null; this.showDrop(null, true); this.onDragState(null); return; }
       if (!start || event.target !== canvas) return;

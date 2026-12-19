@@ -18,6 +18,7 @@ import { heldRules } from './bonus';
 import type { TextRule } from './text-rules';
 import { Sight } from './ai-sight';
 import { monsterRules, sceneFromBoard, symmetry } from './monster-ai';
+import { checkRoute, endProblem } from './draw-path';
 import type { AiRuleSetId } from './fixture';
 
 /** The sight and movement rules of the table's edition (the same choice monster turns make; kept here so this module needs no monster driver). */
@@ -79,7 +80,7 @@ export type AreaChoice = {
   anchors: { hex: Hex; orients: number[] }[];
 };
 export type Choice =
-  | { kind: 'move'; mode: 'walk' | 'jump' | 'fly' | 'teleport'; value: number; hexes: MoveOpt[] }
+  | { kind: 'move'; mode: 'walk' | 'jump' | 'fly' | 'teleport'; value: number; hexes: MoveOpt[]; /** For a drawn path: difficult terrain costs nothing extra, and a jump pays for difficult ground it lands on. */ ignoreDifficult?: boolean; jumpCountsDifficult?: boolean }
   | { kind: 'attack'; value: number; range: number; count: number | 'all'; targets: string[]; every: boolean; area?: AreaChoice; disadvantage: boolean; note?: string; /** The attack the character's token adds when moved to the target (a ranged attack; with several targets the player says which takes it). */ favorite?: number }
   | { kind: 'targets'; what: 'heal' | 'defence' | 'condition' | 'force' | 'command' | 'hurt'; count: number | 'all'; targets: string[]; /** For a command: why nobody is on offer. */ note?: string }
   | { kind: 'force'; target: string; how: 'push' | 'pull'; amount: number; hexes: { hex: Hex; path: Hex[]; notes: string[] }[] }
@@ -185,6 +186,30 @@ export function moveHexes(board: Board, me: string, value: number, mode: 'walk' 
   return [...reach.values()].map(r => ({ hex: r.path.at(-1)!, path: r.path, cost: r.cost, notes: r.notes }));
 }
 
+/**
+ * A move the player drew hex by hex, checked against the move in progress: every step legal for the move (walk, jump or fly), the
+ * points enough, the end somewhere the move may stop. A route may cross itself and come back to where it began.
+ */
+export function drawnRoute(content: Content, s: PlayState, root: HeroTurn, route: Hex[]):
+  { ok: true; opt: MoveOpt; springs: Hex[]; door: boolean } | { ok: false; reason: string } {
+  const ht = root.sub ?? root;
+  const a = ht.acts[ht.at];
+  const c = choiceFor(content, s, root);
+  if (!a || a.kind !== 'move' || c?.kind !== 'move') return { ok: false, reason: 'There is no move to make now.' };
+  if (c.mode === 'teleport') return { ok: false, reason: 'A teleport has no path: choose where it lands.' };
+  if (!Array.isArray(route) || route.length < 2 || route.length > 40) return { ok: false, reason: 'The route must run from the figure to the destination.' };
+  const board = perspective(boardOf(content, s), ht);
+  const rules = { mode: c.mode, budget: c.value, ignoreDifficult: Boolean(a.ignoreDifficult), jumpCountsDifficult: monsterRules[aiRulesFor(content)].jumpCountsDifficult };
+  const check = checkRoute(board, ht.hero, rules, route);
+  const why = endProblem(board, ht.hero, rules, check);
+  if (why || !check.ok) return { ok: false, reason: why ?? 'That route is not legal.' };
+  const end = check.route.at(-1)!;
+  const known = c.hexes.some(x => hexKey(x.hex) === hexKey(end));
+  const home = hexKey(end) === hexKey(check.route[0]);
+  if (!known && !(home && !a.endNear)) return { ok: false, reason: 'That hex is out of reach.' };
+  return { ok: true, opt: { hex: end, path: check.route, cost: check.cost + check.landing, notes: check.notes }, springs: check.springs, door: check.door };
+}
+
 /** What the current action of the half asks the player. `null`: nothing left to ask. */
 export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choice | null {
   const ht = root.sub ?? root;
@@ -200,7 +225,8 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
       const value = ht.left ?? a.value;
       const hexes = moveHexes(board, ht.hero, value, a.mode, monsterRules[aiRulesFor(content)].jumpCountsDifficult, Boolean(a.ignoreDifficult));
       const boss = ht.by ? figure(board, ht.by.commander) : undefined;
-      return { kind: 'move', mode: a.mode, value, hexes: a.endNear && boss ? hexes.filter(x => distance(x.hex, boss.hex) === 1) : hexes };
+      return { kind: 'move', mode: a.mode, value, hexes: a.endNear && boss ? hexes.filter(x => distance(x.hex, boss.hex) === 1) : hexes,
+        ...(a.ignoreDifficult ? { ignoreDifficult: true } : {}), ...(monsterRules[aiRulesFor(content)].jumpCountsDifficult ? { jumpCountsDifficult: true } : {}) };
     }
     case 'attack': {
       const sight = los();

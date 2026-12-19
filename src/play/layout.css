@@ -125,7 +125,7 @@ body.play:has(.chat.docked) #inspect { top: 98px; max-height: calc(100vh - 112px
 #inspect .attack-extra summary { font-size: 11px; color: var(--ink-secondary); cursor: pointer; }
 #inspect .attack-extra .attack-conds { margin-top: 5px; }
 #inspect .insp-eyebrow { white-space: nowrap; }
-body.play:has(#inspect:not([hidden])) .piece-box { right: 328px; bottom: 170px; }
+body.play:has(#inspect:not([hidden])) .piece-box { right: 396px; bottom: 170px; }
 #inspect .attack .atk-go { height: auto; min-height: 32px; font-size: 13px; font-weight: 600; }
 #inspect .atk-last { margin: 0; font-size: 11px; color: var(--ink-secondary); border-top: 1px dashed var(--border-panel); padding-top: 5px; }
 #inspect .atk-deck, #inspect .fp-mods-body { border-radius: 5px; outline-offset: 2px; }
@@ -549,3 +549,19 @@ body.dragging-card .card-peek { display: none; }
 .pe-op { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font: 700 14px/1 var(--font-mono); }
 .pe-op.add { background: #1e4a35; color: #7fe0b0; } .pe-op.remove { background: #4a1e28; color: #f08a9a; }
 .pt-arrow { font-size: 14px; }
+
+/* ---- round 8: drawn moves, the initiative bar's cards, the figure panel's turn cards ---- */
+#hud-hero-cluster { transition: opacity .12s; }
+/* While a path is being drawn the cards step back: the whole board is the drawing surface. */
+body.drawing-path #hud-hero-cluster { opacity: .08; pointer-events: none; }
+#order li { cursor: pointer; }
+#order li:hover, #order li:focus-visible, #order li.hover { outline: 2px solid var(--brass-end); outline-offset: 2px; }
+.order-pop { position: fixed; z-index: 70; padding: 8px 10px 10px; background: var(--panel-solid); border: 1px solid var(--brass-outline); border-radius: 10px; box-shadow: 0 14px 30px rgba(0, 0, 0, .6); pointer-events: none; }
+.order-pop[hidden] { display: none; }
+.order-pop-title { margin: 0 0 6px; font: 600 11px var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--ink-secondary); text-align: center; }
+.order-pop-cards { display: flex; gap: 8px; align-items: flex-start; }
+.order-pop-cards .gcard.full { --cw: 188px; }
+.order-pop-cards .gcard.monster.full { --cw: 188px; }
+#inspect .fp-card-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; justify-items: start; }
+#inspect .fp-cards .gcard.full, #inspect .fp-cards .gcard.full.small { --cw: 134px; }
+#drag-note[data-tone="bad"] { max-width: 260px; }

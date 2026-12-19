@@ -35,7 +35,7 @@ test.describe('walking and ghosts', () => {
     await page.goto('/play.html#bench=half-played-move');
     await ready(page);
     // The lead-in plays the half the state was held back by; then the table offers the move.
-    await expect(page.locator('.hero-prompt')).toContainText('click a green hex', { timeout: 15_000 });
+    await expect(page.locator('.hero-prompt')).toContainText('drag your figure', { timeout: 15_000 });
     const choice = await moveOptions(page);
     const start = (await viewOf(page))!.figures.find(f => f.id === 'rope')!.hex;
     const far = choice.hexes.filter(o => o.path.length >= 3).sort((a, b) => b.path.length - a.path.length)[0];
@@ -110,7 +110,7 @@ test.describe('GM mode', () => {
     await page.goto('/play.html#bench=half-played-move');
     await ready(page);
     await expect(page.locator('#gm-toggle')).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator('.hero-prompt')).toContainText('click a green hex', { timeout: 15_000 });
+    await expect(page.locator('.hero-prompt')).toContainText('drag your figure', { timeout: 15_000 });
     const v = (await viewOf(page))!;
     const rope = v.figures.find(f => f.id === 'rope')!;
     const legal = new Set((await moveOptions(page)).hexes.map(o => `${o.hex.q},${o.hex.r}`));
@@ -403,7 +403,7 @@ test.describe('recordings', { tag: '@visual' }, () => {
   test.use({ reducedMotion: 'no-preference' });
   for (const [name, hash, act] of [
     ['move-tween', 'half-played-move', async (page: Page) => {
-      await expect(page.locator('.hero-prompt')).toContainText('click a green hex', { timeout: 15_000 });
+      await expect(page.locator('.hero-prompt')).toContainText('drag your figure', { timeout: 15_000 });
       const choice = await moveOptions(page);
       const far = choice.hexes.filter(o => o.path.length >= 3).sort((a, b) => b.path.length - a.path.length)[0];
       await page.waitForTimeout(800);

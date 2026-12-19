@@ -69,6 +69,16 @@ export async function commitGm(page: Page) {
   await commit.click();
   await expect(commit).toBeHidden();
 }
+/** A GM moves a piece by dragging it: press on the figure's hex, carry it to the hex, let go. (A click never moves a piece.) */
+export async function dragFigure(page: Page, from: Hex, to: Hex) {
+  const at = (hex: Hex) => page.evaluate(h => (window as unknown as { playScene: { screenOf(h: Hex): { x: number; y: number } } }).playScene.screenOf(h), hex);
+  const [a, b] = [await at(from), await at(to)];
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 4 });
+  await page.mouse.move(b.x, b.y, { steps: 4 });
+  await page.mouse.up();
+}
 export async function clickHex(page: Page, hex: Hex) {
   const at = await page.evaluate(h => (window as unknown as { playScene: { screenOf(h: Hex): { x: number; y: number } } }).playScene.screenOf(h), hex);
   await page.mouse.click(at.x, at.y);
@@ -131,7 +141,7 @@ export async function heroTurn(s: Seat, attackValue?: number) {
     const spot = besideOf(v, target.hex, hero.hex);
     if (spot) {
       await gm(s.page);
-      await clickHex(s.page, spot);
+      await dragFigure(s.page, hero.hex, spot);
       await expect.poll(async () => key((await viewOf(s.page))!.figures.find(f => f.id === me.id)!.hex)).toBe(key(spot));
       await commitGm(s.page);
       await ready(s.page);
@@ -148,7 +158,7 @@ export async function heroTurn(s: Seat, attackValue?: number) {
     const door = v.board.props.find(p => p.kind === 'door' && !p.open && v.board.rooms.some(r => !r.revealed && r.tiles.some(t => key(t) === key(p.hex))));
     if (door) {
       await gm(s.page);
-      await clickHex(s.page, door.hex);
+      await dragFigure(s.page, hero.hex, door.hex);
       await expect.poll(async () => (await viewOf(s.page))!.board.rooms.filter(r => r.revealed).length).toBeGreaterThan(v.board.rooms.filter(r => r.revealed).length);
       await commitGm(s.page);
     }

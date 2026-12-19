@@ -47,7 +47,7 @@ test('a move: the table lights the legal hexes, shows the path of the one picked
   const panel = page.locator('.hero-step');
   await expect(panel).toBeVisible();
   await expect(panel).toContainText('bottom of Stride');
-  await expect(page.locator('#decision')).toContainText('Move 4: click a green hex');
+  await expect(page.locator('#decision')).toContainText('Move 4: drag your figure');
   const v = (await viewOf(page))!;
   const choice = v.hero!.choice as Extract<NonNullable<NonNullable<PlayView['hero']>['choice']>, { kind: 'move' }>;
   expect(choice.hexes.length).toBeGreaterThan(5);
@@ -55,7 +55,7 @@ test('a move: the table lights the legal hexes, shows the path of the one picked
   const dist = (a: Hex, b: Hex) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs(a.q + a.r - b.q - b.r));
   const far = choice.hexes.filter(o => o.cost >= 2).sort((a, b) => Math.min(...v.figures.map(f => dist(b.hex, f.hex))) - Math.min(...v.figures.map(f => dist(a.hex, f.hex))))[0];
   await clickHex(page, far.hex);
-  await expect(page.locator('#decision')).toContainText(`Path of ${far.path.length - 1}`);
+  await expect(page.locator('#decision')).toContainText(`${far.path.length - 1} hex`);
   await page.waitForFunction(() => document.querySelector('#stage')?.getAttribute('data-ready') === 'ready');
   await shot(page, 'hero-move-choice');
   await page.getByRole('button', { name: 'Confirm move', exact: true }).click();
@@ -119,9 +119,9 @@ test('a grant: the ally picked decides how the lent ability is done, and the car
   for (const o of choice.hexes) {
     await clickHex(page, o.hex);
     far = o;
-    if (await page.locator('#decision').getByText(/Path of \d/).count()) break;
+    if (await page.locator('#decision').getByText(/\d+ hexes?, \d+ of \d+ points/).count()) break;
   }
-  await expect(page.locator('#decision')).toContainText('Path of');
+  await expect(page.locator('#decision')).toContainText('points');
   await page.getByRole('button', { name: 'Confirm move', exact: true }).click();
   await expect(page.locator('.hero-step')).toHaveCount(0);
   const after = (await viewOf(page))!;
