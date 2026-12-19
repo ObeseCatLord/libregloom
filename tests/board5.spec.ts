@@ -129,6 +129,12 @@ test.describe('the selected figure', () => {
     await open(page);
     const v = (await viewOf(page))!;
     const scribe = v.figures.find(f => f.kind === 'hero' && f.id !== 'rope')!;
+    // The turn's two large cards can lie over a hero on the left: pan it clear of them first, as a player would.
+    await page.evaluate(h => {
+      const left = document.querySelector('#you')!.getBoundingClientRect().right + 40;
+      (window as unknown as { playScene: { keepClear(h: Hex, s: object): void } }).playScene.keepClear(h, { left, top: 140, right: innerWidth - 360, bottom: innerHeight - 200 });
+    }, scribe.hex);
+    await settle(page);
     await clickHex(page, scribe.hex);
     const panel = page.locator('#inspect');
     await expect(panel.locator('h2')).toContainText(scribe.label);
