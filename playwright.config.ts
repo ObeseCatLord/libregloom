@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig } from '@playwright/test';
 
 const port = process.env.LIBREGLOOM_TEST_PORT ?? '4187';
@@ -7,7 +8,8 @@ export default defineConfig({
   testDir: './tests',
   // tests/engine is the headless suite (npm test).
   testIgnore: ['engine/**'],
-  workers: 1,
+  // Specs share nothing but the dev server: each test gets its own browser context, and the online relay is an in-test route. So files and tests run in parallel; LIBREGLOOM_WORKERS (or --workers) overrides the default.
+  workers: Number(process.env.LIBREGLOOM_WORKERS) || Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2))),
   use: {
     viewport: { width: 1440, height: 900 },
     // Walks, reveals and camera moves happen at once, so the suite does not wait on animation. Specs about motion opt back in.
