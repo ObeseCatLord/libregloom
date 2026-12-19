@@ -4,7 +4,7 @@
 // the table session. Digital's save is never written.
 import type { ImportedCampaign, ImportedParty, PartyMember, QuestStatus } from '../import/digital';
 import {
-  CHECKS_PER_PERK, MAX_LEVEL, cardLevel, handProblems, levelUpChoices, maxHp, nextLevelXp, sellPrice,
+  CHECKS_PER_PERK, MAX_CHECKMARKS, MAX_LEVEL, cardLevel, handProblems, levelUpChoices, maxHp, nextLevelXp, sellPrice,
 } from './rules';
 import type { CampaignRules } from './data';
 import { applyOutpost, newOutpost, outpostActions, RESOURCES, type Enhancement, type Outpost, type OutpostAction } from './outpost';
@@ -17,6 +17,8 @@ export interface Member {
   id: string; name: string; classId: string; level: number; xp: number; gold: number;
   /** Battle-goal checkmarks toward the next perk (0-2). */
   checks: number;
+  /** Every battle-goal checkmark the character has earned (up to 18, six perks' worth); absent in older saves, where it is `checks`. */
+  checksTotal?: number;
   /** Perks earned but not yet ticked. */
   perkPoints: number;
   /** Ticks per perk ID. */
@@ -100,7 +102,21 @@ export type CampaignAction =
     conclusions?: string[] }
   | { type: 'set-scenario'; scenario: string; status: QuestStatus }
   | { type: 'override'; path: string; value: unknown; note?: string }
+  | { type: 'rename'; member: string; name: string }
+  /** The host's own corrections: any of a character's fields (see GM_FIELDS), the campaign's, a character brought in whole, or several at once (a file import). */
+  | { type: 'gm-member'; member: string; fields: GmFields; note?: string }
+  | { type: 'gm-campaign'; fields: GmCampaignFields; note?: string }
+  | { type: 'add-member'; member: Member }
+  | { type: 'gm-batch'; edits: (Extract<CampaignAction, { type: 'gm-member' | 'gm-campaign' | 'add-member' }>)[]; note?: string }
   | { type: 'rollback'; to: number };
+
+/** The fields a host may set on a character, all at once or a few. */
+export const GM_FIELDS = ['name', 'level', 'xp', 'gold', 'checks', 'checksTotal', 'perkPoints', 'perks', 'ownedCards', 'hand', 'items', 'equipped', 'notes', 'retired', 'active', 'resources'] as const;
+export type GmField = typeof GM_FIELDS[number];
+export type GmFields = Partial<Pick<Member, GmField>>;
+export const GM_CAMPAIGN_FIELDS = ['name', 'prosperityXp', 'reputation', 'donations', 'partyGold', 'notes', 'scenarios'] as const;
+export type GmCampaignField = typeof GM_CAMPAIGN_FIELDS[number];
+export type GmCampaignFields = Partial<Pick<CampaignState, GmCampaignField>>;
 
 export interface Revision { state: CampaignState; event: string; parent: number | null }
 
@@ -155,12 +171,10 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
   switch (action.type) {
     case 'level-up': {
       const m = memberOf(state, action.member);
-      const next = nextLevelXp(m.level);
-      if (m.level >= MAX_LEVEL || next === null) throw Error(`${m.name} is already level ${MAX_LEVEL}.`);
-      // Prosperity levelling (GH2E, Frosthaven): below half the prosperity level (rounded up) a character may level
-      // without the XP, which is then set to the new level's requirement (rulebook p. 53).
-      const byProsperity = m.xp < next && (rules.ruleset === 'gh2e' || rules.ruleset === 'fh') && m.level < Math.ceil(prosperityLevelOf(state, rules.ruleset) / 2);
-      if (m.xp < next && !byProsperity) throw Error(`${m.name} needs ${next} XP to reach level ${m.level + 1}.`);
+      const status = levelUpStatus(state, m, rules);
+      if (!status.ok) throw Error(status.reason);
+      const next = status.next;
+      const byProsperity = status.byProsperity;
       const level = m.level + 1;
       const card = rules.cards.get(action.card);
       if (!card || !levelUpChoices([...rules.cards.values()], m.classId, m.ownedCards, level).some(c => c.id === card.id)) {
@@ -263,12 +277,14 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
         const m = memberOf(state, id);
         const xp = int(r.xp, 'XP'); const gold = int(r.gold, 'Gold'); const checks = int(r.checks, 'Checkmarks');
         if (xp < 0 || gold < 0 || checks < 0) throw Error('Scenario rewards cannot be negative; use a manual override.');
-        const total = m.checks + checks;
+        // Every three checkmarks give a perk mark, up to six perks (18 checkmarks) from battle goals (GH2E rulebook p. 15, p. 54).
+        const before = m.checksTotal ?? m.checks;
+        const total = Math.min(MAX_CHECKMARKS, before + checks);
         const res = Object.entries(r.resources ?? {}).filter(([k, v]) => RESOURCES.includes(k) && Number.isSafeInteger(v) && v > 0);
         next = withMember(next, id, x => ({
           ...x, xp: x.xp + xp, gold: x.gold + gold,
           ...(res.length ? { resources: res.reduce((all, [k, v]) => ({ ...all, [k]: (all[k] ?? 0) + v }), { ...(x.resources ?? {}) }) } : {}),
-          checks: total % CHECKS_PER_PERK, perkPoints: x.perkPoints + Math.floor(total / CHECKS_PER_PERK),
+          checks: total % CHECKS_PER_PERK, checksTotal: total, perkPoints: x.perkPoints + Math.floor(total / CHECKS_PER_PERK) - Math.floor(before / CHECKS_PER_PERK),
         }));
         lines.push(`${m.name} +${xp} XP, +${gold} gold${checks ? `, +${checks} ✓` : ''}${res.length ? `, ${res.map(([k, v]) => `${v} ${k}`).join(', ')}` : ''}`);
       }
@@ -341,6 +357,42 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
         event: `${name} the ${cls.name} joins the campaign${gold ? ` with ${gold} gold` : ''}${lineage ? ` and ${lineage} perk mark${lineage > 1 ? 's' : ''} from ${player}'s retired characters` : ''}${quest ? `, on the personal quest “${questName(rules, quest)}”` : ''}.`,
       };
     }
+    case 'rename': {
+      const m = memberOf(state, action.member);
+      const name = cleanName(action.name);
+      if (!name) throw Error('Give the character a name of up to 40 characters.');
+      if (name === m.name) return { state, event: '' };
+      return { state: withMember(state, m.id, x => ({ ...x, name })), event: `${m.name} is now called ${name}.` };
+    }
+    case 'gm-member': {
+      const m = memberOf(state, action.member);
+      const { member, changes } = gmMember(m, action.fields, rules);
+      if (!changes.length) return { state, event: '' };
+      return { state: withMember(state, m.id, () => member), event: `GM edit on ${member.name}: ${changes.join('; ')}${action.note ? ` (${action.note})` : ''}.` };
+    }
+    case 'gm-campaign': {
+      const { next, changes } = gmCampaign(state, action.fields, rules);
+      if (!changes.length) return { state, event: '' };
+      return { state: next, event: `GM edit on the campaign: ${changes.join('; ')}${action.note ? ` (${action.note})` : ''}.` };
+    }
+    case 'add-member': {
+      const m = cleanMember(action.member);
+      if (state.members.some(x => x.id === m.id)) throw Error(`A character with the id ${m.id} is already here.`);
+      const checked = gmMember({ ...m, perks: {}, ownedCards: [], hand: [], items: [], equipped: [] }, { perks: m.perks, ownedCards: m.ownedCards, hand: m.hand, items: m.items, equipped: m.equipped }, rules, true);
+      return { state: { ...state, members: [...state.members, { ...checked.member, active: false }] }, event: `${m.name} the ${rules.className(m.classId)} was brought into the campaign (level ${m.level}).` };
+    }
+    case 'gm-batch': {
+      if (!Array.isArray(action.edits) || !action.edits.length || action.edits.length > 200) throw Error('A batch holds between 1 and 200 edits.');
+      let next = state;
+      const lines: string[] = [];
+      for (const edit of action.edits) {
+        if (!edit || !['gm-member', 'gm-campaign', 'add-member'].includes(edit.type)) throw Error('That cannot be part of a batch.');
+        const r = applyCampaign(next, edit, rules);
+        next = r.state;
+        if (r.event) lines.push(r.event.replace(/\.$/, ''));
+      }
+      return { state: next, event: `${lines.length} change${lines.length === 1 ? '' : 's'} applied${action.note ? ` (${action.note})` : ''}:\n${lines.map(l => `· ${l}`).join('\n')}` };
+    }
     case 'set-scenario': {
       const title = rules.scenarioTitle(action.scenario);
       if (!title || !['locked', 'available', 'completed'].includes(action.status)) throw Error('Unknown scenario or status.');
@@ -359,6 +411,21 @@ export function applyCampaign(state: CampaignState, action: CampaignAction, rule
   }
 }
 
+/**
+ * Whether a character may level up now, and how. Levelling up happens in the City Phase, which the camp stands for
+ * (GH2E rulebook p. 53, p. 54): the experience total must reach the next level's requirement; the total does not reset.
+ * GH2E and Frosthaven also let a character below half the prosperity level (rounded up) level without the experience,
+ * then set the experience to the new level's requirement (p. 53).
+ */
+export function levelUpStatus(state: CampaignState, m: Member, rules: CampaignRules):
+  { ok: true; next: number; byProsperity: boolean } | { ok: false; reason: string; next: number | null } {
+  const next = nextLevelXp(m.level);
+  if (m.level >= MAX_LEVEL || next === null) return { ok: false, reason: `${m.name} is already level ${MAX_LEVEL}.`, next: null };
+  const byProsperity = m.xp < next && (rules.ruleset === 'gh2e' || rules.ruleset === 'fh') && m.level < Math.ceil(prosperityLevelOf(state, rules.ruleset) / 2);
+  if (m.xp < next && !byProsperity) return { ok: false, reason: `${m.name} needs ${next} XP to reach level ${m.level + 1}.`, next };
+  return { ok: true, next, byProsperity };
+}
+
 function tickPerk(m: Member, perkId: string, rules: CampaignRules) {
   const perk = rules.perks.get(perkId);
   if (!perk || perk.classId !== m.classId) throw Error(`That perk is not on the ${rules.className(m.classId)} sheet.`);
@@ -368,6 +435,141 @@ function tickPerk(m: Member, perkId: string, rules: CampaignRules) {
   const deck = rules.deckFor(m.classId, perks);
   if (deck.problems.length) throw Error(`Locked perk: ${deck.problems[0]}`);
   return perks;
+}
+
+const cleanName = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 40) : '');
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const nonNeg = (v: unknown, what: string, max = Number.MAX_SAFE_INTEGER) => {
+  if (!Number.isSafeInteger(v) || (v as number) < 0 || (v as number) > max) throw Error(`${what} must be a whole number from 0 to ${max === Number.MAX_SAFE_INTEGER ? 'a large number' : max}.`);
+  return v as number;
+};
+const ids = (v: unknown, what: string) => {
+  if (!Array.isArray(v) || v.some(x => typeof x !== 'string' || !x || x.length > 80)) throw Error(`${what} must be a list of ids.`);
+  return v as string[];
+};
+
+/**
+ * Applies a host's corrections to one character and says what changed. Each field is checked against the class and
+ * the box (a card of the class, a perk on its sheet with a box left, an item that exists) and nothing else: levels, XP and
+ * gold may disagree with each other, because the host is correcting a table that did.
+ */
+function gmMember(m: Member, fields: GmFields, rules: CampaignRules, fresh = false): { member: Member; changes: string[] } {
+  if (!fields || typeof fields !== 'object') throw Error('Nothing to change.');
+  const out: Member = { ...m };
+  const changes: string[] = [];
+  const note = (label: string, from: unknown, to: unknown) => changes.push(`${label} ${typeof from === 'object' ? '' : `${String(from)} → `}${typeof to === 'object' ? 'changed' : String(to)}`.replace(/\s+/g, ' '));
+  for (const key of Object.keys(fields)) if (!(GM_FIELDS as readonly string[]).includes(key)) throw Error(`${key} is not a field a GM can set.`);
+  const cls = rules.classes.get(m.classId);
+  if ('name' in fields) { const name = cleanName(fields.name); if (!name) throw Error('Give the character a name of up to 40 characters.'); if (name !== m.name) note('name', m.name, name); out.name = name; }
+  if ('level' in fields) { const v = fields.level; if (!Number.isSafeInteger(v) || (v as number) < 1 || (v as number) > MAX_LEVEL) throw Error(`Level must be 1 to ${MAX_LEVEL}.`); if (v !== m.level) note('level', m.level, v); out.level = v as number; }
+  if ('xp' in fields) { const v = nonNeg(fields.xp, 'Experience'); if (v !== m.xp) note('XP', m.xp, v); out.xp = v; }
+  if ('gold' in fields) { const v = nonNeg(fields.gold, 'Gold'); if (v !== m.gold) note('gold', m.gold, v); out.gold = v; }
+  if ('checks' in fields) { const v = nonNeg(fields.checks, 'Checkmarks toward a perk', CHECKS_PER_PERK - 1); if (v !== m.checks) note('checkmarks', m.checks, v); out.checks = v; }
+  if ('checksTotal' in fields) { const v = nonNeg(fields.checksTotal, 'Checkmarks', MAX_CHECKMARKS); if (v !== (m.checksTotal ?? m.checks)) note('total checkmarks', m.checksTotal ?? m.checks, v); out.checksTotal = v; }
+  if ('perkPoints' in fields) { const v = nonNeg(fields.perkPoints, 'Perk marks to spend', 99); if (v !== m.perkPoints) note('perk marks to spend', m.perkPoints, v); out.perkPoints = v; }
+  if ('notes' in fields) { if (typeof fields.notes !== 'string' || fields.notes.length > 4000) throw Error('Notes are text of up to 4000 characters.'); if (fields.notes !== m.notes) note('notes', '', 'changed'); out.notes = fields.notes; }
+  for (const key of ['retired', 'active'] as const) if (key in fields) { if (typeof fields[key] !== 'boolean') throw Error(`${key} is yes or no.`); if (fields[key] !== m[key]) note(key, m[key], fields[key]); out[key] = fields[key] as boolean; }
+  if ('resources' in fields) {
+    const r = fields.resources;
+    if (r !== undefined && (!r || typeof r !== 'object' || Object.entries(r).some(([k, v]) => !RESOURCES.includes(k) || !Number.isSafeInteger(v) || v < 0))) throw Error('Resources are counts of the known materials and herbs.');
+    if (!same(r, m.resources)) note('resources', '', 'changed');
+    if (r === undefined) delete out.resources; else out.resources = { ...r };
+  }
+  if ('perks' in fields) {
+    const p = fields.perks;
+    if (!p || typeof p !== 'object') throw Error('Perks are a count per perk.');
+    const next: Record<string, number> = {};
+    for (const [id, n] of Object.entries(p)) {
+      const count = nonNeg(n, 'A perk count', 9);
+      if (!count) continue;
+      const perk = rules.perks.get(id);
+      if (!perk) { if (m.perks[id] === count) { next[id] = count; continue; } throw Error(`${id} is not a perk this box knows.`); }
+      if (perk.classId !== m.classId) throw Error(`“${perk.text}” is not on the ${rules.className(m.classId)} sheet.`);
+      if (count > perk.available) throw Error(`“${perk.text}” has only ${perk.available} box${perk.available === 1 ? '' : 'es'}.`);
+      next[id] = count;
+    }
+    if (cls) { const deck = rules.deckFor(m.classId, next); if (deck.problems.length) throw Error(`Those perks do not fit together: ${deck.problems[0]}`); }
+    if (!same(next, m.perks)) note('perks', Object.values(m.perks).reduce((a, b) => a + b, 0) + ' ticked', Object.values(next).reduce((a, b) => a + b, 0) + ' ticked');
+    out.perks = next;
+  }
+  if ('ownedCards' in fields) {
+    const raw = fields.ownedCards;
+    if (!Array.isArray(raw)) throw Error('Owned cards are a list of card ids.');
+    const owned = raw.map(c => { if (!Number.isSafeInteger(c)) throw Error('A card id is a number.'); return c as number; });
+    if (new Set(owned).size !== owned.length) throw Error('A card is listed twice.');
+    for (const id of owned) { const c = rules.cards.get(id); if (!c) throw Error(`Card ${id} is not in this box.`); if (c.classId !== m.classId) throw Error(`${c.name} is not a ${rules.className(m.classId)} card.`); }
+    if (!same(owned, m.ownedCards)) note('cards owned', m.ownedCards.length, owned.length);
+    out.ownedCards = owned;
+  }
+  if ('hand' in fields || 'ownedCards' in fields) {
+    const raw = 'hand' in fields ? fields.hand : out.hand;
+    if (!Array.isArray(raw)) throw Error('A hand is a list of card ids.');
+    let hand = raw.map(c => { if (!Number.isSafeInteger(c)) throw Error('A card id is a number.'); return c as number; });
+    // Cards the character no longer owns leave the hand; a hand the host names must be made of owned cards.
+    if ('hand' in fields && hand.some(c => !out.ownedCards.includes(c))) throw Error('The hand holds a card the character does not own.');
+    hand = hand.filter(c => out.ownedCards.includes(c));
+    if (new Set(hand).size !== hand.length) throw Error('A card is in the hand twice.');
+    if (cls && hand.length > cls.handSize) throw Error(`A hand holds at most ${cls.handSize} cards.`);
+    if (!same(hand, m.hand)) note('hand', m.hand.length, hand.length);
+    out.hand = hand;
+  }
+  if ('items' in fields || 'equipped' in fields) {
+    const items = 'items' in fields ? ids(fields.items, 'Items') : out.items;
+    for (const id of items) if (!rules.items.has(id) && !m.items.includes(id)) throw Error(`${id} is not an item in this box.`);
+    const equipped = ('equipped' in fields ? ids(fields.equipped, 'Equipped items') : out.equipped).filter(id => items.includes(id));
+    if (new Set(equipped).size !== equipped.length) throw Error('An item is equipped twice.');
+    if ('equipped' in fields && ids(fields.equipped, 'Equipped items').some(id => !items.includes(id))) throw Error('Equip only items the character owns.');
+    if (!same(items, m.items)) note('items', m.items.length, items.length);
+    if (!same(equipped, m.equipped)) note('equipped', m.equipped.length, equipped.length);
+    out.items = [...items]; out.equipped = equipped;
+  }
+  void fresh;
+  return { member: out, changes };
+}
+
+function gmCampaign(state: CampaignState, fields: GmCampaignFields, rules: CampaignRules): { next: CampaignState; changes: string[] } {
+  if (!fields || typeof fields !== 'object') throw Error('Nothing to change.');
+  for (const key of Object.keys(fields)) if (!(GM_CAMPAIGN_FIELDS as readonly string[]).includes(key)) throw Error(`${key} is not a campaign field a GM can set.`);
+  const next: CampaignState = { ...state };
+  const changes: string[] = [];
+  if ('name' in fields) { const n = typeof fields.name === 'string' ? fields.name.replace(/\s+/g, ' ').trim().slice(0, 60) : ''; if (!n) throw Error('Give the campaign a name.'); if (n !== state.name) changes.push(`name ${state.name} → ${n}`); next.name = n; }
+  for (const k of ['prosperityXp', 'donations', 'partyGold'] as const) if (k in fields) { const v = nonNeg(fields[k], k); if (v !== state[k]) changes.push(`${k} ${state[k]} → ${v}`); next[k] = v; }
+  if ('reputation' in fields) { const v = fields.reputation; if (!Number.isSafeInteger(v) || (v as number) < -20 || (v as number) > 20) throw Error('Reputation is -20 to 20.'); if (v !== state.reputation) changes.push(`reputation ${state.reputation} → ${v}`); next.reputation = v as number; }
+  if ('notes' in fields) { if (typeof fields.notes !== 'string' || fields.notes.length > 8000) throw Error('Notes are text of up to 8000 characters.'); if (fields.notes !== state.notes) changes.push('notes changed'); next.notes = fields.notes; }
+  if ('scenarios' in fields) {
+    const sc = fields.scenarios;
+    if (!sc || typeof sc !== 'object') throw Error('Scenarios are a status per scenario.');
+    for (const [id, status] of Object.entries(sc)) { if (!rules.scenarioTitle(id)) throw Error(`Unknown scenario ${id}.`); if (!['locked', 'available', 'completed'].includes(status)) throw Error(`${id}: a scenario is locked, available or completed.`); }
+    if (!same(sc, state.scenarios)) changes.push('scenarios changed');
+    next.scenarios = { ...sc };
+  }
+  return { next, changes };
+}
+
+/** A character read from a file: only the fields a character has, each of the right kind. Throws a message for the first that is not. */
+export function cleanMember(raw: unknown): Member {
+  const r = raw as Record<string, unknown> | null;
+  if (!r || typeof r !== 'object') throw Error('A character is an object.');
+  const str = (k: string) => { const v = r[k]; if (typeof v !== 'string' || !v) throw Error(`${k} is missing.`); return v; };
+  const int = (k: string, min = 0, max = Number.MAX_SAFE_INTEGER) => { const v = r[k]; if (!Number.isSafeInteger(v) || (v as number) < min || (v as number) > max) throw Error(`${k} must be a whole number${min ? ` from ${min}` : ''}.`); return v as number; };
+  const list = (k: string) => { const v = r[k]; if (!Array.isArray(v)) throw Error(`${k} must be a list.`); return v as unknown[]; };
+  const perks: Record<string, number> = {};
+  if (!r.perks || typeof r.perks !== 'object' || Array.isArray(r.perks)) throw Error('perks must be a map.');
+  for (const [k, v] of Object.entries(r.perks as Record<string, unknown>)) { if (!Number.isSafeInteger(v) || (v as number) < 0) throw Error('A perk count must be a whole number.'); perks[k] = v as number; }
+  const owned = list('ownedCards'); const hand = list('hand'); const items = list('items'); const equipped = list('equipped');
+  if (owned.some(x => !Number.isSafeInteger(x)) || hand.some(x => !Number.isSafeInteger(x))) throw Error('Cards are listed by number.');
+  if (items.some(x => typeof x !== 'string') || equipped.some(x => typeof x !== 'string')) throw Error('Items are listed by id.');
+  const m: Member = {
+    id: str('id').slice(0, 80), name: cleanName(str('name')), classId: str('classId'), level: int('level', 1, MAX_LEVEL), xp: int('xp'), gold: int('gold'),
+    checks: int('checks', 0, CHECKS_PER_PERK - 1), perkPoints: int('perkPoints'), perks,
+    ownedCards: owned as number[], hand: hand as number[], items: items as string[], equipped: equipped as string[],
+    active: Boolean(r.active), retired: Boolean(r.retired), notes: typeof r.notes === 'string' ? r.notes.slice(0, 4000) : '',
+  };
+  if (!m.name) throw Error('name is missing.');
+  if (r.checksTotal !== undefined) m.checksTotal = int('checksTotal', 0, MAX_CHECKMARKS);
+  if (r.player !== undefined && typeof r.player === 'string') m.player = r.player.slice(0, 24);
+  if (r.resources && typeof r.resources === 'object') m.resources = Object.fromEntries(Object.entries(r.resources as Record<string, unknown>).filter(([k, v]) => RESOURCES.includes(k) && Number.isSafeInteger(v) && (v as number) >= 0)) as Record<string, number>;
+  return m;
 }
 
 /** JSON-pointer-ish path ("members/0/gold") set on a deep copy. */

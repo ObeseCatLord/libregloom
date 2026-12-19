@@ -46,6 +46,8 @@ export const sellPrice = (item: Pick<ImportedItem, 'cost'>) => Math.floor(item.c
 
 /** Three battle-goal checkmarks earn one perk. GH rulebook "Battle Goals". */
 export const CHECKS_PER_PERK = 3;
+/** The checkmark track holds 18: six perk marks at most come from battle goals. GH2E rulebook p. 15 (Battle Goals), p. 54 (Gaining Checkmarks). */
+export const MAX_CHECKMARKS = 18;
 
 /** Scenario-level bonus XP on success: 4 + 2 × scenario level. GH rulebook "Scenario Level" table. */
 export const successXp = (scenarioLevel: number) => 4 + 2 * scenarioLevel;

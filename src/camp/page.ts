@@ -6,7 +6,7 @@ import { loadJournal, saveJournal } from '../campaign/store';
 import { seedFromImport, type CampaignJournal } from '../campaign/state';
 import { browserFetch, loadContent } from '../play/content';
 import { importBase } from '../edition';
-import { hostSession, joinSession, parseInvite, roomOf, seatInvite, type Render, type SessionInfo } from '../play/net';
+import { hostSession, isOnline, joinSession, parseInvite, roomOf, seatInvite, spectatorInvite, type Render, type SessionInfo } from '../play/net';
 import { createRules, type Action, type Journal, type PlayState, type PlayView } from '../play/rules';
 import { bundledJournal, bundledReopen, bundledRules, bundledTable } from './bundled';
 import { openCamp, type Table } from './host';
@@ -133,10 +133,17 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
     edit: action => { void net!.submitCamp({ type: 'edit', action }); },
     chat: (text: string) => net!.chat(text),
     invites: () => [1, 2, 3].map(seat => {
-      const online = code.split('.').length > 4;
+      const online = isOnline(code);
       const url = online && !identity ? null : absolute(seatInvite(code, seat, online ? identity : undefined), edition);
       return { seat, url };
     }),
+    people: {
+      give: (id, seat) => { const why = net!.seatSpectator(id, seat); if (why) net!.note(why); },
+      unseat: seat => { const why = net!.unseat(seat); if (why) net!.note(why); },
+      kick: who => net!.kick(who),
+      watchLink: () => { const online = isOnline(code); const invite = online && !identity ? null : spectatorInvite(code, online ? identity : undefined); return invite ? absolute(invite, edition) : null; },
+      copy: text => { void navigator.clipboard?.writeText(text).catch(() => {}); net!.note('Watch link copied.'); },
+    },
   };
   const ui = opts.headless ? noScreen() : createCamp(io);
   hooks.back(() => io.send({ type: 'return' }));
@@ -145,6 +152,8 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
   const settle = (v: PlayView | null) => ui.phase(net?.phase() === 'table' ? 'table' : 'camp', v ? { result: v.result, title: v.title } : null);
   net = hostSession<Action, PlayState, PlayView, CampView>(code, {
     table: resumed, camp: camp.hooks, hostName: camp.hostName(),
+    // A seat that holds characters is not handed to whoever asks first: only the host gives it away.
+    seatHeld: seat => Object.values(camp.session.assign).includes(seat),
     render: (v, message, ended) => { hooks.render(v, message, ended); if (v) settle(v); },
     onInfo: info => { ui.update(info as SessionInfo<CampView>); if (info.phase === 'camp') settle(null); else if (current) settle(current.game.view(current.history, 0)); },
     onChat: (lines, replace) => ui.chatLines(lines, replace),
@@ -180,6 +189,8 @@ export async function joinCamp(invite: string, hooks: PageHooks) {
     send: a => { guest?.submitCamp(a); },
     edit: action => { guest?.submitCamp({ type: 'edit', action }); },
     chat: text => guest?.chat(text),
+    askSeat: seat => guest?.askSeat(seat) ?? false,
+    leaveSeat: () => guest?.leaveSeat() ?? false,
   };
   const ui = createCamp(io);
   let atTable = false;
@@ -192,6 +203,8 @@ export async function joinCamp(invite: string, hooks: PageHooks) {
       if (info?.phase === 'camp') { if (atTable) { location.reload(); return; } ui.phase('camp'); }
     },
     onChat: (lines, replace) => ui.chatLines(lines, replace),
+    // The host gave this spectator a seat (or took it back): the address follows, so a reload comes back to where they are.
+    onSeated: (seat, next) => { if (next) { if (seat >= 0) localStorage.setItem(nameKey(room, seat), name); location.replace(`${location.pathname}${location.search}#seat=${next}&camp=1`); } },
   });
   hooks.guest(guest);
   hooks.back(() => io.send({ type: 'return' }));
