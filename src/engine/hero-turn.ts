@@ -80,7 +80,7 @@ export type AreaChoice = {
   anchors: { hex: Hex; orients: number[] }[];
 };
 export type Choice =
-  | { kind: 'move'; mode: 'walk' | 'jump' | 'fly' | 'teleport'; value: number; hexes: MoveOpt[] }
+  | { kind: 'move'; mode: 'walk' | 'jump' | 'fly' | 'teleport'; value: number; hexes: MoveOpt[]; /** For a drawn path: difficult terrain costs nothing extra, and a jump pays for difficult ground it lands on. */ ignoreDifficult?: boolean; jumpCountsDifficult?: boolean }
   | { kind: 'attack'; value: number; range: number; count: number | 'all'; targets: string[]; every: boolean; area?: AreaChoice; disadvantage: boolean; note?: string; /** The attack the character's token adds when moved to the target (a ranged attack; with several targets the player says which takes it). */ favorite?: number }
   | { kind: 'targets'; what: 'heal' | 'defence' | 'condition' | 'force' | 'command' | 'hurt'; count: number | 'all'; targets: string[]; /** For a command: why nobody is on offer. */ note?: string }
   | { kind: 'force'; target: string; how: 'push' | 'pull'; amount: number; hexes: { hex: Hex; path: Hex[]; notes: string[] }[] }
@@ -225,7 +225,8 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
       const value = ht.left ?? a.value;
       const hexes = moveHexes(board, ht.hero, value, a.mode, monsterRules[aiRulesFor(content)].jumpCountsDifficult, Boolean(a.ignoreDifficult));
       const boss = ht.by ? figure(board, ht.by.commander) : undefined;
-      return { kind: 'move', mode: a.mode, value, hexes: a.endNear && boss ? hexes.filter(x => distance(x.hex, boss.hex) === 1) : hexes };
+      return { kind: 'move', mode: a.mode, value, hexes: a.endNear && boss ? hexes.filter(x => distance(x.hex, boss.hex) === 1) : hexes,
+        ...(a.ignoreDifficult ? { ignoreDifficult: true } : {}), ...(monsterRules[aiRulesFor(content)].jumpCountsDifficult ? { jumpCountsDifficult: true } : {}) };
     }
     case 'attack': {
       const sight = los();

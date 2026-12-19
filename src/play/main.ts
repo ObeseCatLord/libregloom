@@ -9,6 +9,8 @@ import { readScenarioFile, scenarioFile, scenarioFileName } from './scenario-fil
 import { leaveButton, peoplePanel, watchBanner, type PeopleInfo, type PeopleIO } from '../camp/people';
 import { askName } from '../camp/ui';
 import { download, openLoadDialog, openSaveDialog, type FilesIO } from '../camp/files-ui';
+import { boardFromView, drawnPlan, readout, readoutText, type Drawn } from './draw-move';
+import { drawTo, type PathRules } from '../engine/draw-path';
 import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type Draw, type FigureView, type Journal, type PlayView, type Rules, type SeatMember, type Zone } from './rules';
 import { nextMonsterAction } from '../engine/monster-turn';
 import { placeArea } from '../engine/hero-turn';
@@ -50,7 +52,7 @@ const edition = currentEdition();
 let get = browserFetch(importBase(edition));
 const stage = $('#stage');
 const scene = new PlayScene(stage);
-Object.assign(window, { playScene: scene, playView: () => view, playSubmit: (action: Action) => submit(action), playDrawPop: (d: Draw, target: string) => scene.plates.pop(d.attacker, drawPopEl(d, target), 3400) });
+Object.assign(window, { playScene: scene, playView: () => view, playDraw: () => (ui.draw ? { route: ui.draw.route, why: ui.draw.why, live: ui.draw.live } : null), playSubmit: (action: Action) => submit(action), playDrawPop: (d: Draw, target: string) => scene.plates.pop(d.attacker, drawPopEl(d, target), 3400) });
 const topView = $<HTMLButtonElement>('#top-view');
 topView.onclick = () => {
   const top = topView.getAttribute('aria-pressed') !== 'true';
@@ -124,8 +126,12 @@ const ui = {
   atk: { for: '', attacker: undefined as string | undefined, target: undefined as string | undefined, force: ['', ''] as string[] },
   /** The character's card action in progress: the figures picked as targets, the hex picked for a move, the area placed. */
   heroPick: [] as string[], heroHex: null as Hex | null, area: null as { anchor: Hex; orient: number } | null, heroKey: '', skipReason: '',
+  /** A move being drawn (the pointer is down) or staged (let go, waiting for Confirm), and the board hex the pointer was last over. */
+  draw: null as Drawn | null, drawHex: '',
+  /** The initiative-bar entry the pointer is on (a hero id or a monster class), whose cards pop up and whose figures glow. */
+  orderHover: '',
   /** The figure the camera was last kept clear of the panels for. */
-  framed: '',
+  framed: '', framedStep: '',
   /** GM mode: place figures anywhere and edit the table by hand. Off in normal play; on by default on a rules-zoo fixture. */
   gm: false, gmInit: false,
   /** Leaving GM mode with edits pending opens the summary first (`gmReview`); `gmNote` is the log note for the next commit. */
@@ -170,7 +176,7 @@ function restage(actions: Action[]): boolean {
   if (!hosted) return false;
   const history = [...hosted.history];
   try {
-    for (const action of actions) history.push(hosted.rules.apply(history, { id: `gm${history.length}`, revision: history.length - 1, seat: 0, action }));
+    for (const action of actions) history.push(hosted.rules.apply(history, { id: `gm${history.length}`, revision: history.length - 1, seat: 0, action }, true));
   } catch (error) { $('#message').textContent = `GM edit refused: ${(error as Error).message}`; return false; }
   gmStage = actions.length ? { actions, history, base: hosted.history.length - 1 } : null;
   return true;
@@ -717,6 +723,16 @@ function defaultArea(c: Extract<HeroChoiceView, { kind: 'attack' }>) {
   if (c.area?.melee && first && !ui.area) ui.area = { anchor: first.hex, orient: first.orients[0] };
 }
 
+/** The decision box's answer to "who is selected": the figures picked, in the order they were picked (the board numbers them the same way). */
+function selectedLine(v: PlayView): string {
+  const picked = ui.heroPick.map(id => figureById(v, id)).filter((f): f is FigureView => Boolean(f));
+  return picked.length ? ` Selected: ${picked.map((f, i) => `${i + 1}. ${f.label}`).join(', ')}.` : ' Selected: nobody yet.';
+}
+
+/** The path rules of a move the table offers. */
+const movePathRules = (c: { mode: string; value: number; ignoreDifficult?: boolean; jumpCountsDifficult?: boolean }): PathRules =>
+  ({ mode: c.mode === 'jump' ? 'jump' : c.mode === 'fly' ? 'fly' : 'walk', budget: c.value, ignoreDifficult: c.ignoreDifficult, jumpCountsDifficult: c.jumpCountsDifficult });
+
 /** What the board shows for the action in progress: legal hexes and targets, the chosen path, the area preview. */
 function heroBoard(v: PlayView): { reach: Hex[]; plan: PlanMarks } | null {
   const hv = v.hero;
@@ -724,7 +740,11 @@ function heroBoard(v: PlayView): { reach: Hex[]; plan: PlanMarks } | null {
   const c = hv.choice;
   const legal: Hex[] = []; const targets: string[] = []; let route: Hex[] = []; const dest: Hex[] = []; let area: Hex[] = [];
   let ghost: PlanMarks['ghost']; let line: PlanMarks['line'];
-  if (c.kind === 'move' || c.kind === 'force') {
+  if (c.kind === 'move' && c.mode !== 'teleport') {
+    for (const o of c.hexes) legal.push(o.hex);
+    const d = ui.draw?.by === 'hero' && ui.draw.figure === hv.figure ? ui.draw : null;
+    if (d) { const m = drawnPlan(d); route = m.route; dest.push(...m.destinations); ghost = m.ghost; line = m.line; }
+  } else if (c.kind === 'move' || c.kind === 'force') {
     for (const o of c.hexes) legal.push(o.hex);
     const picked = ui.heroHex ? c.hexes.find(o => hexKey(o.hex) === hexKey(ui.heroHex!)) : undefined;
     if (picked) {
@@ -742,13 +762,16 @@ function heroBoard(v: PlayView): { reach: Hex[]; plan: PlanMarks } | null {
     if (c.area) { for (const a of c.area.anchors) if (!c.area.melee) legal.push(a.hex); area = areaHexes(v, c); }
     else targets.push(...c.targets.filter(id => !ui.heroPick.includes(id)));
   }
-  for (const id of ui.heroPick) { const f = figureById(v, id); if (f) area.push(f.hex); }
-  return { reach: legal, plan: { route, destinations: dest, targets, area, ...(ghost ? { ghost } : {}), ...(line ? { line } : {}) } };
+  const picked = ui.heroPick.filter(id => figureById(v, id));
+  return { reach: legal, plan: { route, destinations: dest, targets, area, ...(picked.length ? { picked } : {}), ...(ghost ? { ghost } : {}), ...(line ? { line } : {}) } };
 }
 
 /** Confirms the proposed move or forced move: the table commits it, and the figure then walks the path shown. */
 function confirmStep(v: PlayView, kind: 'move' | 'force', o: { hex: Hex; path: Hex[] }) {
   const hv = v.hero!;
+  // A path the player drew is the path played; a pick without one (a push, a teleport) is the table's own.
+  const drawn = kind === 'move' && ui.draw?.by === 'hero' && ui.draw.figure === hv.figure && ui.draw.route.length > 1 ? ui.draw.route : undefined;
+  if (drawn) { scene.hintPath(hv.figure, drawn); ui.draw = null; submit({ type: 'hero', step: { kind: 'move', hex: drawn.at(-1)!, route: drawn } }); return; }
   const who = kind === 'move' ? hv.figure : (hv.choice as Extract<HeroChoiceView, { kind: 'force' }>).target;
   scene.hintPath(who, o.path);
   submit({ type: 'hero', step: { kind, hex: o.hex } });
@@ -764,8 +787,10 @@ function heroPicked(v: PlayView, pick: Pick): boolean {
   if (c.kind === 'move' || c.kind === 'force') {
     const o = hex ? c.hexes.find(x => hexKey(x.hex) === hexKey(hex)) : undefined;
     if (!o) return false;
-    if (ui.heroHex && hexKey(ui.heroHex) === hexKey(o.hex)) confirmStep(v, c.kind, o);
-    else { ui.heroHex = o.hex; show(v); }
+    // A click only shows the table's own path to the hex (the fallback to dragging); the move happens when it is confirmed.
+    if (c.kind === 'move' && c.mode !== 'teleport') ui.draw = { figure: hv.figure, route: o.path, rules: movePathRules(c), rev: v.revision, by: 'hero' };
+    else ui.heroHex = o.hex;
+    show(v);
     return true;
   }
   if (c.kind === 'summon') {
@@ -861,7 +886,9 @@ function show(v: PlayView) {
   const pendingTie = v.monsters.turn?.pending;
   const tieKey = pendingTie ? `${v.revision}|${pendingTie.kind}|${pendingTie.options.map(o => o.value).join(',')}` : '';
   if (tieKey !== ui.tieKey) { ui.tieKey = tieKey; ui.tiePick = null; }
-  if (stepKey !== ui.heroKey) { ui.heroKey = stepKey; ui.heroPick = []; ui.heroHex = null; ui.area = null; ui.skipReason = ''; }
+  if (stepKey !== ui.heroKey) { ui.heroKey = stepKey; ui.heroPick = []; ui.heroHex = null; ui.area = null; ui.skipReason = ''; if (!ui.draw?.live) ui.draw = null; }
+  // A path staged on an older table is dropped: the board may have changed under it.
+  if (ui.draw && !ui.draw.live && ui.draw.rev !== v.revision) ui.draw = null;
   // A push or pull with one place to end shows its arrow at once; the table only has to confirm.
   const lone = v.hero?.choice;
   if (lone?.kind === 'force' && lone.hexes.length === 1 && !ui.heroHex && heroActs(v)) ui.heroHex = lone.hexes[0].hex;
@@ -912,7 +939,7 @@ function show(v: PlayView) {
   if (engineRuns && chosen && !chosen.moved && v.monsters.turn?.figure) scene.hintPath(v.monsters.turn.figure, chosen.path);
   const snap = snapNext;
   snapNext = false;
-  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: snap || /^Host restored revision/.test(v.log.at(-1)?.text ?? ''), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v, ui.tiePick), batch: ui.gm ? stagedGhosts() : [] })
+  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: snap || /^Host restored revision/.test(v.log.at(-1)?.text ?? ''), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : ui.draw ? drawnPlan(ui.draw) : planMarks(v, ui.tiePick), batch: ui.gm ? stagedGhosts() : [] })
     .then(() => {
       if (view !== v) return;
       // The figure whose turn it is must not sit behind a panel: pan once when the acting figure changes.
@@ -926,6 +953,13 @@ function show(v: PlayView) {
       if (choosing) framing = [figureById(v, choosing.id)].filter(f => f !== undefined);
       const key = (choosing ? `select${v.round}:` : '') + framing.map(f => f.id).join('+') + (engine?.manual ? ':hand' : '');
       if (framing.length && key !== ui.framed) { ui.framed = key; for (const f of framing) scene.keepClear(f.hex, clearRect()); }
+      // A card action that needs the board (a target to pick, a figure to draw a path with) must not have it behind the cards: pan it clear once per step.
+      const stepFor = heroMarks && v.hero ? `${v.revision}:${ui.heroKey}` : '';
+      if (stepFor && stepFor !== ui.framedStep) {
+        ui.framedStep = stepFor;
+        const need = [v.hero!.figure, ...heroMarks!.plan.targets];
+        for (const id of need) { const f = figureById(v, id); if (f) scene.keepClear(f.hex, clearRect()); }
+      }
       stage.dataset.ready = 'ready';
     });
 }
@@ -990,8 +1024,14 @@ function showOrder(v: PlayView) {
     const hero = e.kind === 'hero' ? v.heroes.find(x => x.id === e.id) : undefined;
     const classId = hero?.classId ?? (e as { classId?: string }).classId ?? e.name;
     const f = hero ? figureById(v, hero.id) : v.figures.find(x => x.kind === 'monster' && x.classId === (e as { classId?: string }).classId);
-    return h('li', { className: `${e.kind} ${e.current ? 'current' : ''} ${e.done ? 'done' : ''}`, title: `${e.name} · initiative ${e.initiative}${f ? ` · ${f.hp}/${f.maxHp} HP` : ''}`,
-      data: { initiative: String(e.initiative) } },
+    const key = hero?.id ?? (e as { classId?: string }).classId ?? e.name;
+    const enter = () => { ui.orderHover = key; showOrderPop(v); };
+    const leave = () => { if (ui.orderHover === key) { ui.orderHover = ''; showOrderPop(v); } };
+    return h('li', { className: `${e.kind} ${e.current ? 'current' : ''} ${e.done ? 'done' : ''}${ui.orderHover === key ? ' hover' : ''}`, tabIndex: 0, role: 'button', aria: { label: `${e.name}, initiative ${e.initiative}: show on the board` },
+      data: { initiative: String(e.initiative), order: key },
+      onmouseenter: enter, onmouseleave: leave, onfocus: enter, onblur: leave,
+      onclick: () => orderClick(v, e),
+      onkeydown: (ev: KeyboardEvent) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); orderClick(v, e); } } } as Partial<HTMLLIElement>,
       h('span', { className: 'init', textContent: String(e.initiative) }),
       svgBox(heroCrestSvg(String(classId)), 'order-portrait'),
       h('span', { className: 'order-name', textContent: e.name }),
@@ -999,6 +1039,46 @@ function showOrder(v: PlayView) {
   }));
   wrap.hidden = !v.order.length;
   list.hidden = !v.order.length;
+  showOrderPop(v);
+}
+
+/** The figures an initiative-bar entry stands for: the hero, or every monster of the group on the board. */
+function orderFigures(v: PlayView, key: string): FigureView[] {
+  const hero = v.heroes.find(x => x.id === key);
+  return hero ? v.figures.filter(f => f.id === hero.id && f.alive) : v.figures.filter(f => f.kind === 'monster' && f.classId === key && f.alive);
+}
+const orderPop = h('div', { id: 'order-pop', className: 'order-pop', role: 'tooltip', hidden: true });
+document.body.append(orderPop);
+/** Pointing at an initiative portrait: its figures ring on the board and its turn card (a monster's ability card, or a hero's two) opens under it. */
+function showOrderPop(v: PlayView) {
+  const key = ui.orderHover;
+  const li = key ? document.querySelector<HTMLElement>(`#order li[data-order="${CSS.escape(key)}"]`) : null;
+  if (!key || !li) { orderPop.hidden = true; orderPop.replaceChildren(); scene.emphasize([]); return; }
+  scene.emphasize(orderFigures(v, key).map(f => f.hex));
+  const hero = v.heroes.find(x => x.id === key);
+  const cls = v.monsterClasses.find(m => m.classId === key);
+  const cards: HTMLElement[] = hero?.plan && 'cards' in hero.plan ? hero.plan.cards.map((c, i) => cardEl(c, { size: 'small', lead: c.id === (hero.plan as { lead: number }).lead }))
+    : cls?.card ? [monsterCardEl(cls.name, cls.card)] : [];
+  const entry = v.order.find(o => (o.kind === 'hero' ? o.id : (o as { classId: string }).classId) === key);
+  orderPop.replaceChildren(h('div', { className: 'order-pop-title', textContent: `${entry?.name ?? ''} · initiative ${entry?.initiative ?? ''}` }),
+    cards.length ? h('div', { className: 'order-pop-cards' }, ...cards) : h('p', { className: 'help', textContent: hero?.plan && 'rest' in hero.plan ? 'Long resting this round.' : 'No card shown yet.' }));
+  orderPop.hidden = false;
+  const box = li.getBoundingClientRect();
+  orderPop.style.top = `${box.bottom + 8}px`;
+  orderPop.style.left = `${Math.max(8, Math.min(box.left + box.width / 2 - orderPop.offsetWidth / 2, innerWidth - orderPop.offsetWidth - 8))}px`;
+}
+/** Clicking an initiative portrait: the camera centres on that figure and selects it (a monster group: the one whose turn it is, else the first). */
+function orderClick(v: PlayView, e: PlayView['order'][number]) {
+  const key = e.kind === 'hero' ? e.id : (e as { classId: string }).classId;
+  const list = orderFigures(v, key);
+  const f = list.find(x => onTurn(v, x) && x.id === ui.inspect) ?? list.find(x => x.id === ui.inspect) ?? list.sort((a, b) => Number(b.elite) - Number(a.elite) || (a.standee ?? 0) - (b.standee ?? 0))[0];
+  if (!f) { $('#message').textContent = `${e.name} is not on the board.`; return; }
+  const actor = figureById(v, ui.actor);
+  ui.prop = undefined;
+  if (canControl(v, f) && onTurn(v, f) && (!actor || sideOf(actor) === sideOf(f))) ui.actor = f.id;
+  ui.inspect = f.id;
+  scene.focusOn(f.hex);
+  show(v);
 }
 
 /**
@@ -1201,7 +1281,7 @@ function hintText(v: PlayView): string {
   const engineActs = (v.monsters.mode ?? 'off') !== 'off' && (Boolean(v.monsters.turn?.figure) || actor.kind === 'monster');
   if (engineActs) return '';
   const budget = moveBudget(v, actor);
-  return `${actor.label}${budget ? ` · move ${budget}` : ''} · click a green hex to move, click an enemy to attack${ui.gm ? ' · GM mode: any hex' : ''}`;
+  return `${actor.label}${budget ? ` · move ${budget}` : ''} · drag your figure along the path you want to move, click an enemy to attack${ui.gm ? ' · GM mode: any hex' : ''}`;
 }
 
 /** The "skip" reason field that goes with a skip button. */
@@ -1274,7 +1354,10 @@ function monsterDecision(v: PlayView, c: { classId: string; name: string; initia
     const standees = v.figures.filter(f => f.kind === 'monster' && f.classId === c.classId).sort((a, b) => Number(b.elite) - Number(a.elite) || a.standee - b.standee);
     extras.push(h('div', { className: 'standees' }, ...standees.map(f => button(`${f.elite ? '★ ' : ''}${f.label} · ${f.hp}/${f.maxHp}`, () => { ui.actor = f.id; ui.inspect = f.id; show(v); }, { className: ui.actor === f.id ? 'chosen' : '', aria: { label: `Act with ${f.label}` } }))));
   }
-  if (!mt?.manual) buttons.push({ label: `End ${c.name} turn`, primary: byHand, run: () => { ui.actor = undefined; submit({ type: 'end-turn' }); } });
+  const staged = byHand ? handDrawParts(v) : { buttons: [] as DecisionButton[] };
+  buttons.push(...staged.buttons);
+  if (staged.detail) detail = staged.detail;
+  if (!mt?.manual) buttons.push({ label: `End ${c.name} turn`, primary: byHand && !staged.buttons.length, run: () => { ui.actor = undefined; submit({ type: 'end-turn' }); } });
   return { prompt: mt?.figure ? `${mt.figureLabel} is acting` : prompt, detail: mt?.figure ? mt.text ?? undefined : detail, buttons, extras, notes };
 }
 
@@ -1309,14 +1392,22 @@ function heroStepDecision(v: PlayView): Decision {
   buttons.push(...payButtons);
   if (c?.kind === 'move' || c?.kind === 'force') {
     const o = ui.heroHex ? c.hexes.find(x => hexKey(x.hex) === hexKey(ui.heroHex!)) : undefined;
+    const drawing = c.kind === 'move' && c.mode !== 'teleport' && ui.draw?.by === 'hero' && ui.draw.figure === hv.figure ? ui.draw : null;
     const head = c.kind === 'move' ? `${c.mode === 'walk' ? 'Move' : c.mode === 'jump' ? 'Jump' : c.mode === 'fly' ? 'Fly' : 'Teleport'} ${c.value}` : `${c.how === 'push' ? 'Push' : 'Pull'} ${v.figures.find(f => f.id === c.target)?.label ?? ''} ${c.amount}`;
+    if (c.kind === 'move' && c.mode !== 'teleport') {
+      const rd = drawing && drawing.route.length > 1 ? readout(v, drawing) : null;
+      prompt = !c.hexes.length ? `${head}: nowhere to go.` : rd ? `${head}: ${readoutText(rd, drawing!)}. Confirm to walk it (the ghost shows where you would end up), or drag again to redraw.` : `${head}: drag your figure along the path you want, backing up by dragging back. A click on a green hex shows the shortest way.`;
+      if (rd) buttons.push({ label: 'Confirm move', primary: true, disabled: !rd.legal, title: rd.problem ?? undefined, run: () => confirmStep(v, 'move', { hex: drawing!.route.at(-1)!, path: drawing!.route }) },
+        { label: 'Clear path', run: () => { ui.draw = null; show(v); } });
+      if (hv.left) buttons.push({ label: 'Stop here', run: () => submit({ type: 'hero', step: { kind: 'done' } }) });
+    } else {
     prompt = c.hexes.length ? `${head}: ${o ? `the ghost shows where you would end up. Confirm to walk it, or click another green hex. Path of ${o.path.length - 1}${'cost' in o ? `, cost ${o.cost}` : ''}${o.notes.length ? `: ${o.notes.join('; ')}` : ''}.` : 'click a green hex to see where you would end up.'}` : `${head}: nowhere to go.`;
     if (o) buttons.push({ label: c.kind === 'move' ? 'Confirm move' : `Confirm ${c.how}`, primary: true, run: () => confirmStep(v, c.kind, o) });
-    if (c.kind === 'move' && hv.left) buttons.push({ label: 'Stop here', run: () => submit({ type: 'hero', step: { kind: 'done' } }) });
+    }
   } else if (c?.kind === 'attack') {
     defaultArea(c);
     const need = c.area ? (c.area.melee ? 'Turn the area to face your targets' : 'Click a green hex to place the area') : c.every ? `Attack ${c.targets.length} target${c.targets.length === 1 ? '' : 's'}` : `Pick ${c.count === 'all' ? 'targets' : `up to ${c.count} target${c.count === 1 ? '' : 's'}`} on the board`;
-    prompt = `Attack ${c.value}${c.range > 1 ? `, range ${c.range}` : ''}: ${need}.${c.disadvantage ? ' Disadvantage: an enemy is next to you.' : ''}${c.note ? ` ${c.note}` : ''}`;
+    prompt = `Attack ${c.value}${c.range > 1 ? `, range ${c.range}` : ''}: ${need}.${selectedLine(v)}${c.disadvantage ? ' Disadvantage: an enemy is next to you.' : ''}${c.note ? ` ${c.note}` : ''}`;
     if (c.area) {
       const legal = ui.area ? c.area.anchors.find(a => hexKey(a.hex) === hexKey(ui.area!.anchor))?.orients ?? [] : [];
       const rot = () => { if (!ui.area || legal.length < 2) return; ui.area = { ...ui.area, orient: legal[(legal.indexOf(ui.area.orient) + 1) % legal.length] }; show(v); };
@@ -1327,7 +1418,7 @@ function heroStepDecision(v: PlayView): Decision {
       run: () => submit({ type: 'hero', step: { kind: 'attack', ...(c.every ? {} : { targets: ui.heroPick }) } }) });
   } else if (c?.kind === 'targets') {
     const names = (ids: string[]) => ids.map(id => v.figures.find(f => f.id === id)?.label ?? id).join(', ');
-    prompt = c.targets.length ? `Pick ${c.count === 'all' ? 'the targets' : `up to ${c.count}`} (${names(c.targets)}).` : 'No legal target.';
+    prompt = c.targets.length ? `Pick ${c.count === 'all' ? 'the targets' : `up to ${c.count}`} (${names(c.targets)}).${selectedLine(v)}` : 'No legal target.';
     buttons.push({ label: 'Confirm', primary: true, disabled: !c.targets.length || (c.count !== 'all' && !ui.heroPick.length), run: () => submit({ type: 'hero', step: { kind: 'targets', targets: c.count === 'all' ? c.targets : ui.heroPick } }) });
   } else if (c?.kind === 'hexes') {
     const verb = c.what === 'create' ? 'Place' : c.what === 'destroy' ? 'Destroy' : 'Designate';
@@ -1390,12 +1481,14 @@ function heroTurnDecision(v: PlayView): Decision {
     h('div', { className: 'zones' }, ...plan.map(card => h('label', {}, `${card.name} → `, h('select', { aria: { label: `${card.name} goes to` }, onchange: (e: Event) => { ui.zones[card.id] = (e.target as HTMLSelectElement).value as Zone; } } as Partial<HTMLSelectElement>,
       ...(['discard', 'lost', 'active'] as Zone[]).map(z => { const o = new Option(z, z); o.selected = zoneFor(card) === z; return o; }))))));
   const buttons: DecisionButton[] = [];
+  const staged = handDrawParts(v);
+  buttons.push(...staged.buttons);
   if (x.used.length) buttons.push({ label: 'Take back last half', run: () => submit({ type: 'unuse' }) });
   buttons.push({ label: 'End turn', primary: true, run: () => { const zones: Record<string, Zone> = {}; for (const card of plan) zones[card.id] = zoneFor(card); submit({ type: 'end-turn', zones }); } });
   const hint = hintText(v);
   const prompt = x.used.length === 2 ? (v.heroMode ? 'Both halves played. End your turn.' : 'Both halves played. Resolve them on the board, then end your turn.') : `${x.name}'s turn · ${c.initiative}: play one top half and one bottom half from your cards.`;
   const drawn = v.lastDraw && v.lastDraw.attacker === x.id ? v.lastDraw.text : '';
-  return { prompt, detail: [drawn, hint].filter(Boolean).join(' · ') || undefined, extras: [options], buttons };
+  return { prompt, detail: [drawn, staged.detail ?? hint].filter(Boolean).join(' · ') || undefined, extras: [options], buttons };
 }
 
 /** The pick, ready and rest controls of card selection. */
@@ -1819,13 +1912,7 @@ function showInspect(v: PlayView) {
           button('+ Bless', () => submit({ type: 'modifier-card', figure: f.id, card: 'bless' }), { className: 'cond-toggle bless', aria: { label: `Bless ${f.label}` } }),
           button('+ Curse', () => submit({ type: 'modifier-card', figure: f.id, card: 'curse' }), { className: 'cond-toggle curse', aria: { label: `Curse ${f.label}` } }))),
       h('div', { className: 'fp-mods-body', data: { deck: deck.key }, tabIndex: 0 }, deckPips(deck.deck, 'compact'))) : null,
-    card && !card.lines.every(l => l === '(no card data)') ? h('section', { className: 'fp-sec fp-card' },
-      h('div', { className: 'section-micro-label', textContent: `Ability card · initiative ${card.initiative}` }),
-      monsterCardEl(monsterName(v, f.classId), card, 'mini')) : null,
-    hero ? h('section', { className: 'fp-sec fp-chosen' }, h('div', { className: 'section-micro-label', textContent: 'Chosen cards' }),
-      hero.plan ? ('rest' in hero.plan ? h('p', { className: 'help', textContent: 'Resting this round.' })
-        : h('ul', { className: 'card-lines' }, ...hero.plan.cards.map((c, i) => h('li', {}, `${c.name} · ${c.initiative}${i === (hero.plan as { lead: number }).lead ? ' (leads)' : ''}`))))
-        : h('p', { className: 'help', textContent: hero.ready ? 'Chosen, face down.' : hero.exhausted ? 'Exhausted.' : 'Not chosen yet.' })) : null,
+    turnCards(v, f, hero, card),
     attackSection(v, f),
     h('section', { className: 'fp-sec fp-conds' },
       h('div', { className: 'section-micro-label', textContent: 'Conditions and effects' }),
@@ -1840,6 +1927,25 @@ function showInspect(v: PlayView) {
     itemList(v, f),
     h('p', { className: 'fp-hint', textContent: 'Esc or a click on the empty board puts this away.' }),
   ));
+}
+
+/**
+ * The figure's turn card or cards, one layout for every figure: a monster group's ability card, or the two cards a character chose
+ * (the one that leads first), drawn by the same card component at the same size, in the same place in the panel.
+ */
+function turnCards(v: PlayView, f: FigureView, hero: SeatHero | undefined, card: { initiative: number; lines: string[] } | null | undefined) {
+  let cards: HTMLElement[] = [], note = '', label = 'Turn card';
+  if (f.kind === 'monster') {
+    if (card) { cards = [monsterCardEl(monsterName(v, f.classId), card, 'full')]; label = `Ability card · initiative ${card.initiative}`; }
+    else note = 'No ability card drawn this round.';
+  } else if (hero) {
+    label = 'Turn cards';
+    if (hero.plan && 'cards' in hero.plan) { const lead = (hero.plan as { lead: number }).lead; cards = hero.plan.cards.map(c => cardEl(c, { size: 'small', lead: c.id === lead })); }
+    else note = hero.plan ? 'Resting this round.' : hero.ready ? 'Chosen, face down.' : hero.exhausted ? 'Exhausted.' : 'Not chosen yet.';
+  } else return null;
+  return h('section', { className: 'fp-sec fp-cards', data: { cards: String(cards.length) } },
+    h('div', { className: 'section-micro-label', textContent: label }),
+    cards.length ? h('div', { className: 'fp-card-row' }, ...cards) : h('p', { className: 'help', textContent: note }));
 }
 
 /** A character's items: use one (counting use circles), or set it back to ready. */
@@ -2196,12 +2302,10 @@ scene.onPick = (pick: Pick) => {
   const prop = v.board.props.find(p => p.id === pick.prop);
   const actor = figureById(v, ui.actor);
   if (pick.hex && actor && canControl(v, actor) && (!prop || prop.kind !== 'obstacle')) {
-    // Placing a figure anywhere is a GM move. Normal play moves it only to a hex it can reach (the green ones).
-    const reachable = onTurn(v, actor) && reach(v, actor, moveBudget(v, actor)).some(x => hexKey(x) === hexKey(pick.hex!));
-    if (ui.gm || reachable) { submit({ type: 'move', figure: actor.id, hex: pick.hex }); return; }
-    // A token the figure cannot reach is looked at instead: its popup says what it is.
+    // A click never moves a piece: a move is drawn by dragging the figure (a GM drags any piece anywhere).
+    // A token on the hex is looked at instead: its popup says what it is.
     if (prop) { ui.prop = prop.id; ui.inspect = undefined; show(v); return; }
-    if (!v.hero) $('#message').textContent = 'That hex is out of reach. Turn on GM mode to place a figure anywhere.';
+    if (!v.hero && onTurn(v, actor) && moveBudget(v, actor) && !ui.gm) $('#message').textContent = 'To move, drag your figure along the path you want, then confirm.';
     // A click on the empty board that moves nothing puts the figure panel away.
     if (ui.inspect) { ui.inspect = undefined; show(v); }
     return;
@@ -2210,6 +2314,73 @@ scene.onPick = (pick: Pick) => {
   ui.inspect = undefined;
   show(v);
 };
+// ---- a drawn move: the figure that has a move to make is dragged along the path wanted; the ghost and the line follow the pointer ----
+/** What a path may be drawn for now: the figure, its rules, and whether the table plays it as a card action or a plain move. */
+function drawSubject(v: PlayView | null): { figure: string; rules: PathRules; by: 'hero' | 'hand' } | null {
+  if (!v || ui.gm || v.result) return null;
+  const hv = v.hero;
+  if (hv?.choice?.kind === 'move' && heroActs(v) && hv.choice.mode !== 'teleport') return { figure: hv.figure, rules: movePathRules(hv.choice), by: 'hero' };
+  if (v.hero || v.heroMode || v.phase !== 'turns') return null;
+  const actor = figureById(v, ui.actor);
+  if (!actor || !onTurn(v, actor) || !canControl(v, actor) || ((v.monsters.mode ?? 'off') !== 'off' && Boolean(v.monsters.turn?.figure))) return null;
+  const budget = moveBudget(v, actor);
+  return budget ? { figure: actor.id, rules: { mode: 'walk', budget }, by: 'hand' } : null;
+}
+let drawBoardMemo: { v: PlayView; board: ReturnType<typeof boardFromView> } | null = null;
+const drawBoard = (v: PlayView) => (drawBoardMemo?.v === v ? drawBoardMemo.board : (drawBoardMemo = { v, board: boardFromView(v) }).board);
+scene.canDraw = id => Boolean(drawSubject(view)?.figure === id);
+scene.onPathStart = id => {
+  const v = view, sub = drawSubject(v), f = v && figureById(v, id);
+  if (!v || !sub || !f) return;
+  showTip(null);
+  ui.draw = { figure: id, route: [f.hex], rules: sub.rules, rev: v.revision, by: sub.by, live: true };
+  ui.drawHex = hexKey(f.hex);
+  document.body.classList.add('drawing-path');
+  scene.setPlan(drawnPlan(ui.draw));
+};
+scene.onPath = (hex, x, y) => {
+  const v = view, d = ui.draw;
+  if (!v || !d?.live) return;
+  if (!hex) { showDragNote('Off the board: the path stays as it was', x, y, 'off'); return; }
+  const k = hexKey(hex);
+  if (k !== ui.drawHex) {
+    ui.drawHex = k;
+    const r = drawTo(drawBoard(v), d.figure, d.rules, d.route, hex);
+    d.route = r.route; d.why = r.why;
+    scene.setPlan(drawnPlan(d));
+  }
+  const rd = readout(v, d);
+  if (d.why) showDragNote(d.why, x, y, 'bad');
+  else showDragNote(d.route.length > 1 ? `${rd.cost} of ${rd.budget} points · ${rd.left} left${rd.notes.length ? ` · ${rd.notes[rd.notes.length - 1]}` : ''}` : `${rd.budget} points`, x, y, 'ok');
+};
+scene.onPathEnd = () => {
+  const v = view, d = ui.draw;
+  clearDragNote();
+  document.body.classList.remove('drawing-path');
+  if (!v || !d) return;
+  d.live = false; d.why = undefined;
+  if (d.route.length < 2) ui.draw = null;
+  else { const end = figureById(v, d.figure) && d.route.at(-1)!; if (end) scene.keepClear(end, clearRect()); }
+  show(v);
+};
+/** Confirms a path drawn for a table that resolves by hand: the figure walks it as a plain move. */
+function confirmHandDraw(v: PlayView) {
+  const d = ui.draw;
+  if (!d || d.by !== 'hand' || d.route.length < 2) return;
+  const rd = readout(v, d);
+  if (!rd.legal) return;
+  scene.hintPath(d.figure, d.route);
+  ui.draw = null;
+  submit({ type: 'move', figure: d.figure, hex: d.route.at(-1)!, route: d.route, springs: rd.springs });
+}
+/** The buttons and line for a path staged on a table that resolves by hand. */
+function handDrawParts(v: PlayView): { buttons: DecisionButton[]; detail?: string } {
+  const d = ui.draw;
+  if (!d || d.by !== 'hand' || d.live || d.route.length < 2) return { buttons: [] };
+  const rd = readout(v, d);
+  return { detail: `${figureById(v, d.figure)?.label ?? 'Figure'}: ${readoutText(rd, d)}.`,
+    buttons: [{ label: 'Confirm move', primary: true, disabled: !rd.legal, title: rd.problem ?? undefined, testid: 'confirm-move', run: () => confirmHandDraw(v) }, { label: 'Clear path', run: () => { ui.draw = null; show(v); } }] };
+}
 scene.onDrag = (figure, hex) => {
   if (!view) return;
   const f = figureById(view, figure);
@@ -2346,6 +2517,13 @@ function startPieceDrag(event: PointerEvent, piece: Piece, chip: HTMLElement) {
   chip.blur();
 }
 window.addEventListener('keydown', event => {
+  if (view && ui.draw && (event.key === 'Escape' || event.key === 'Enter' || event.key === 'Backspace') && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement)) {
+    // The keyboard's way with a staged path: Backspace takes the last hex off, Enter confirms, Escape clears it.
+    if (event.key === 'Escape') ui.draw = null;
+    else if (event.key === 'Backspace') { ui.draw.route = ui.draw.route.slice(0, -1); if (ui.draw.route.length < 2) ui.draw = null; }
+    else if (!ui.draw.live) { const c = view.hero?.choice; const d = ui.draw; if (d.by === 'hand') confirmHandDraw(view); else if (c?.kind === 'move' && readout(view, d).legal) confirmStep(view, 'move', { hex: d.route.at(-1)!, path: d.route }); else return; event.preventDefault(); return; }
+    event.preventDefault(); show(view); return;
+  }
   if (event.key === 'Escape' && view) {
     if (openDrawer) { setDrawer(null); return; }
     ui.actor = undefined; ui.inspect = undefined; ui.prop = undefined; show(view);

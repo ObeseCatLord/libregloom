@@ -147,3 +147,21 @@ test('draw: a drawn route that crosses a trap springs it, and a route that avoid
   const check = checkRoute(board, 'rope', rulesOf(t), o.path);
   assert.ok(check.ok && check.springs.length >= 1);
 });
+
+test('a bare move action cannot walk a character on a table that plays cards a step at a time: only the card\'s move (which spends the points) or a GM edit can', () => {
+  const t = stride();
+  const me = t.fig('rope').hex;
+  const [a, b] = openNeighbours(t, me);
+  assert.throws(() => t.act({ type: 'move', figure: 'rope', hex: a }), /Move with the card/);
+  assert.ok(same(t.fig('rope').hex, me));
+  // The card's move spends the whole half: a second walk in the same turn has nothing to draw on.
+  t.act({ type: 'hero', step: { kind: 'move', hex: a, route: [me, a] } });
+  assert.ok(same(t.fig('rope').hex, a));
+  assert.throws(() => t.act({ type: 'move', figure: 'rope', hex: b }), /Move with the card/);
+  assert.throws(() => t.act({ type: 'hero', step: { kind: 'move', hex: b, route: [a, b] } }), /no move|nothing|not your|Pick|half/i);
+  // A GM edit (carried in a commit, or staged by the host's page) still places a figure anywhere.
+  const gm = t.rules.apply(t.history, { id: 'g', revision: t.history.length - 1, seat: 0, action: { type: 'move', figure: 'rope', hex: b } }, true);
+  assert.ok(same(gm.figures.find(f => f.id === 'rope')!.hex, b));
+  t.act({ type: 'gm-commit', actions: [{ type: 'move', figure: 'rope', hex: me }], summary: ['Rope moved'] });
+  assert.ok(same(t.fig('rope').hex, me));
+});

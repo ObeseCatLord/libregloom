@@ -42,6 +42,11 @@ test('bundled states have unique ids, a theme from the lists and a one-line labe
 const moments: Record<string, (s: PlayState, v: ReturnType<ReturnType<typeof fixtureTable>['rules']['view']>) => void> = {
   'cards-three-heroes': (s, v) => { assert.equal(s.phase, 'select'); assert.deepEqual(v.controls, ['rope', 'scribe', 'monk']); assert.ok(s.heroes.every(h => !h.plan)); },
   'half-played-move': (s, v) => { assert.equal(v.current?.kind, 'hero'); assert.equal(v.hero?.choice?.kind, 'move'); },
+  'move-draw-path': (_s, v) => { const c = v.hero?.choice; assert.equal(c?.kind, 'move'); assert.ok(c.kind === 'move' && c.mode === 'walk' && c.value === 4); },
+  'attack-targets': (_s, v) => { const c = v.hero?.choice; assert.equal(c?.kind, 'attack'); assert.ok(c.kind === 'attack' && c.targets.length >= 2 && c.count === 2); },
+  'initiative-cards': (_s, v) => { assert.ok(v.order.some(o => o.kind === 'monster')); assert.ok(v.monsterClasses.every(m => m.card)); assert.ok(v.heroes.every(h => h.plan)); },
+  'turn-cards-panel-hero': (_s, v) => { assert.ok(v.heroes.find(h => h.id === 'rope')!.plan && 'cards' in v.heroes.find(h => h.id === 'rope')!.plan!); },
+  'turn-cards-panel-monster': (_s, v) => { assert.ok(v.monsterClasses[0].card); assert.ok(v.figures.some(f => f.id === 'hound-1')); },
   'committed-cards': (_s, v) => { assert.equal(v.current?.kind, 'hero'); assert.ok(v.heroes.find(h => h.id === 'rope')!.plan && 'cards' in v.heroes.find(h => h.id === 'rope')!.plan!); assert.equal(v.hero?.choice ?? null, null); },
   'card-faces': (_s, v) => { assert.equal(v.current?.kind, 'hero'); assert.equal(v.heroes.find(h => h.id === 'rope')!.used.length, 0); },
   'aoe-placement': (_s, v) => { const c = v.hero?.choice; assert.equal(c?.kind, 'attack'); assert.ok(c.kind === 'attack' && c.area); },

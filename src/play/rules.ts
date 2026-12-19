@@ -2751,10 +2751,16 @@ export function createRules(content: Content) {
     }
   }
 
-  function apply(history: readonly PlayState[], command: Command): PlayState {
+  /** `viaGm`: the host's GM edit (staged in the page, or carried in a gm-commit): the only way a character moves outside its card's move. */
+  function apply(history: readonly PlayState[], command: Command, viaGm = false): PlayState {
     const revision = history.length - 1;
     const state = history[revision];
     const { action, seat } = command;
+    // With characters played a card action at a time, a figure of the party moves by its card's move (a hero step, which spends the points) or by a GM edit: a bare move would walk it any distance, any number of times.
+    if (action.type === 'move' && !action.forced && !viaGm && state.heroMode === 'auto') {
+      const mover = state.figures.find(f => f.id === action.figure);
+      if (mover && (mover.kind === 'hero' || mover.kind === 'summon')) throw Error('Move with the card: play its move and draw the path, or use GM mode to place a figure by hand.');
+    }
     // A camp seats up to four people whatever the number of characters (`players` scales the scenario), so seats go past it.
     if (!Number.isInteger(seat) || seat < 0 || seat >= Math.max(state.players, MAX_SEATS)) throw Error('Unknown seat.');
     if (action.type === 'rollback') {
@@ -2782,7 +2788,7 @@ export function createRules(content: Content) {
       const scratch = [...history];
       for (const edit of action.actions) {
         if (!edit || typeof edit !== 'object' || ['rollback', 'propose', 'gm-batch', 'gm-commit'].includes(edit.type)) throw Error('That cannot be part of a GM commit.');
-        scratch.push(apply(scratch, { id: command.id, revision: scratch.length - 1, seat, action: edit }));
+        scratch.push(apply(scratch, { id: command.id, revision: scratch.length - 1, seat, action: edit }, true));
       }
       const note = action.note?.trim();
       return { ...scratch[scratch.length - 1], parentRevision: revision, batchFrom: revision,

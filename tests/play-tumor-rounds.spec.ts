@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { besideOf, key, ready, chooseCards, clickHex, commitGm, gm, monsterTurn, openTable, playRound, settled, shots, step, viewOf } from './play-helpers';
+import { besideOf, key, ready, chooseCards, clickHex, dragFigure, commitGm, gm, monsterTurn, openTable, playRound, settled, shots, step, viewOf } from './play-helpers';
 
 // Plays imported scenarios at a three-seat table in three tabs. Needs a private import of an owned Gloomhaven Digital install; skips without one.
 const cache = process.env.LIBREGLOOM_DIGITAL_CACHE ?? join(homedir(), '.cache/libregloom/digital');
@@ -31,7 +31,7 @@ test('Hidden Tumor plays two rounds with a door reveal, a conditioned attack and
       const hero = v.figures.find(f => f.id === me.id)!;
       const zealot = v.figures.filter(f => f.classId === 'ZealotID').sort((x, y) => x.standee - y.standee)[0];
       const spot = besideOf(v, zealot.hex, hero.hex);
-      if (spot) { await gm(s.page); await clickHex(s.page, spot); await expect.poll(async () => key((await viewOf(s.page))!.figures.find(f => f.id === me.id)!.hex)).toBe(key(spot)); await commitGm(s.page); await ready(s.page); }
+      if (spot) { await gm(s.page); await dragFigure(s.page, hero.hex, spot); await expect.poll(async () => key((await viewOf(s.page))!.figures.find(f => f.id === me.id)!.hex)).toBe(key(spot)); await commitGm(s.page); await ready(s.page); }
       await clickHex(s.page, zealot.hex);
       await s.page.getByLabel('Add poison').check();
       await s.page.getByRole('button', { name: `Attack ${zealot.label}` }).click();
@@ -56,7 +56,7 @@ test('Hidden Tumor plays two rounds with a door reveal, a conditioned attack and
       // Walk onto the door: Room 2 and the Blood Tumor appear.
       const door = v.board.props.find(p => p.kind === 'door')!;
       await gm(s.page);
-      await clickHex(s.page, door.hex);
+      await dragFigure(s.page, v.figures.find(f => f.id === (c as { id: string }).id)!.hex, door.hex);
       await commitGm(s.page);
       await expect(page.locator('#monsters')).toContainText('10 monsters on the board');
       await expect(page.locator('#monsters')).toContainText('Blood Tumor');
@@ -76,7 +76,7 @@ test('Hidden Tumor plays two rounds with a door reveal, a conditioned attack and
     const s = seats[v.heroes.find(h => h.id === (v.current as { id: string }).id)!.seat!];
     void c;
     await gm(s.page);
-    await clickHex(s.page, v.board.props.find(p => p.kind === 'door')!.hex);
+    await dragFigure(s.page, v.figures.find(f => f.id === (v.current as { id: string }).id)!.hex, v.board.props.find(p => p.kind === 'door')!.hex);
     await commitGm(s.page);
     await expect(page.locator('#monsters')).toContainText('10 monsters on the board');
     opened = true;

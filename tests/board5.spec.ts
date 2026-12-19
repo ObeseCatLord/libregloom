@@ -138,7 +138,7 @@ test.describe('the selected figure', () => {
     await clickHex(page, scribe.hex);
     const panel = page.locator('#inspect');
     await expect(panel.locator('h2')).toContainText(scribe.label);
-    await expect(panel.locator('.fp-chosen')).toBeVisible();
+    await expect(panel.locator('.fp-cards')).toBeVisible();
     await expect(panel.locator('.fp-conds')).toBeVisible();
     await expect(panel.locator('.fp-mods')).toBeVisible();
     await expect(panel.getByRole('button', { name: `Damage ${scribe.label} 1` })).toBeVisible();
