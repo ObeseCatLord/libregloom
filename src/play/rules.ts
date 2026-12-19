@@ -2410,6 +2410,8 @@ export function createRules(content: Content) {
       revision, seat, scenarioId: s.scenarioId, title: s.title, players: s.players, level: s.level, round: s.round, phase: s.phase, result: s.result,
       objectives: { win: scenario.winObjectives, lose: scenario.loseObjectives },
       ruleset, notes: (scenario as { notes?: string[] }).notes ?? [], generatedLayout: (scenario as { layout?: string }).layout === 'generated',
+      /** Which imported scenario this is, so a client that has art for it can dress the table (no content; see src/art/skin). */
+      art: { edition: String((scenario as { edition?: string }).edition ?? ''), index: String((scenario as { index?: string }).index ?? ''), layout: String((scenario as { layout?: string }).layout ?? '') },
       lootDeck: s.lootDeck ? { draw: s.lootDeck.draw.length, drawn: s.lootDeck.drawn } : null,
       pendingAttack: s.pendingAttack ?? null,
       heroMode: s.heroMode ?? null,

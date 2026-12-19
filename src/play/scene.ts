@@ -9,6 +9,8 @@ import { heroRecipe, monsterRecipe } from '../art/kit';
 import { Torchlight } from '../art/torchlight';
 import { FLOOR_TOP } from '../art/floor';
 import { drawBoard, frameBoard, ring, standFigure, tileGeometry, type Pickable } from '../art/scenario-board';
+import { ArtBoard, ART_LIFT, type ArtFigure } from '../art/skin/board';
+import { artFor, library } from '../art/skin/library';
 import type { FigureView, PlayView } from './rules';
 import type { Ghost, PlanMarks } from './plan-marks';
 
@@ -249,9 +251,15 @@ export class PlayScene {
   private readonly emphasis = new T.Group();
   private readonly torches = new Torchlight();
   private readonly mixers = new Map<string, T.AnimationMixer>();
-  private readonly figures = new Map<string, { group: T.Group; label: T.Sprite; key: string; hex: string }>();
+  private readonly figures = new Map<string, { group: T.Group; label: T.Sprite; key: string; hex: string; art?: ArtFigure }>();
+  /** The authored art for this scenario (GH2E 1 and 2, from this client's private files), when it is loaded and fits. */
+  private art: ArtBoard | null = null;
+  private artPending = '';
+  private lastShow: { view: PlayView; marks: Marks } | null = null;
+  private orbiting = false;
+  private readonly hemi = new T.HemisphereLight('#9aa8c4', '#3a2c20', 1.25);
   /** Figures that have left the table and are still playing out their exit (a walk, a trap, a fade). */
-  private readonly leavers = new Map<string, { group: T.Group; label: T.Sprite }>();
+  private readonly leavers = new Map<string, { group: T.Group; label: T.Sprite; art?: ArtFigure }>();
   /** Loot coins already on the table, so a new one pops in. */
   private readonly seenLoot = new Set<string>();
   /** How long the exits of this revision take before a dropped coin pops. */
@@ -316,7 +324,9 @@ export class PlayScene {
     stage.append(renderer.domElement);
     this.orbit = new OrbitControls(camera, renderer.domElement);
     this.orbit.maxPolarAngle = Math.PI * .48;
-    scene.add(new T.HemisphereLight('#9aa8c4', '#3a2c20', 1.25));
+    this.orbit.addEventListener('start', () => { this.orbiting = true; });
+    this.orbit.addEventListener('end', () => { this.orbiting = false; });
+    scene.add(this.hemi);
     this.moon.position.set(-8, 16, 10);
     this.moon.castShadow = true;
     this.moon.shadow.mapSize.set(2048, 2048);
@@ -332,6 +342,10 @@ export class PlayScene {
       for (const m of this.mixers.values()) m.update(dt);
       this.torches.update(clock.elapsedTime);
       this.step(performance.now());
+      if (this.art) {
+        if (!this.orbiting && !this.anims.size && this.art.stale(camera)) this.art.settle(camera);
+        this.art.faceAll(camera);
+      }
       if (lowfx && performance.now() - lastDraw < 100) camera.updateMatrixWorld();
       else { lastDraw = performance.now(); renderer.render(scene, camera); }
       this.onFrame();
@@ -343,11 +357,15 @@ export class PlayScene {
       renderer.setSize(stage.clientWidth, stage.clientHeight, false);
     }).observe(stage);
     this.listen();
+    // Art that arrives after the first draw (a late load) redraws the table.
+    library.listeners.add(() => { if (this.lastShow) void this.show(this.lastShow.view, this.lastShow.marks); });
   }
 
   /** Brings the 3D table in line with a seat view. Resolves when models have loaded. */
   async show(view: PlayView, marks: Marks) {
-    const key = JSON.stringify([view.board.rooms.map(r => r.revealed), view.board.props.map(p => [p.id, p.open]), view.board.starts]);
+    this.lastShow = { view, marks };
+    const art = this.useArt(view);
+    const key = JSON.stringify([view.board.rooms.map(r => r.revealed), view.board.props.map(p => [p.id, p.open]), view.board.starts, art ? `${art.key}:${library.revision}` : '']);
     const loads: Promise<unknown>[] = [];
     // Floor a figure can walk over, and which tiles are new since the last draw.
     const floor = new Set(view.board.rooms.filter(r => r.revealed).flatMap(r => r.tiles.map(hexKey)));
@@ -359,19 +377,25 @@ export class PlayScene {
     this.snapNext = snap;
     this.exits(view);
     const reveal = fresh.size > 0 && !snap && !calm() && this.shownOnce;
+    this.lighting(Boolean(art));
     if (key !== this.boardKey) {
       this.boardKey = key;
       const request = ++this.drawing;
       const picks: Pickable[] = [];
-      const drawn = drawBoard(this.board, this.torches, { title: view.title, ...view.board }, picks, () => request !== this.drawing);
+      // The authored art, when this client has it for the scenario; otherwise the plain board.
+      const drawn = art
+        ? (this.torches.clear(), Promise.resolve(art.draw(this.board, { title: view.title, ...view.board }, picks, { animate: reveal, ms: this.revealMs, run: step => { this.anims.add(step); } })))
+        : drawBoard(this.board, this.torches, { title: view.title, ...view.board }, picks, () => request !== this.drawing);
       // The tiles are laid down synchronously; the new room's rise from below the table.
-      if (reveal) this.riseIn(picks, fresh, view);
+      if (reveal && !art) this.riseIn(picks, fresh, view);
+      if (reveal && art) this.easeCameraTo([...fresh].map(k => { const [q, r] = k.split(',').map(Number); return { q, r }; }), this.revealMs * .25, this.revealMs);
       this.revealed = new Set(floor);
       loads.push(drawn.then(() => {
         if (request !== this.drawing) return;
         this.pickables = [...picks, ...this.pickables.filter(p => p.kind === 'figure')];
         this.popCoins(picks, view, snap);
         if (this.top) this.setTopView(true);
+        art?.settle(this.camera);
       }));
       this.pickables = [...picks, ...this.pickables.filter(p => p.kind === 'figure')];
       if (!this.framed) {
@@ -381,7 +405,10 @@ export class PlayScene {
         // Doors too: they sit on the edge of the next room, and the table clicks them.
         for (const p of view.board.props) if (p.kind === 'door') { const { x, z } = hexToWorld(p.hex); focus.expandByPoint(new T.Vector3(x, 0, z)); }
         focus.expandByScalar(3);
-        frameBoard(this.board, this.camera, this.orbit.target, this.moon, focus); this.orbit.update(); this.framed = true; }
+        frameBoard(art ? art.proxies : this.board, this.camera, this.orbit.target, this.moon, focus);
+        // The decision bar covers the bottom of the screen: put the room a little higher with the art (move the view toward the camera).
+        if (art) { const dz = Math.max(1.2, focus.getSize(new T.Vector3()).z * .14); this.orbit.target.z += dz; this.camera.position.z += dz; }
+        this.orbit.update(); this.framed = true; }
     }
     loads.push(...this.placeFigures(view.figures, marks.target ?? marks.actor, reveal ? this.revealMs * .7 : 0));
     this.mark(this.actor, view.figures.find(f => f.id === marks.actor && f.id !== marks.active));
@@ -395,7 +422,7 @@ export class PlayScene {
       const m = new T.Mesh(hintGeometry, hintMaterial);
       const { x, z } = hexToWorld(hex);
       m.rotation.x = -Math.PI / 2; m.rotation.z = Math.PI / 6;
-      m.position.set(x, FLOOR_TOP + .004, z);
+      m.position.set(x, FLOOR_TOP + .004 + this.lift, z);
       this.hints.add(m);
     }
     this.planMarks.clear();
@@ -406,12 +433,12 @@ export class PlayScene {
       m.position.set(x, y, z);
       this.planMarks.add(m);
     };
-    for (const hex of marks.plan?.route ?? []) flat(hintGeometry, routeMaterial, hex, FLOOR_TOP + .008);
-    for (const hex of marks.plan?.destinations ?? []) flat(hintGeometry, destinationMaterial, hex, FLOOR_TOP + .014);
-    for (const hex of marks.plan?.area ?? []) flat(hintGeometry, areaMaterial, hex, FLOOR_TOP + .02);
+    for (const hex of marks.plan?.route ?? []) flat(hintGeometry, routeMaterial, hex, FLOOR_TOP + .008 + this.lift);
+    for (const hex of marks.plan?.destinations ?? []) flat(hintGeometry, destinationMaterial, hex, FLOOR_TOP + .014 + this.lift);
+    for (const hex of marks.plan?.area ?? []) flat(hintGeometry, areaMaterial, hex, FLOOR_TOP + .02 + this.lift);
     for (const id of marks.plan?.targets ?? []) {
       const f = view.figures.find(x => x.id === id);
-      if (f) flat(markGeometry, targetMark, f.hex, FLOOR_TOP + .026);
+      if (f) flat(markGeometry, targetMark, f.hex, FLOOR_TOP + .026 + this.lift);
     }
     const line = marks.plan?.line;
     if (line && line.path.length > 1) this.planMarks.add(this.ribbon(line.path, line.color ?? '#f0cf6e', line.arrow ? .2 : .13, Boolean(line.arrow)));
@@ -425,7 +452,7 @@ export class PlayScene {
       const m = new T.Mesh(emphasisGeometry, emphasisMaterial);
       const { x, z } = hexToWorld(hex);
       m.rotation.x = -Math.PI / 2; m.rotation.z = Math.PI / 6;
-      m.position.set(x, FLOOR_TOP + .03, z);
+      m.position.set(x, FLOOR_TOP + .03 + this.lift, z);
       this.emphasis.add(m);
     }
   }
@@ -455,7 +482,7 @@ export class PlayScene {
       this.figures.delete(g.id);
       this.mixers.delete(g.id);
       this.pickables = this.pickables.filter(p => !(p.kind === 'figure' && p.id === g.id));
-      this.leavers.set(g.id, { group: entry.group, label: entry.label });
+      this.leavers.set(g.id, { group: entry.group, label: entry.label, art: entry.art });
       const from = entry.hex ? entry.hex.split(',').map(Number) : null;
       const start = from ? { q: from[0], r: from[1] } : null;
       const hops = start && hexKey(start) !== hexKey(g.hex) ? Math.max(1, hexDistance(start, g.hex)) : 0;
@@ -464,8 +491,9 @@ export class PlayScene {
     }
   }
 
-  private leave(id: string, entry: { group: T.Group; label: T.Sprite }, from: Hex | null, g: PlayView['fallen'][number]) {
+  private leave(id: string, entry: { group: T.Group; label: T.Sprite; art?: ArtFigure }, from: Hex | null, g: PlayView['fallen'][number]) {
     entry.label.visible = false;
+    entry.art?.freeze();
     const group = entry.group;
     const fadeMats: { mat: T.Material; base: number }[] = [];
     group.traverse(o => {
@@ -492,7 +520,7 @@ export class PlayScene {
         if (g.trap && !ring) {
           ring = new T.Mesh(markGeometry, targetMark);
           const { x, z } = hexToWorld(g.hex);
-          ring.rotation.x = -Math.PI / 2; ring.position.set(x, FLOOR_TOP + .03, z);
+          ring.rotation.x = -Math.PI / 2; ring.position.set(x, FLOOR_TOP + .03 + this.lift, z);
           this.planMarks.add(ring);
         }
         const k = Math.min(1, (now - t0) / TRAP_MS);
@@ -668,12 +696,68 @@ export class PlayScene {
     });
   }
 
-  /** A see-through copy of a figure standing on `hex`. */
-  private ghostOf(f: FigureView, hex: Hex, name: string) {
+  /** The usual figure: a base ring and a kitbashed model. */
+  private stand(f: FigureView, hex: Hex) {
     const foe = f.kind === 'monster' || (f.kind === 'objective' && !f.ally);
     const plate = foe ? ring[f.elite ? 'elite' : 'normal'] : ring.hero;
     const recipe = foe ? monsterRecipe(f.classId) : heroRecipe(f.classId, f.controller ?? 0);
-    const { figure, loaded } = standFigure(hex, plate, recipe, f.kind === 'monster' ? 1.25 : 1.35);
+    return standFigure(hex, plate, recipe, f.kind === 'monster' ? 1.25 : 1.35);
+  }
+  /** A figure in the authored art's style: the same group (id, plate, movement) with the art as its visual. */
+  private standArt(hex: Hex, art: ArtFigure) {
+    const { x, z } = hexToWorld(hex);
+    const figure = new T.Group();
+    figure.position.set(x, 0, z);
+    figure.add(art.object);
+    return { figure, loaded: Promise.resolve({} as { mixer?: T.AnimationMixer; light?: T.PointLight }) };
+  }
+
+  /** The art board when this client has the scenario's art loaded and it fits; starts the load (once) when it does not. */
+  private useArt(view: PlayView): ArtBoard | null {
+    const key = artFor(view.art);
+    if (!key) { this.dropArt(); return null; }
+    library.request(key);
+    library.requestPack();
+    if (this.art && this.art.key === key) { this.art.setPack(library.pack.value ?? null); return this.art; }
+    this.dropArt();
+    const slot = library.rooms.get(key);
+    if (slot?.state === 'ready' && slot.value && this.artPending !== key && this.artFailed !== key) {
+      this.artPending = key;
+      void ArtBoard.create(key, slot.value, view.board.rooms, this.scene).then(made => {
+        if ('board' in made) { this.art = made.board; made.board.setPack(library.pack.value ?? null); }
+        else console.warn(`GH2E art not used: ${made.reason}`);
+        this.artPending = '';
+        // Redraw with the art (or settle on the plain board for good: a failed key is not retried).
+        if ('board' in made && this.lastShow) void this.show(this.lastShow.view, this.lastShow.marks);
+        else this.artFailed = key;
+      });
+    }
+    return null;
+  }
+  private artFailed = '';
+  private dropArt() {
+    if (!this.art) return;
+    this.art.dispose(); this.art = null;
+    this.boardKey = '';
+  }
+  /** The art is lit by its own baked light: no tone mapping, no fog, and the studies' key and fill for the figures. */
+  private lit = false;
+  private lighting(art: boolean) {
+    if (art === this.lit) return;
+    this.lit = art;
+    this.renderer.toneMapping = art ? T.NoToneMapping : T.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = art ? 1 : 1.35;
+    this.scene.fog = art ? null : new T.FogExp2('#080b10', .014);
+    this.hemi.color.set(art ? '#f9faff' : '#9aa8c4'); this.hemi.groundColor.set(art ? '#bab1a5' : '#3a2c20'); this.hemi.intensity = art ? 2.15 : 1.25;
+    this.moon.color.set(art ? '#ffebce' : '#a8bce6'); this.moon.intensity = art ? 2.6 : .9; this.moon.castShadow = !art;
+  }
+  /** How far the table's own marks sit above the floor (the art floor has grid lines and gravel of its own). */
+  private get lift() { return this.art ? ART_LIFT : 0; }
+
+  /** A see-through copy of a figure standing on `hex`. */
+  private ghostOf(f: FigureView, hex: Hex, name: string) {
+    const art = this.art?.figure(f, true) ?? null;
+    const { figure, loaded } = art ? this.standArt(hex, art) : this.stand(f, hex);
     figure.name = name;
     const fade = (root: T.Object3D) => root.traverse(o => {
       const m = o as T.Mesh;
@@ -693,7 +777,7 @@ export class PlayScene {
   private updateGhost(view: PlayView, g?: Ghost) {
     const f = g ? view.figures.find(x => x.id === g.figure) : undefined;
     if (!g || !f) { if (this.ghost) this.ghost.group.visible = false; return; }
-    const look = `${f.kind}:${f.classId}:${f.elite}`;
+    const look = `${f.kind}:${f.classId}:${f.elite}:${this.art?.lookOf(f) ?? ''}`;
     if (!this.ghost || this.ghost.look !== look) {
       this.ghost?.group.removeFromParent();
       this.ghost = { look, group: this.ghostOf(f, g.hex, `ghost:${f.id}`) };
@@ -710,13 +794,41 @@ export class PlayScene {
     for (const g of list) {
       const f = view.figures.find(x => x.id === g.figure);
       if (!f) continue;
-      const look = `${f.kind}:${f.classId}:${f.elite}`;
+      const look = `${f.kind}:${f.classId}:${f.elite}:${this.art?.lookOf(f) ?? ''}`;
       let have = this.batchGhosts.get(g.figure);
       if (have && have.look !== look) { have.group.removeFromParent(); have = undefined; }
       if (!have) { have = { look, group: this.ghostOf(f, g.hex, `batch-ghost:${f.id}`) }; this.batchGhosts.set(g.figure, have); }
       const { x, z } = hexToWorld(g.hex);
       have.group.position.set(x, 0, z);
     }
+  }
+
+  /** Test hook: what the authored art is doing (null when the plain board is showing). */
+  artInfo() {
+    return this.art ? { key: this.art.key, rooms: this.art.shownRooms(), pieces: this.art.piecesShown(), figures: this.art.figureCount(), diagnostics: [...this.art.diagnostics] } : null;
+  }
+  /** Test hook: turns the camera about its target to a compass angle (degrees), keeping its distance and height. */
+  turnTo(degrees: number) {
+    const t = this.orbit.target, off = this.camera.position.clone().sub(t);
+    const r = Math.hypot(off.x, off.z), a = degrees * Math.PI / 180;
+    this.camera.position.set(t.x + Math.sin(a) * r, t.y + off.y, t.z + Math.cos(a) * r);
+    this.orbit.update();
+  }
+
+  /** Test hook: what a click at this screen point would pick. */
+  pickAt(clientX: number, clientY: number) { return this.hit({ clientX, clientY } as PointerEvent); }
+  /** Test hook: how many plan marks (route, destinations, area, targets, line) are on the board. */
+  markCount() { return this.planMarks.children.length; }
+  /** Test hook: where a figure is drawn, in table units. */
+  figureAt(id: string) { const g = this.figures.get(id)?.group; return g ? { x: g.position.x, z: g.position.z } : null; }
+
+  /** Test hook: looks at a hex from the current direction at a distance (table units). */
+  lookAt(hex: Hex, distance: number) {
+    const { x, z } = hexToWorld(hex);
+    const dir = this.camera.position.clone().sub(this.orbit.target).normalize();
+    this.orbit.target.set(x, 0, z);
+    this.camera.position.copy(this.orbit.target).addScaledVector(dir, distance);
+    this.orbit.update();
   }
 
   /** Test hook: the figures with a checkpoint ghost showing. */
@@ -769,22 +881,21 @@ export class PlayScene {
       seen.add(f.id);
       const selected = f.id === selectedId;
       const pKey = plateKey(f, selected);
-      const look = `${f.kind}:${f.classId}:${f.elite}`;
+      const look = `${f.kind}:${f.classId}:${f.elite}:${this.art?.lookOf(f) ?? ''}`;
       let entry = this.figures.get(f.id);
       if (entry && entry.key !== look) { entry.group.removeFromParent(); this.figures.delete(f.id); entry = undefined; }
       if (!entry) {
         // Objective tokens stand on the monsters' side unless they are escorts.
-        const foe = f.kind === 'monster' || (f.kind === 'objective' && !f.ally);
-        const plate = foe ? ring[f.elite ? 'elite' : 'normal'] : ring.hero;
-        const recipe = foe ? monsterRecipe(f.classId) : heroRecipe(f.classId, f.controller ?? 0);
-        const { figure, loaded } = standFigure(f.hex, plate, recipe, f.kind === 'monster' ? 1.25 : 1.35);
+        const art = this.art?.figure(f) ?? null;
+        const { figure, loaded } = art ? this.standArt(f.hex, art) : this.stand(f, f.hex);
         figure.name = f.id;
         const label = unitPlate(f, selected);
         label.userData.plateKey = pKey;
-        label.position.y = 2.1;
+        // Above the tallest horn or crest of the art figure, or the usual height.
+        label.position.y = art ? Math.max(2.1, art.top + .4) : 2.1;
         figure.add(label);
         this.pieces.add(figure);
-        entry = { group: figure, label, key: look, hex: '' };
+        entry = { group: figure, label, key: look, hex: '', art: art ?? undefined };
         // A figure that turns up on a table already drawn (a reveal, a spawn) rises into place, after the tiles.
         if (this.shownOnce && !this.snapNext && !calm()) this.appear(figure, appearAfter);
         this.figures.set(f.id, entry);
@@ -855,7 +966,7 @@ export class PlayScene {
     if (!hex) return;
     (this.dropMark.material as T.MeshBasicMaterial).color.set(ok ? '#6fd6a4' : '#e0605a');
     const { x, z } = hexToWorld(hex);
-    this.dropMark.position.set(x, FLOOR_TOP + .03, z);
+    this.dropMark.position.set(x, FLOOR_TOP + .03 + this.lift, z);
   }
   /** Test hook: the figures still playing out an exit. */
   leaving() { return [...this.leavers.keys()]; }
@@ -930,7 +1041,8 @@ export class PlayScene {
     let distance = this.camera.position.distanceTo(target);
     if (top) {
       // Fit the revealed board inside the clear center of the full-bleed HUD.
-      const box = new T.Box3().setFromObject(this.board);
+      // Only the floor already revealed counts: never the outline of rooms still closed.
+      const box = this.art ? this.art.extent.clone().expandByScalar(1) : new T.Box3().setFromObject(this.board);
       if (!box.isEmpty()) {
         const size = box.getSize(new T.Vector3());
         box.getCenter(target).setY(0);
