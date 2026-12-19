@@ -21,6 +21,7 @@ else
 fi
 
 mkdir -p out
+export LIBREGLOOM_OFFLINE=1
 export PLAYWRIGHT_HTML_OUTPUT_DIR="$PWD/out/report" PLAYWRIGHT_HTML_OPEN=never
 export PLAYWRIGHT_JUNIT_OUTPUT_FILE="$PWD/out/junit.xml"
 set +e
