@@ -133,7 +133,10 @@ test('host and guests meet in camp, drag characters, ready up, play a scenario a
   // The characters show what they gained, +N beside the stat, until the banner is dismissed.
   await expect(card(host, VESSA).getByTestId('delta-xp')).toHaveText(/^\+\d+$/);
   await shot(host, 'camp-return-deltas');
-  const after = await host.evaluate(() => (window as unknown as CampWindow).campHost.campaign());
+  // The page can still be settling a navigation as the banner shows: read the campaign again until the evaluate lands.
+  const read = () => host.evaluate(() => (window as unknown as CampWindow).campHost.campaign()).catch(() => null);
+  await expect.poll(async () => (await read()) !== null).toBe(true);
+  const after = (await read())!;
   expect(after.members.find(m => m.id === 'lantern-vessa-thornwick')!.xp).toBeGreaterThan(before);
   expect(after.scenarios['salt-vault']).toBe('completed');
   expect((await session(host)).phase).toBe('camp');
