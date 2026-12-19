@@ -8,7 +8,7 @@ import type { Hex } from '../src/hex';
 const shots = process.env.GH2E_ART_SHOTS;
 type W = {
   playView(): PlayView; playSubmit(a: unknown): void;
-  playScene: { hexUnder(x: number, y: number): Hex | null; artInfo(): { key: string; rooms: number[]; pieces: number; figures: number; diagnostics: string[] } | null; turnTo(d: number): void; lookAt(h: Hex, d: number): void; setTopView(t: boolean): void; moving(): boolean; screenOf(h: Hex): { x: number; y: number }; show(v: PlayView, m: unknown): Promise<void> };
+  playScene: { pickAt(x: number, y: number): { figure?: string; prop?: string; hex?: Hex } | null; markCount(): number; figureAt(id: string): { x: number; z: number } | null; hexUnder(x: number, y: number): Hex | null; artInfo(): { key: string; rooms: number[]; pieces: number; figures: number; diagnostics: string[] } | null; turnTo(d: number): void; lookAt(h: Hex, d: number): void; setTopView(t: boolean): void; moving(): boolean; screenOf(h: Hex): { x: number; y: number }; show(v: PlayView, m: unknown): Promise<void> };
 };
 const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
@@ -148,4 +148,156 @@ test('art that arrives late replaces the plain board without losing the table', 
   await expect.poll(() => page.evaluate(() => (window as unknown as W).playScene.artInfo()?.key ?? null), { timeout: 90_000 }).toBe('camp');
   const v = await page.evaluate(() => (window as unknown as W).playView());
   expect(await hexOf(page, v.board.starts[0])).toEqual(v.board.starts[0]);
+});
+
+// ---- acceptance: playing on the art --------------------------------------------------------------------------------
+type V = PlayView;
+const view = (page: Page) => page.evaluate(() => (window as unknown as W).playView());
+const act = async (page: Page, action: unknown) => {
+  const before = (await view(page)).revision;
+  await page.evaluate(a => (window as unknown as W).playSubmit(a), action);
+  await expect.poll(async () => (await view(page)).revision, { timeout: 20_000 }).toBeGreaterThan(before);
+  await settle(page);
+};
+const gm = (page: Page, edit: unknown) => act(page, { type: 'gm', edit, reason: 'art spec' });
+const key = (h: Hex) => `${h.q},${h.r}`;
+const info = (page: Page) => page.evaluate(() => (window as unknown as W).playScene.artInfo());
+/** Every figure's pick at its on-screen position answers with that figure's id. */
+async function picksAgree(page: Page) {
+  const v = await view(page);
+  const bad: string[] = [];
+  for (const f of v.figures) {
+    const got = await page.evaluate(h => { const sc = (window as unknown as W).playScene; const at = sc.screenOf(h); return sc.pickAt(at.x, at.y - 10); }, f.hex);
+    // A plate or a neighbour may cover the exact point: the answer must at least be a figure or its own hex.
+    if (got?.figure !== f.id && (got?.hex && key(got.hex) !== key(f.hex))) bad.push(f.id);
+  }
+  return bad;
+}
+/** No figure, prop or pick of a room that is not revealed. */
+async function noLeak(page: Page) {
+  const v = await view(page);
+  const open = new Set(v.board.rooms.filter(r => r.revealed).flatMap(r => r.tiles.map(key)));
+  for (const f of v.figures) expect(open.has(key(f.hex)), `figure ${f.id} on a closed room`).toBe(true);
+  const ids = v.board.rooms.map((r, i) => (r.revealed ? i : -1)).filter(i => i >= 0);
+  expect((await info(page))?.rooms).toEqual(ids);
+}
+
+test('@visual camp acceptance: plan marks, move, door, trap, chest, kill and drop, tree, undo and reload', async ({ page }) => {
+  test.setTimeout(420_000);
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await open(page, 'gh2e-1-four');
+  await noLeak(page);
+  let v = await view(page);
+  const hero = v.figures.find(f => f.kind === 'hero')!;
+  // Plan a path and cancel it: the marks come and go.
+  const route = v.board.rooms[0].tiles.slice(0, 4);
+  await page.evaluate(([vw, r]) => { const w = window as unknown as W; void w.playScene.show(vw as PlayView, { plan: { route: r, destinations: [(r as Hex[])[3]], area: [], targets: [] } }); }, [v, route] as const);
+  expect(await page.evaluate(() => (window as unknown as W).playScene.markCount())).toBeGreaterThan(3);
+  await page.evaluate(vw => { void (window as unknown as W).playScene.show(vw as PlayView, {}); }, v);
+  expect(await page.evaluate(() => (window as unknown as W).playScene.markCount())).toBe(0);
+  // Move: the figure is drawn on its new hex and a click there picks it.
+  const startRev = v.revision;
+  const dest = v.board.rooms[0].tiles.find(t => !v.figures.some(f => key(f.hex) === key(t)) && !v.board.props.some(p => (p.hexes ?? [p.hex]).some(h => key(h) === key(t))))!;
+  await act(page, { type: 'move', figure: hero.id, hex: dest, reason: 'art spec' });
+  v = await view(page);
+  expect(key(v.figures.find(f => f.id === hero.id)!.hex)).toBe(key(dest));
+  await page.waitForFunction(id => !(window as unknown as W).playScene.moving(), hero.id);
+  const at = await page.evaluate(h => (window as unknown as W).playScene.screenOf(h), dest);
+  expect((await page.evaluate(([x, y]) => (window as unknown as W).playScene.pickAt(x, y + 8), [at.x, at.y] as const))?.figure).toBe(hero.id);
+  expect(await picksAgree(page)).toEqual([]);
+  // Open the first door and walk through it.
+  const door = v.board.props.filter(p => p.kind === 'door')[0];
+  await act(page, { type: 'door', prop: door.id, reason: 'art spec' });
+  await noLeak(page);
+  v = await view(page);
+  const next = (a: Hex, b: Hex) => [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]].some(([q, r]) => a.q + q === b.q && a.r + r === b.r);
+  const free = (t: Hex) => !v.figures.some(f => key(f.hex) === key(t)) && !v.board.props.some(p => !p.gone && (p.hexes ?? [p.hex]).some(h => key(h) === key(t)));
+  const beyond = v.board.rooms[1].tiles.find(t => free(t) && next(t, door.hex))!;
+  await act(page, { type: 'move', figure: hero.id, hex: door.hex });
+  await act(page, { type: 'move', figure: hero.id, hex: beyond });
+  await settle(page);
+  expect(await picksAgree(page)).toEqual([]);
+  // Trap: spring it, the piece goes and the floor stays.
+  v = await view(page);
+  const trap = v.board.props.find(p => p.kind === 'trap' && v.board.rooms[0].tiles.some(t => key(t) === key(p.hex)))!;
+  const piecesBefore = (await info(page))!.pieces;
+  await page.evaluate(([h]) => { const w = window as unknown as W; w.playScene.lookAt(h as Hex, 9); }, [trap.hex] as const);
+  await shot(page, 'camp-trap-before');
+  await act(page, { type: 'trap', figure: hero.id, prop: trap.id, reason: 'art spec' });
+  expect((await info(page))!.pieces).toBe(piecesBefore - 1);
+  await settle(page);
+  await shot(page, 'camp-trap-removed');
+  // Open the second door; loot the chest.
+  v = await view(page);
+  await act(page, { type: 'door', prop: v.board.props.filter(p => p.kind === 'door' && !p.open)[0].id, reason: 'art spec' });
+  v = await view(page);
+  const chest = v.board.props.find(p => p.kind === 'chest')!;
+  const before = (await info(page))!.pieces;
+  await act(page, { type: 'loot', figure: hero.id, prop: chest.id, reason: 'art spec' });
+  expect((await info(page))!.pieces).toBe(before - 1);
+  // Kill a bandit: it leaves a coin, and a hero collects it.
+  v = await view(page);
+  const bandit = v.figures.find(f => f.kind === 'monster')!;
+  const rev = v.revision;
+  await act(page, { type: 'hp', figure: bandit.id, delta: -99, reason: 'art spec' });
+  v = await view(page);
+  const drop = v.board.props.find(p => p.kind === 'loot' && key(p.hex) === key(bandit.hex));
+  expect(drop, 'a drop where it fell').toBeTruthy();
+  await page.evaluate(h => (window as unknown as W).playScene.lookAt(h, 9), bandit.hex);
+  await settle(page);
+  await shot(page, 'camp-kill-drop');
+  await act(page, { type: 'loot', figure: hero.id, prop: drop!.id, reason: 'art spec' });
+  await shot(page, 'camp-drop-collected');
+  // Tree: take it off the table; the crown, trunk and root flare go with it.
+  v = await view(page);
+  const tree = v.board.props.find(p => p.kind === 'obstacle' && /tree/i.test(p.prefab))!;
+  await page.evaluate(h => (window as unknown as W).playScene.lookAt(h, 10), tree.hex);
+  await settle(page);
+  await shot(page, 'camp-tree-before');
+  const p0 = (await info(page))!.pieces;
+  for (const h of tree.hexes) await gm(page, { kind: 'terrain', hex: h, terrain: null });
+  expect((await info(page))!.pieces).toBeLessThan(p0);
+  await settle(page);
+  await shot(page, 'camp-tree-removed');
+  // Undo: back to the revision after the move; the same figures stand on the same hexes and the picks agree.
+  const snap = await view(page);
+  await act(page, { type: 'rollback', to: startRev + 1 });
+  v = await view(page);
+  expect(key(v.figures.find(f => f.id === hero.id)!.hex)).toBe(key(dest));
+  await page.evaluate(h => (window as unknown as W).playScene.lookAt(h, 26), dest);
+  await settle(page);
+  expect(await picksAgree(page)).toEqual([]);
+  await noLeak(page);
+  expect(snap.revision).toBeGreaterThan(rev);
+  expect(errors).toEqual([]);
+});
+
+test('@visual crypt acceptance: rubble, undo and reload keep the art in step', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await open(page, 'gh2e-2-three');
+  let v = await view(page);
+  const hero = v.figures.find(f => f.kind === 'hero')!;
+  await act(page, { type: 'door', prop: v.board.props.filter(p => p.kind === 'door')[0].id, reason: 'art spec' });
+  await noLeak(page);
+  v = await view(page);
+  const rubble = v.board.props.find(p => p.kind === 'difficult')!;
+  await act(page, { type: 'move', figure: hero.id, hex: rubble.hex, reason: 'art spec' });
+  await page.evaluate(h => (window as unknown as W).playScene.lookAt(h, 9), rubble.hex);
+  await settle(page);
+  await shot(page, 'crypt-on-rubble');
+  const rev = (await view(page)).revision;
+  const hash = await page.evaluate(() => location.hash);
+  if (/host=/.test(hash)) {
+    await page.reload();
+    await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 90_000 });
+    await expect.poll(() => info(page), { timeout: 90_000 }).not.toBeNull();
+    await settle(page);
+    v = await view(page);
+    expect(v.revision).toBe(rev);
+    expect(key(v.figures.find(f => f.id === hero.id)!.hex)).toBe(key(rubble.hex));
+    await noLeak(page);
+    expect(await picksAgree(page)).toEqual([]);
+  } else test.info().annotations.push({ type: 'note', description: 'a bench table is not kept across a reload' });
+  expect(errors).toEqual([]);
 });

@@ -404,7 +404,10 @@ export class PlayScene {
         // Doors too: they sit on the edge of the next room, and the table clicks them.
         for (const p of view.board.props) if (p.kind === 'door') { const { x, z } = hexToWorld(p.hex); focus.expandByPoint(new T.Vector3(x, 0, z)); }
         focus.expandByScalar(3);
-        frameBoard(art ? art.proxies : this.board, this.camera, this.orbit.target, this.moon, focus); this.orbit.update(); this.framed = true; }
+        frameBoard(art ? art.proxies : this.board, this.camera, this.orbit.target, this.moon, focus);
+        // The decision bar covers the bottom of the screen: put the room a little higher with the art (move the view toward the camera).
+        if (art) { const dz = Math.max(1.2, focus.getSize(new T.Vector3()).z * .14); this.orbit.target.z += dz; this.camera.position.z += dz; }
+        this.orbit.update(); this.framed = true; }
     }
     loads.push(...this.placeFigures(view.figures, marks.target ?? marks.actor, reveal ? this.revealMs * .7 : 0));
     this.mark(this.actor, view.figures.find(f => f.id === marks.actor && f.id !== marks.active));
@@ -810,6 +813,13 @@ export class PlayScene {
     this.camera.position.set(t.x + Math.sin(a) * r, t.y + off.y, t.z + Math.cos(a) * r);
     this.orbit.update();
   }
+
+  /** Test hook: what a click at this screen point would pick. */
+  pickAt(clientX: number, clientY: number) { return this.hit({ clientX, clientY } as PointerEvent); }
+  /** Test hook: how many plan marks (route, destinations, area, targets, line) are on the board. */
+  markCount() { return this.planMarks.children.length; }
+  /** Test hook: where a figure is drawn, in table units. */
+  figureAt(id: string) { const g = this.figures.get(id)?.group; return g ? { x: g.position.x, z: g.position.z } : null; }
 
   /** Test hook: looks at a hex from the current direction at a distance (table units). */
   lookAt(hex: Hex, distance: number) {
