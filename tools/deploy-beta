@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Deploy a build of origin/<ref> to the Cloudflare Pages beta (libregloom-beta).
+#
+#   tools/deploy-beta [--ref main] [--project libregloom-beta] [--check-only]
+#
+# Run it where `wrangler` is logged in (natto). It never uses your working
+# tree: it clones the public repo into a temp dir, installs, builds, checks that
+# the build holds nothing private, then uploads dist/ to Pages. Private game
+# files stay in each host's browser (src/remote-link.ts); a build must never
+# carry them, so the privacy check fails the deploy closed.
+set -euo pipefail
+
+ref=main
+project=libregloom-beta
+check_only=0
+repo=${LIBREGLOOM_REPO:-https://github.com/hiinaspace/libregloom}
+while [ $# -gt 0 ]; do
+  case $1 in
+    --ref) ref=$2; shift 2 ;;
+    --project) project=$2; shift 2 ;;
+    --check-only) check_only=1; shift ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/libregloom-beta.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+git clone -q --depth 50 --branch "$ref" "$repo" "$work/src"
+cd "$work/src"
+sha=$(git rev-parse --short HEAD)
+echo "building $ref @ $sha"
+npm ci --no-audit --no-fund >/dev/null
+npm run build >/dev/null
+
+# --- privacy check -----------------------------------------------------------
+fail=0
+bad() { echo "PRIVACY CHECK FAILED: $*" >&2; fail=1; }
+
+# 1. Only the public repo's public/ files may sit beside the Vite output, and
+#    byte-identical to it. Everything else is html at the top or assets/*.js|css.
+while IFS= read -r f; do
+  rel=${f#dist/}
+  case $rel in
+    *.html) [ "$(dirname "$rel")" = . ] || bad "html outside the top level: $rel" ;;
+    assets/*.js|assets/*.css) ;;
+    *) cmp -s "$f" "public/$rel" || bad "not a public/ file: $rel" ;;
+  esac
+done < <(find dist -type f)
+
+# 2. No import data or archives, whatever the name.
+if find dist -type f \( -name '*.json' -o -name '*.zip' -o -name '*.webp' -o -name '*.exr' -o -name '*.npy' \) | grep -q .; then
+  bad "data files in dist: $(find dist -type f \( -name '*.json' -o -name '*.zip' -o -name '*.webp' -o -name '*.exr' -o -name '*.npy' \) | tr '\n' ' ')"
+fi
+if find dist -path '*private*' | grep -q .; then bad "a private path is in dist"; fi
+
+# 3. Size sanity: a bundle that suddenly gains megabytes of JS carries data.
+big=$(find dist/assets -type f -name '*.js' -size +1500k)
+[ -z "$big" ] || bad "unexpectedly large script(s): $big"
+total=$(du -sk dist | cut -f1)
+[ "$total" -lt 40960 ] || bad "dist is ${total} kB (limit 40960)"
+
+if [ $fail -ne 0 ]; then echo "not deploying" >&2; exit 1; fi
+echo "privacy check ok: $(find dist -type f | wc -l) files, ${total} kB"
+if [ $check_only -eq 1 ]; then exit 0; fi
+
+# --- deploy ------------------------------------------------------------------
+npx --yes wrangler pages project list 2>/dev/null | grep -qw "$project" ||
+  npx --yes wrangler pages project create "$project" --production-branch main
+npx --yes wrangler pages deploy dist --project-name "$project" --branch main \
+  --commit-hash "$(git rev-parse HEAD)" --commit-message "libregloom $ref @ $sha" --commit-dirty=false
+echo "deployed $ref @ $sha -> https://$project.pages.dev (and libregloom-beta.hiina.space if attached)"
