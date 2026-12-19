@@ -13,7 +13,7 @@ import { parseArea } from './area';
 import { readSentence, type TargetExtra, type TextRule } from './text-rules';
 
 export type HeroAct =
-  | { kind: 'move'; value: number; mode: 'walk' | 'jump' | 'fly' | 'teleport' }
+  | { kind: 'move'; value: number; mode: 'walk' | 'jump' | 'fly' | 'teleport'; /** "Move +X" granted to a summon: added to its own move. */ plus?: boolean; /** The movement must end next to the character who commands it. */ endNear?: boolean }
   | {
     kind: 'attack'; value: number; range: number; targets: number | 'all'; pierce: number; conditions: string[]; curse: boolean;
     push: number; pull: number; area?: AreaPattern;
@@ -24,6 +24,8 @@ export type HeroAct =
     /** A melee attack hits adjacent enemies only. */ melee: boolean;
     /** Extra attack, XP or conditions against a target in a given spot (next to the attacker's allies, alone). */
     extras?: TargetExtra[]; /** Both extras apply: the attack gains advantage. */ bothAdvantage?: boolean;
+    /** "Attack +X" granted to a summon: the value is added to the acting figure's own attack (and its range is the figure's). */ plus?: boolean;
+    /** "Targeting the target of the poison": only the figure the half's previous action named. */ onlyLast?: boolean;
   }
   | { kind: 'force'; how: 'push' | 'pull'; amount: number; range: number; targets: number | 'all' }
   | { kind: 'heal'; value: number; range: number; targets: number | 'all'; self: boolean; ally: boolean }
@@ -35,10 +37,37 @@ export type HeroAct =
   | { kind: 'damage'; amount: number; who: 'enemies' | 'allies' | 'both' | 'self'; text: string }
   /** A bonus or guard that stays with the character while the card is in play (src/engine/bonus.ts applies it). */
   | { kind: 'rule'; rule: TextRule; text: string }
+  /** Another figure performs an ability the character chooses (rulebook p. 30: grant to an ally or summon, control an enemy). */
+  | Command
   | { kind: 'manual'; what: string; text: string };
 
-export type Bonus = { attack: number; range: number; target: number; move: number; heal: number; shield: number; pierce: number; push: number; pull: number; conditions: string[]; xp: number };
-export const noBonus = (): Bonus => ({ attack: 0, range: 0, target: 0, move: 0, heal: 0, shield: 0, pierce: 0, push: 0, pull: 0, conditions: [], xp: 0 });
+/**
+ * "One ally within Range 3 may perform, Move 2", "Force one enemy to perform, Attack 3, with you controlling the action",
+ * "Grant one of your summons: Move +0". The commanded figure performs `acts` as a nested turn (the engine's `HeroTurn.sub`).
+ */
+export type Command = {
+  kind: 'command';
+  /** `grant` to a friendly figure (its own player decides how, a summon's player is the granter); `control` an enemy (the controller decides, and the enemy treats the controller's allies as its own). */
+  how: 'grant' | 'control';
+  /** Who may be commanded: an ally character, one of the character's summons, an enemy, or the figure(s) the half's previous action named ("the target of the attack", "this same ally"). */
+  who: 'ally' | 'summon' | 'enemy' | 'last';
+  /** Hexes away; 0 when the sentence names the figure ("the target"). */
+  range: number;
+  count: number | 'all';
+  acts: HeroAct[];
+  /** "may perform": the figure may decline. */
+  optional: boolean;
+  /** "If they do": what the commander gains and the commanded figure suffers when it performs. */
+  ifDo?: { xp: number; hurt: number };
+  /** "The acting enemy suffers damage equal to the damage suffered by the target." */
+  reflect?: boolean;
+  /** Bonuses the commander paid for with a consume, folded into the ability when it starts. */
+  boost?: Bonus;
+  text: string;
+};
+
+export type Bonus = { attack: number; range: number; target: number; move: number; heal: number; shield: number; pierce: number; push: number; pull: number; conditions: string[]; xp: number; /** Damage the commanded figure suffers ("the controlled enemy suffers 2 damage"). */ hurt: number };
+export const noBonus = (): Bonus => ({ attack: 0, range: 0, target: 0, move: 0, heal: 0, shield: 0, pierce: 0, push: 0, pull: 0, conditions: [], xp: 0, hurt: 0 });
 /** An element a half may consume for more: `elements` lists the ones that pay for it (several: any one of them; `any`: any element). */
 export type ConsumeOpt = { elements: string[]; any: boolean; bonus: Bonus; extra: HeroAct[]; /** Index of the action it improves (-1: none). */ at: number; text: string };
 
@@ -73,6 +102,7 @@ function finish(r: HalfRead, manualKinds: { kind: string }[]): HalfRead {
       case 'loot': return 'loot';
       case 'damage': return 'damage';
       case 'rule': return a.rule.kind === 'bonus' ? 'bonus' : 'guard';
+      case 'command': return a.how === 'grant' ? 'grant' : 'control';
       case 'manual': return a.what;
     }
   };
@@ -307,6 +337,8 @@ function consumeBonus(a: GAction, base: HeroAct[]): { bonus: Bonus; extra: HeroA
       if (wrappers.has(s.type)) { walk(s.subActions ?? []); continue; }
       if (s.type === 'card') { const m = String(s.value).match(/^experience:(\d+)/); if (m) bonus.xp += Number(m[1]); continue; }
       if (s.type === 'concatenationSpacer') continue;
+      const hurt = s.type === 'custom' ? (s.text ?? '').match(/^The controlled (?:enemy|ally) suffers (\d+) damage$/i) : null;
+      if (hurt) { bonus.hurt += Number(hurt[1]); continue; }
       if (s.type === 'condition' && !isAdd(s) && !s.valueType) { bonus.conditions.push(low(s.value)); continue; }
       const rel = isAdd(s) || s.valueType === 'subtract';
       if (n !== undefined && rel && ['attack', 'range', 'target', 'move', 'heal', 'shield', 'pierce', 'push', 'pull'].includes(s.type)) { bonus[s.type as 'attack'] += s.valueType === 'subtract' ? -n : n; continue; }
@@ -417,10 +449,114 @@ function readGhsAction(a: GAction, out: HeroAct[], moved: { ref: HeroAct | null 
       if (a.valueType === 'minus') { ghsConsume(a, ctx, out.length - 1, out); return; }
       return; // infuse: read with the half
     }
-    case 'custom': case 'nonCalc': case 'switchType': manual('text', a.text); return;
+    case 'custom': {
+      const cmd = readCommand(a, out, ctx);
+      if (!cmd) manual('text', a.text);
+      return;
+    }
+    case 'nonCalc': case 'switchType': manual('text', a.text); return;
     default:
       manual(a.type, a.text);
   }
+}
+
+// ---- Commands: grant, control and force-to-perform (rulebook p. 30-31) ------------------------------
+
+type Header = { how: Command['how']; who: Command['who']; range: number; count: number | 'all'; optional: boolean; /** The character is one of those commanded ("all adjacent allies and self"). */ self?: boolean };
+
+/** The opening of a commanding sentence: who is commanded, from how far, and whether they may decline. */
+export function commandHeader(raw: string): Header | null {
+  const t = raw.replace(/\s+/g, ' ').trim();
+  let m: RegExpMatchArray | null;
+  if ((m = t.match(/^One (adjacent )?ally(?: within Range (\d+))? may perform\b/i))) return { how: 'grant', who: 'ally', range: m[1] ? 1 : Number(m[2] ?? 1), count: 1, optional: true };
+  if (/^This same (ally|enemy) may perform\b/i.test(t)) return { how: 'grant', who: 'last', range: 0, count: 1, optional: true };
+  if ((m = t.match(/^Force (one|all) (adjacent )?enem(?:y|ies)(?: within Range (\d+))? to perform\b/i))) return { how: 'control', who: 'enemy', range: m[2] ? 1 : Number(m[3] ?? 1), count: m[1].toLowerCase() === 'all' ? 'all' : 1, optional: false };
+  if (/^Force the target to perform\b/i.test(t)) return { how: 'control', who: 'last', range: 0, count: 1, optional: false };
+  if ((m = t.match(/^Control (?:one (adjacent )?enemy(?: within Range (\d+))?|the target of the attack ability)\s*:/i))) {
+    return /target of the attack/i.test(t.slice(0, 40)) ? { how: 'control', who: 'last', range: 0, count: 1, optional: false } : { how: 'control', who: 'enemy', range: m[1] ? 1 : Number(m[2] ?? 1), count: 1, optional: false };
+  }
+  if ((m = t.match(/^Grant (one ally within Range (\d+)(?: \w+)?|all adjacent allies and self|one of your summons)\s*:/i))) {
+    if (/^one ally/i.test(m[1])) return { how: 'grant', who: 'ally', range: Number(m[2]), count: 1, optional: false };
+    if (/^all adjacent/i.test(m[1])) return { how: 'grant', who: 'ally', range: 1, count: 'all', optional: false, self: true };
+    return { how: 'grant', who: 'summon', range: 0, count: 1, optional: false };
+  }
+  return null;
+}
+
+/** Joins a header that ends in a colon with the ability that follows it ("Grant one ally within Range 3:" then a Shield 1), through the whole tree. */
+export function joinHeaders(nodes: GAction[]): GAction[] {
+  const out: GAction[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const subs = n.subActions ? joinHeaders(n.subActions) : undefined;
+    const bare = n.type === 'custom' && !subs?.length && /:\s*$/.test(n.text ?? '') && commandHeader(n.text ?? '') && nodes[i + 1];
+    if (bare) { out.push({ ...n, subActions: [nodes[i + 1]] }); i++; continue; }
+    out.push(subs ? { ...n, subActions: subs } : n);
+  }
+  return out;
+}
+
+const textOf = (a: GAction): string => [a.text ?? '', ...(a.subActions ?? []).map(textOf)].filter(Boolean).join(' ');
+
+/** The ability nodes inside a command (wrappers opened; the sentence's own words, consumes and card marks left out). */
+function abilityNodes(nodes: GAction[]): GAction[] {
+  return nodes.flatMap((n): GAction[] => {
+    if (['custom', 'card', 'concatenationSpacer', 'hint', 'element'].includes(n.type)) return [];
+    if (wrappers.has(n.type)) return abilityNodes(n.subActions ?? []);
+    return [n];
+  });
+}
+
+/**
+ * Reads a custom node as a command, pushes it (and the consumes under it) and returns it; `null` when the node is not one.
+ * Simple abilities (shield, retaliate, heal, a positive condition) are not worth a nested turn: they become the plain targeted
+ * action the card would have had, so every table runs them.
+ */
+function readCommand(a: GAction, out: HeroAct[], ctx?: { consumes: ConsumeOpt[]; info: Info }): Command | null {
+  const head = commandHeader(a.text ?? '');
+  if (!head) return null;
+  const subs = a.subActions ?? [];
+  const full = textOf(a);
+  const acts: HeroAct[] = [];
+  for (const n of abilityNodes(subs)) {
+    if ((n.type === 'attack' || n.type === 'move') && n.valueType === 'plus' && num(n.value) !== undefined) {
+      const plain = { ...n }; delete plain.valueType;
+      const before = acts.length;
+      readGhsAction(plain, acts, { ref: null });
+      const act = acts[before];
+      if (act && (act.kind === 'attack' || act.kind === 'move')) act.plus = true;
+      continue;
+    }
+    readGhsAction(n, acts, { ref: null });
+  }
+  if (!acts.length || acts.some(x => x.kind === 'manual' || x.kind === 'command' || x.kind === 'rule' || x.kind === 'damage')) return null;
+  const attack = acts.find((x): x is Extract<HeroAct, { kind: 'attack' }> => x.kind === 'attack');
+  if (attack && /targeting (?:the target of|that enemy)/i.test(full)) attack.onlyLast = true;
+  const move = acts.find((x): x is Extract<HeroAct, { kind: 'move' }> => x.kind === 'move');
+  if (move && /must end in a hex adjacent to/i.test(full)) move.endNear = true;
+  const ifDo = (() => {
+    const m = full.match(/If they do,?\s*(.*)$/i);
+    if (!m) return undefined;
+    const hurt = m[1].match(/(?:this|that) (?:ally|enemy) suffers (\d+) damage/i);
+    return { xp: /gain Experience/i.test(m[1]) ? 1 : 0, hurt: hurt ? Number(hurt[1]) : 0 };
+  })();
+  const reflect = /acting enemy suffers damage equal to the damage suffered by the target/i.test(full);
+  const simple = acts.every(x => x.kind === 'defence' || x.kind === 'heal' || (x.kind === 'condition' && isPositive(x.condition)));
+  if (head.how === 'grant' && head.who === 'ally' && simple && !ifDo && !subs.some(x => x.type === 'element' && x.valueType === 'minus')) {
+    // The ally performs a shield, heal or positive condition: it lands on whoever the card names.
+    for (const x of acts) {
+      const range = head.range;
+      if (x.kind === 'defence' || x.kind === 'heal' || x.kind === 'condition') { x.range = range; x.targets = head.count; x.ally = head.who === 'ally'; x.self = Boolean(head.self); }
+      out.push(x);
+    }
+    return { kind: 'command', how: head.how, who: head.who, range: head.range, count: head.count, acts, optional: head.optional, text: a.text ?? '' };
+  }
+  const cmd: Command = { kind: 'command', how: head.how, who: head.who, range: head.range, count: head.count, acts, optional: head.optional, ...(ifDo ? { ifDo } : {}), ...(reflect ? { reflect: true } : {}), text: a.text ?? '' };
+  out.push(cmd);
+  // A consume under the sentence pays for a better ability: the commander pays, and the bonus goes to what the commanded figure performs.
+  const at = out.length - 1;
+  subs.filter(x => x.type === 'element' && x.valueType === 'minus').forEach(x => ghsConsume(x, ctx, at, out));
+  return cmd;
 }
 
 type Info = { /** unused: reserved for shared state */ n?: number };
@@ -456,7 +592,7 @@ const cardMarks = (nodes: GAction[], out: { xp: number; lost: boolean; round: bo
 const infuseOf = (nodes: GAction[]): string[] => nodes.flatMap((a): string[] => {
   if (a.type === 'element' && a.valueType !== 'minus') return String(a.value).split(/[:|]/).map(low);
   if (a.type === 'elementHalf') return [];
-  if (wrappers.has(a.type)) return infuseOf(a.subActions ?? []);
+  if (wrappers.has(a.type) || a.type === 'custom') return infuseOf(a.subActions ?? []);
   return [];
 });
 
@@ -486,7 +622,7 @@ export function refine(acts: HeroAct[], active: HalfRead['active']): HeroAct[] {
 /** A Secretariat card half, from its action tree. `flags` are the card's own: lost, persistent and round markers outside the tree. */
 export function readGhsHalf(half: CardHalf): HalfRead {
   const r = empty();
-  const tree = (half.actions ?? []) as GAction[];
+  const tree = joinHeaders((half.actions ?? []) as GAction[]);
   const marks = { xp: 0, lost: false, round: false, persistent: false, slots: [] as number[] };
   cardMarks(tree, marks);
   const moved = { ref: null as HeroAct | null };
@@ -599,6 +735,7 @@ export function describeAct(a: HeroAct): string {
     case 'loot': return `Loot ${a.range}`;
     case 'damage': return `${a.who === 'self' ? 'Suffer' : `All adjacent ${a.who === 'both' ? 'allies and enemies' : a.who} suffer`} ${a.amount} damage`;
     case 'rule': return a.text;
+    case 'command': return a.text.replace(/\s+/g, ' ').replace(/:\s*,/, ':');
     case 'manual': return a.text;
   }
 }

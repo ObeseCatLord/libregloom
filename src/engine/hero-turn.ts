@@ -8,7 +8,7 @@
 import { hexKey, type Hex } from '../hex';
 import type { Content } from '../play/content';
 import type { Element, Half, PlayState } from '../play/rules';
-import type { Bonus, HeroAct, ConsumeOpt } from './hero-read';
+import type { Bonus, Command, HeroAct, ConsumeOpt } from './hero-read';
 import { describeAct, elementList } from './hero-read';
 import { add, boardOf, distance, enemies, figure, forced, neighbors, reachable, tileMap, revealed, type Board, type Reach } from './geometry';
 import type { AreaPattern } from './fixture';
@@ -43,6 +43,22 @@ export type HeroTurn = {
   activated?: boolean[];
   /** The bonuses folded into each action, spent when it is done. */
   pending?: Record<number, { card: number; half: Half; index: number }[]>;
+  /** An ability another figure is performing for this half (grant, control, force to perform): the nested turn that holds the table's picks until it is done. */
+  sub?: HeroTurn;
+  /** The figures this half's last action named (targets of an attack, a heal, a command): "the target of the attack", "this same ally". */
+  last?: string[];
+  /** Figures a command on several ("all enemies within Range 3") has already commanded. */
+  commanded?: string[];
+  /** Set on a nested turn: who commands it and what comes of it. */
+  by?: Commanded;
+};
+/** A commanded ability's terms (rulebook p. 30-31). */
+export type Commanded = {
+  /** The character whose card commands (they pay consumes and gain the XP). */
+  commander: string; how: 'grant' | 'control'; optional: boolean;
+  /** Index of the command in the commander's half. */ at: number;
+  ifDo?: { xp: number; hurt: number }; reflect: boolean;
+  /** Where the commander stood (movement may have to end beside them). */ last: string[];
 };
 
 export type MoveOpt = { hex: Hex; path: Hex[]; cost: number; notes: string[] };
@@ -54,7 +70,7 @@ export type AreaChoice = {
 export type Choice =
   | { kind: 'move'; mode: 'walk' | 'jump' | 'fly' | 'teleport'; value: number; hexes: MoveOpt[] }
   | { kind: 'attack'; value: number; range: number; count: number | 'all'; targets: string[]; every: boolean; area?: AreaChoice; disadvantage: boolean; note?: string }
-  | { kind: 'targets'; what: 'heal' | 'defence' | 'condition' | 'force'; count: number | 'all'; targets: string[] }
+  | { kind: 'targets'; what: 'heal' | 'defence' | 'condition' | 'force' | 'command'; count: number | 'all'; targets: string[]; /** For a command: why nobody is on offer. */ note?: string }
   | { kind: 'force'; target: string; how: 'push' | 'pull'; amount: number; hexes: { hex: Hex; path: Hex[]; notes: string[] }[] }
   | { kind: 'summon'; hexes: Hex[] }
   | { kind: 'manual'; text: string };
@@ -157,18 +173,21 @@ export function moveHexes(board: Board, me: string, value: number, mode: 'walk' 
 }
 
 /** What the current action of the half asks the player. `null`: nothing left to ask. */
-export function choiceFor(content: Content, s: PlayState, ht: HeroTurn): Choice | null {
+export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choice | null {
+  const ht = root.sub ?? root;
   if (ht.forces.length) return forceChoice(content, s, ht, ht.forces[0]);
   const a = ht.acts[ht.at];
   if (!a) return null;
-  const board = boardOf(content, s);
+  const board = perspective(boardOf(content, s), ht);
   const me = figure(board, ht.hero);
   if (!me) return null;
   const los = () => sightOf(content, board, ht.hero);
   switch (a.kind) {
     case 'move': {
       const value = ht.left ?? a.value;
-      return { kind: 'move', mode: a.mode, value, hexes: moveHexes(board, ht.hero, value, a.mode, monsterRules[aiRulesFor(content)].jumpCountsDifficult) };
+      const hexes = moveHexes(board, ht.hero, value, a.mode, monsterRules[aiRulesFor(content)].jumpCountsDifficult);
+      const boss = ht.by ? figure(board, ht.by.commander) : undefined;
+      return { kind: 'move', mode: a.mode, value, hexes: a.endNear && boss ? hexes.filter(x => distance(x.hex, boss.hex) === 1) : hexes };
     }
     case 'attack': {
       const sight = los();
@@ -183,7 +202,8 @@ export function choiceFor(content: Content, s: PlayState, ht: HeroTurn): Choice 
         const area = disarmed ? { pattern: a.area.hexes, melee: Boolean(a.area.melee), anchors: [] } : areaChoice(board, sight, ht.hero, a);
         return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets: [], every: true, area, disadvantage, note };
       }
-      const targets = disarmed ? [] : inReach(board, sight, ht.hero, a.melee ? 1 : Math.max(1, a.range), 'enemy', a.melee);
+      const reachable = disarmed ? [] : inReach(board, sight, ht.hero, a.melee ? 1 : Math.max(1, a.range), 'enemy', a.melee);
+      const targets = a.onlyLast ? reachable.filter(id => (ht.by?.last ?? ht.last ?? []).includes(id)) : reachable;
       return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets, every: a.targets === 'all', disadvantage, note };
     }
     case 'force': return { kind: 'targets', what: 'force', count: a.targets, targets: inReach(board, los(), ht.hero, Math.max(1, a.range), 'enemy') };
@@ -207,9 +227,87 @@ export function choiceFor(content: Content, s: PlayState, ht: HeroTurn): Choice 
       });
       return { kind: 'summon', hexes };
     }
+    case 'command': {
+      const targets = commandTargets(content, s, ht, a);
+      return { kind: 'targets', what: 'command', count: 1, targets, ...(targets.length ? {} : { note: 'Nobody can perform that (out of reach, out of sight, or unable to).' }) };
+    }
     case 'loot': case 'damage': case 'rule': return null;
     case 'manual': return { kind: 'manual', text: a.text };
   }
+}
+
+/** A controlled enemy treats the commander's allies as its own (rulebook p. 30): for its ability it stands on the party's side. */
+function perspective(board: Board, ht: HeroTurn): Board {
+  if (ht.by?.how !== 'control') return board;
+  return { ...board, figures: board.figures.map(f => (f.id === ht.hero ? { ...f, kind: 'hero' } : f)) };
+}
+
+/** Folds what a paid consume brings into the ability a commander lends: more attack, range, move, conditions and the rest. */
+export function applyBoost(acts: HeroAct[], b: Bonus): void {
+  const attack = acts.find((x): x is Extract<HeroAct, { kind: 'attack' }> => x.kind === 'attack');
+  const move = acts.find((x): x is Extract<HeroAct, { kind: 'move' }> => x.kind === 'move');
+  if (attack) {
+    attack.value += b.attack; attack.pierce += b.pierce; attack.push += b.push; attack.pull += b.pull;
+    if (b.range && !attack.melee) attack.range += b.range;
+    if (b.target && attack.targets !== 'all') attack.targets += b.target;
+    for (const c of b.conditions) { if (c === 'curse') attack.curse = true; else if (!isPositive(c) && !attack.conditions.includes(c)) attack.conditions.push(c); }
+  }
+  if (move) move.value += b.move;
+  const heal = acts.find((x): x is Extract<HeroAct, { kind: 'heal' }> => x.kind === 'heal');
+  if (heal) heal.value += b.heal;
+  const shield = acts.find((x): x is Extract<HeroAct, { kind: 'defence' }> => x.kind === 'defence');
+  if (shield) shield.shield += b.shield;
+}
+
+/** The nested turn a commanded figure performs: the ability with its own values (a summon's printed move or attack for "+X"), the boost the commander paid for, and the terms. */
+export function commandSub(s: PlayState, root: HeroTurn, a: Command, actor: string, at: number): HeroTurn {
+  const f = s.figures.find(x => x.id === actor)!;
+  const acts = structuredClone(a.acts) as HeroAct[];
+  for (const x of acts) {
+    if (x.kind === 'attack' && x.plus) {
+      x.value += f.summon?.attack ?? 0;
+      if (f.summon) { x.range = Math.max(x.range, f.summon.range); x.melee = x.range <= 1; }
+    }
+    if (x.kind === 'move' && x.plus) { x.value += f.summon?.move ?? 0; if (f.summon?.flying) x.mode = 'fly'; }
+  }
+  if (a.boost) applyBoost(acts, a.boost);
+  return {
+    hero: actor, card: root.card, half: root.half, source: `${f.name}: ${acts.map(describeAct).join(', ')}`,
+    acts, done: acts.map(() => 'todo'), at: 0, consumes: [], paid: [], infuse: [], lost: false, active: null, slots: [], trail: [], forces: [],
+    by: { commander: root.hero, how: a.how, optional: a.optional, at, ...(a.ifDo ? { ifDo: a.ifDo } : {}), reflect: Boolean(a.reflect), last: [...(root.last ?? [])] },
+  };
+}
+
+/** Whether the figure could perform what the command lends: not stunned, a move that is not held by immobilize, an attack with somebody to hit. */
+function canPerform(content: Content, s: PlayState, root: HeroTurn, a: Command, actor: string, at: number): boolean {
+  const f = s.figures.find(x => x.id === actor);
+  if (!f || !f.alive || f.conditions.includes('stun')) return false;
+  if (a.acts.some(x => (x.kind === 'attack' || x.kind === 'move') && x.plus && !(x.kind === 'attack' ? f.summon?.attack : f.summon?.move) && f.kind === 'summon')) return false;
+  const sub = commandSub(s, root, a, actor, at);
+  const first = sub.acts[0];
+  if (!first) return false;
+  const c = choiceFor(content, s, { ...root, sub });
+  if (first.kind === 'attack') return Boolean(c && c.kind === 'attack' && (c.area ? c.area.anchors.length : c.targets.length));
+  if (first.kind === 'move') return Boolean(c && c.kind === 'move' && c.hexes.length);
+  return true;
+}
+
+/** The figures a command may name now: by who it commands, range and sight, not those it already commanded, and only those who could perform. */
+export function commandTargets(content: Content, s: PlayState, root: HeroTurn, a: Command): string[] {
+  const board = boardOf(content, s);
+  const me = figure(board, root.hero);
+  if (!me) return [];
+  const at = root.acts.indexOf(a);
+  const sight = sightOf(content, board, root.hero);
+  const alive = (id: string) => s.figures.some(x => x.id === id && x.alive);
+  let ids: string[];
+  switch (a.who) {
+    case 'ally': ids = inReach(board, sight, root.hero, a.range, 'ally').filter(id => board.figures.find(f => f.id === id)?.kind === 'hero'); break;
+    case 'summon': ids = board.figures.filter(f => f.kind === 'summon' && f.owner === root.hero).map(f => f.id); break;
+    case 'enemy': ids = inReach(board, sight, root.hero, a.range, 'enemy').filter(id => s.figures.find(f => f.id === id)?.kind === 'monster'); break;
+    case 'last': ids = (root.last ?? []).filter(id => id !== root.hero && alive(id) && s.figures.find(f => f.id === id)?.kind !== 'objective'); break;
+  }
+  return ids.filter(id => !(root.commanded ?? []).includes(id) && canPerform(content, s, root, a, id, at));
 }
 
 function forceChoice(content: Content, s: PlayState, ht: HeroTurn, f: Force): Choice {

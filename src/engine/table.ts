@@ -164,7 +164,7 @@ export function fixtureContent(fixture: Fixture, deck: Card[]): Content {
         shield: f.kind === 'monster' ? 0 : Math.max(0, (f.shield ?? 0) - (hero ? persistentBonus(hero, 'shield') : 0)),
         retaliate: f.kind === 'monster' ? 0 : Math.max(0, (f.retaliate ?? 0) - (hero ? persistentBonus(hero, 'retaliate') : 0)),
         ...(f.owner ? { owner: f.owner } : {}), ...(f.look ? { look: f.look } : {}), ...(f.flying ? { flying: true } : {}),
-        ...(f.kind === 'summon' ? { summon: { attack: 0, move: 0, range: 0, flying: Boolean(f.flying), notes: [] } } : {}),
+        ...(f.kind === 'summon' ? { summon: { attack: f.attack ?? 0, move: f.move ?? 0, range: f.range ?? 0, flying: Boolean(f.flying), notes: [] } } : {}),
       };
       state.figures.push(figure);
     }

@@ -10,9 +10,9 @@ import type { Enhancement } from '../campaign/outpost';
 import type { Fixture, Objective } from '../engine/fixture';
 import { cardFace, monsterCardDeltas, monsterCardLines, monsterStats, statLine, type CardFace, type Stats } from './text';
 import { evalExpr, evalFormula, FH_LOOT_CARDS, type HalfEffect, type ImportedObjective, type RuleIdentifier, type ScenarioRule } from '../import/ghs';
-import { readHalf, describeAct, type Bonus, type HeroAct } from '../engine/hero-read';
+import { readHalf, describeAct, noBonus, type Bonus, type Command as HeroCommand, type HeroAct } from '../engine/hero-read';
 import { heldRules, covers, applyBonus, applyDouble, guards, describeRule, ruleKey, type Held } from '../engine/bonus';
-import { areaLegal, areaTargets, bonusText, choiceFor, isAuto, isPositive, payable, placeArea, stepLines, summonDef, type Choice, type HeroTurn } from '../engine/hero-turn';
+import { areaLegal, areaTargets, bonusText, choiceFor, commandSub, commandTargets, isAuto, isPositive, payable, placeArea, stepLines, summonDef, type Choice, type HeroTurn } from '../engine/hero-turn';
 import { boardOf } from '../engine/geometry';
 import { chosenOption, narrow, pendingOf, remaining, type Direct, type Extra, type MonsterMode, type MonsterStep, type MonsterTurn } from './monster-state';
 
@@ -1672,8 +1672,71 @@ export function createRules(content: Content) {
     return text;
   }
 
+  /** The turn picks go to: a commanded ability in progress, else the half itself. */
+  const live = (s: PlayState) => s.heroTurn?.sub ?? s.heroTurn;
+
+  /** Starts a commanded figure's nested turn: the ability, with what the commander paid for folded in. */
+  function startCommand(s: PlayState, root: HeroTurn, at: number, actor: string): string {
+    const a = root.acts[at] as HeroCommand;
+    const sub = commandSub(s, root, a, actor, at);
+    root.sub = sub;
+    const commander = ownerOf(s, root.hero)!;
+    const f = fig(s, actor)!;
+    let text = ` ${commander.member.name} ${a.how === 'grant' ? 'grants' : 'takes control of'} ${label(s, actor)}: ${sub.acts.map(describeAct).join(', ')}.`;
+    if (a.boost?.hurt) text += damage(s, f, a.boost.hurt, 'controlled');
+    return text;
+  }
+
+  /** Closes a commanded ability: the commander's gain and the commanded figure's cost when it was performed, and the command itself is done. */
+  function endCommand(s: PlayState, root: HeroTurn): string {
+    const sub = root.sub!;
+    const by = sub.by!;
+    root.sub = undefined;
+    let text = '';
+    const performed = sub.done.some(d => d === 'done');
+    const actor = fig(s, sub.hero);
+    const commander = heroOf(s, by.commander);
+    if (performed && by.ifDo && commander) {
+      if (by.ifDo.xp) { commander.xp += by.ifDo.xp; text += ` ${commander.member.name} gains ${by.ifDo.xp} XP.`; }
+      if (by.ifDo.hurt && actor?.alive) text += damage(s, actor, by.ifDo.hurt, 'paying for it');
+    }
+    root.last = [sub.hero];
+    root.commanded = [...(root.commanded ?? []), sub.hero];
+    const cmd = root.acts[by.at] as HeroCommand;
+    if (cmd.count !== 'all') { root.done[by.at] = 'done'; root.commanded = []; }
+    return text;
+  }
+
   /** Moves on past every action that needs no pick, then closes the half when nothing is left. */
-  function heroAdvance(s: PlayState, ht: HeroTurn): string {
+  function heroAdvance(s: PlayState, root: HeroTurn): string {
+    let text = '';
+    for (let guard = 0; guard < 30; guard++) {
+      if (root.sub) {
+        text += advanceTurn(s, root.sub);
+        const sub = root.sub;
+        if (sub.done.every(d => d !== 'todo') && !sub.forces.length) { text += endCommand(s, root); continue; }
+        return text;
+      }
+      text += advanceTurn(s, root);
+      break;
+    }
+    return text + closeHalf(s, root);
+  }
+
+  function closeHalf(s: PlayState, ht: HeroTurn): string {
+    let text = '';
+    if (ht.done.every(d => d !== 'todo') && !ht.forces.length && !ht.sub) {
+      const h = ownerOf(s, ht.hero)!;
+      if (ht.hero === h.id) for (const e of ht.infuse) if ((elementNames as readonly string[]).includes(e)) h.infuse = [...(h.infuse ?? []), e as Element];
+      if (ht.infuse.length && ht.hero === h.id) text += ` Infuses ${ht.infuse.join(' and ')} at the end of the turn.`;
+      text += ` ${ht.source} is resolved.`;
+      s.heroTurn = null;
+    }
+    return text;
+  }
+
+  /** Runs every action of the turn that needs nobody's pick, up to the first that does. A command on several figures is done once none is left to name. */
+  function advanceTurn(s: PlayState, ht: HeroTurn): string {
     let text = settleRules(s, ht);
     for (let guard = 0; guard < 60; guard++) {
       if (ht.forces.length) {
@@ -1689,18 +1752,12 @@ export function createRules(content: Content) {
       ht.at = i < 0 ? ht.acts.length : i;
       if (i < 0) break;
       const a = ht.acts[i];
+      if (a.kind === 'command' && a.count === 'all' && (ht.commanded?.length ?? 0) > 0 && !commandTargets(content, s, ht, a).length) { ht.done[i] = 'done'; ht.commanded = []; continue; }
       text += activateRules(s, ht, i);
       if (!isAuto(a)) break;
       text += heroEffect(s, ht, a, [ht.hero]);
       ht.done[i] = 'done';
       text += settleRules(s, ht);
-    }
-    if (ht.done.every(d => d !== 'todo') && !ht.forces.length) {
-      const h = ownerOf(s, ht.hero)!;
-      if (ht.hero === h.id) for (const e of ht.infuse) if ((elementNames as readonly string[]).includes(e)) h.infuse = [...(h.infuse ?? []), e as Element];
-      if (ht.infuse.length && ht.hero === h.id) text += ` Infuses ${ht.infuse.join(' and ')} at the end of the turn.`;
-      text += ` ${ht.source} is resolved.`;
-      s.heroTurn = null;
     }
     return text;
   }
@@ -1711,6 +1768,15 @@ export function createRules(content: Content) {
     let text = '';
     const add = (a: HeroAct) => { ht.acts.push(a); ht.done.push('todo'); };
     const a = ht.acts[idx];
+    if (a?.kind === 'command') {
+      // What a commander pays for goes to the ability the commanded figure performs.
+      const boost = a.boost ?? noBonus();
+      for (const k of ['attack', 'range', 'target', 'move', 'heal', 'shield', 'pierce', 'push', 'pull', 'hurt'] as const) boost[k] += b[k];
+      boost.conditions.push(...b.conditions);
+      a.boost = boost;
+      if (b.xp) { h.xp += b.xp; text += ` +${b.xp} XP.`; }
+      return text;
+    }
     if (a?.kind === 'attack') {
       a.value += b.attack; a.pierce += b.pierce; a.push += b.push; a.pull += b.pull;
       if (b.range && !a.melee) a.range += b.range;
@@ -1735,11 +1801,15 @@ export function createRules(content: Content) {
 
   function heroStep(s: PlayState, seat: number, step: HeroStep, need: (ok: unknown, message: string) => void): PlayState {
     if (step.kind === 'bonus') return heroBonus(s, seat, step.card, need);
-    const ht = s.heroTurn;
-    need(ht, 'No card half is being played.');
-    const owner = ownerOf(s, ht!.hero)!;
-    need(owner.seat === seat || seat === 0, 'It is not your turn.');
-    const f = fig(s, ht!.hero)!;
+    const root = s.heroTurn;
+    need(root, 'No card half is being played.');
+    // The picks go to the commanded ability while one is in progress; the character whose card it is stays `owner` (XP, consumes).
+    const ht = live(s)!;
+    const owner = ownerOf(s, root!.hero)!;
+    // A granted ally's own player decides how they perform it; a summon, or an enemy under control, is decided by the commander (rulebook p. 30).
+    const deciding = ht.by?.how === 'grant' ? heroOf(s, ht.hero)?.seat ?? owner.seat : owner.seat;
+    need(deciding === seat || seat === 0, 'It is not your turn.');
+    const f = fig(s, ht.hero)!;
     need(f.alive, 'That character is down.');
     const idx = ht!.done.indexOf('todo');
     const a = ht!.acts[idx];
@@ -1747,9 +1817,10 @@ export function createRules(content: Content) {
     let text = '';
     const run = (action: Action) => { cur = act(cur, seat, action); text += ` ${cur.event ?? ''}`; };
     const board = () => boardOf(content, cur);
-    const finish = (how: 'done' | 'skipped') => { const t = cur.heroTurn!; t.done[idx] = how; t.left = undefined; };
+    const finish = (how: 'done' | 'skipped') => { const t = live(cur)!; t.done[idx] = how; t.left = undefined; };
     switch (step.kind) {
       case 'pay': {
+        need(!root!.sub, `Finish what ${label(s, ht.hero)} is performing first.`);
         const opt = ht!.consumes[step.option];
         need(opt && !ht!.paid.includes(step.option), 'That consume is not on offer.');
         const at = opt.at < 0 || ht!.done[opt.at] !== 'todo' ? idx : opt.at;
@@ -1789,10 +1860,10 @@ export function createRules(content: Content) {
         const springs = c.mode === 'fly' ? [] : c.mode === 'walk' ? opt!.path.slice(1).filter(trap) : trap(opt!.hex) ? [opt!.hex] : [];
         const door = s.props.find(p => p.kind === 'door' && !p.open && hexKey(p.hex) === hexKey(step.hex));
         run({ type: 'move', figure: ht!.hero, hex: opt!.hex, route: opt!.path, springs });
-        if (!cur.heroTurn) break;
-        cur.heroTurn.trail = opt!.path.slice(1);
+        if (!live(cur)) break;
+        live(cur)!.trail = opt!.path.slice(1);
         const left = c.value - opt!.cost;
-        if (door && left > 0 && fig(cur, ht!.hero)?.alive) { cur.heroTurn.left = left; text += ` ${left} move point${left === 1 ? '' : 's'} left.`; } else finish('done');
+        if (door && left > 0 && fig(cur, ht!.hero)?.alive) { live(cur)!.left = left; text += ` ${left} move point${left === 1 ? '' : 's'} left.`; } else finish('done');
         break;
       }
       case 'attack': {
@@ -1841,31 +1912,41 @@ export function createRules(content: Content) {
           run({ type: 'attack', attacker: ht!.hero, target: id, value, pierce, conditions: [...new Set(conds)].filter(x => (conditionNames as readonly string[]).includes(x)) as Condition[], mode: modeHere, curse: af.curse });
           const t = fig(cur, id);
           const nulled = cur.lastDraw?.chosen.includes('null');
-          if (af.xpEach) { ownerOf(cur, ht!.hero)!.xp += af.xpEach; }
+          // "The acting enemy suffers damage equal to the damage suffered by the target."
+          if (ht!.by?.reflect && cur.lastDraw && cur.lastDraw.damage > 0 && fig(cur, ht!.hero)?.alive) text += damage(cur, fig(cur, ht!.hero)!, cur.lastDraw.damage, 'reflected');
+          if (af.xpEach) { const gains = ownerOf(cur, ht!.hero); if (gains) gains.xp += af.xpEach; }
           if (t?.alive && !nulled) {
-            if (af.push) cur.heroTurn!.forces.push({ target: id, how: 'push', amount: af.push });
-            if (af.pull) cur.heroTurn!.forces.push({ target: id, how: 'pull', amount: af.pull });
+            if (af.push) live(cur)!.forces.push({ target: id, how: 'push', amount: af.push });
+            if (af.pull) live(cur)!.forces.push({ target: id, how: 'pull', amount: af.pull });
           }
         }
-        if (!cur.heroTurn) break;
+        if (!live(cur)) break;
         const af = a as Extract<HeroAct, { kind: 'attack' }>;
-        if (spotUsed.length) (cur.heroTurn.pending ??= {})[idx] = [...(cur.heroTurn.pending?.[idx] ?? []), ...spotUsed.map(x => ({ card: x.card, half: x.half, index: x.index }))];
+        const lt = live(cur)!;
+        if (spotUsed.length) (lt.pending ??= {})[idx] = [...(lt.pending?.[idx] ?? []), ...spotUsed.map(x => ({ card: x.card, half: x.half, index: x.index }))];
         if (af.xpEach) text += ` +${af.xpEach} XP for each target.`;
-        for (const cond of af.self) if (fig(cur, ht!.hero)?.alive) text += heroEffect(cur, cur.heroTurn, { kind: 'condition', condition: cond, range: 0, targets: 1, self: true, ally: false, enemy: false }, [ht!.hero]);
+        for (const cond of af.self) if (fig(cur, ht!.hero)?.alive) text += heroEffect(cur, lt, { kind: 'condition', condition: cond, range: 0, targets: 1, self: true, ally: false, enemy: false }, [ht!.hero]);
+        (cur.heroTurn!.sub ? cur.heroTurn! : lt).last = targets;
         finish('done');
         break;
       }
       case 'targets': {
-        need(a && ['heal', 'defence', 'condition', 'force'].includes(a.kind) && !ht!.forces.length, 'There is no action that names targets now.');
+        need(a && ['heal', 'defence', 'condition', 'force', 'command'].includes(a.kind) && !ht!.forces.length, 'There is no action that names targets now.');
         const c = choiceFor(content, s, ht!) as Extract<Choice, { kind: 'targets' }>;
         const picked = c.count === 'all' ? c.targets : [...new Set(step.targets)];
         need(picked.length >= 1 && (c.count === 'all' || picked.length <= c.count), `Choose ${c.count === 'all' ? 'the targets' : `1 to ${c.count} targets`}.`);
         need(picked.every(t => c.targets.includes(t)), 'One of those is out of range or out of sight.');
+        if (a!.kind === 'command') {
+          // One figure at a time: it performs the ability as a nested turn (a command on several comes back for the next).
+          text = startCommand(s, ht!, idx, picked[0]);
+          break;
+        }
         if (a!.kind === 'force') {
           const fa = a as Extract<HeroAct, { kind: 'force' }>;
           for (const t of picked) ht!.forces.push({ target: t, how: fa.how, amount: fa.amount });
           text = ` ${owner.member.name} ${fa.how === 'push' ? 'pushes' : 'pulls'} ${picked.map(t => label(s, t)).join(' and ')}.`;
         } else text = heroEffect(s, ht!, a!, picked);
+        ht!.last = picked;
         ht!.done[idx] = 'done';
         break;
       }
@@ -1902,9 +1983,13 @@ export function createRules(content: Content) {
     }
     cur.event = text.trim();
     const t = cur.heroTurn;
-    const heroFig = fig(cur, ht!.hero);
-    if (t && (!heroFig?.alive || ownerOf(cur, ht!.hero)?.exhausted)) { cur.heroTurn = null; cur.event += ` ${owner.member.name}'s ${t.source} ends here.`; }
-    else if (t) cur.event += heroAdvance(cur, t);
+    const heroFig = fig(cur, t?.hero ?? root!.hero);
+    if (t && (!heroFig?.alive || ownerOf(cur, t.hero)?.exhausted)) { cur.heroTurn = null; cur.event += ` ${owner.member.name}'s ${t.source} ends here.`; }
+    else if (t) {
+      // A commanded figure that went down ends what it was performing.
+      if (t.sub && !fig(cur, t.sub.hero)?.alive) t.sub.done = t.sub.done.map(d => (d === 'todo' ? 'skipped' : d));
+      cur.event += heroAdvance(cur, t);
+    }
     cur.event += checkResult(cur);
     return cur;
   }
@@ -2572,10 +2657,12 @@ export function createRules(content: Content) {
         const ht = s.heroTurn!;
         const now = ht.done.indexOf('todo');
         return {
-          figure: ht.hero, source: ht.source, steps: stepLines(ht), choice: choiceFor(content, s, ht), forces: ht.forces.length,
+          figure: (ht.sub ?? ht).hero, source: ht.sub ? ht.sub.source : ht.source, steps: stepLines(ht.sub ?? ht), choice: choiceFor(content, s, ht), forces: (ht.sub ?? ht).forces.length,
+          /** While a figure performs a commanded ability: who commands it, how, and which seat decides (the granted ally's player, else the commander's). */
+          commanded: ht.sub?.by ? { by: ht.hero, how: ht.sub.by.how, optional: ht.sub.by.optional, seat: ht.sub.by.how === 'grant' ? heroOf(s, ht.sub.hero)?.seat ?? ownerOf(s, ht.hero)?.seat ?? null : ownerOf(s, ht.hero)?.seat ?? null } : null,
           pay: ht.consumes.map((o, index) => ({ index, text: o.text, any: o.any, elements: payable(s, o), bonus: bonusText(o.bonus) }))
-            .filter(o => !ht.paid.includes(o.index) && o.elements.length && now >= 0 && (ht.consumes[o.index].at < 0 || ht.done[ht.consumes[o.index].at] === 'todo' || ht.consumes[o.index].at < now)),
-          left: ht.left ?? null,
+            .filter(o => !ht.sub && !ht.paid.includes(o.index) && o.elements.length && now >= 0 && (ht.consumes[o.index].at < 0 || ht.done[ht.consumes[o.index].at] === 'todo' || ht.consumes[o.index].at < now)),
+          left: (ht.sub ?? ht).left ?? null,
         };
       })() : null,
       sections: s.sections ?? [],

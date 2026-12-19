@@ -13,7 +13,7 @@ import type { ImportedCard, ImportedClass } from '../../src/import/digital';
 import { nodeFetch } from '../../tools/lib/node-fetch';
 
 const cache = process.env.LIBREGLOOM_CACHE ?? join(homedir(), '.cache/libregloom');
-const families: [string, string[]][] = [['digital', ['Brute', 'Tinkerer']], ['gh', ['Brute', 'Tinkerer']], ['jotl', ['Hatchet']], ['gh2e', ['Bruiser']], ['fh', ['Drifter']]];
+const families: [string, string[]][] = [['digital', ['Brute', 'Tinkerer']], ['gh', ['Brute', 'Tinkerer']], ['jotl', ['Hatchet', 'Voidwarden', 'Demolitionist', 'Red Guard']], ['gh2e', ['Bruiser', 'Mindthief', 'Cragheart', 'Tinkerer', 'Spellweaver', 'Silent Knife']], ['fh', ['Drifter']]];
 
 for (const [edition, names] of families) for (const name of names) {
   test(`a level-1 ${name} hand plays through the engine on ${edition}`, async t => {
@@ -75,6 +75,8 @@ for (const [edition, names] of families) for (const name of names) {
       for (let guard = 0; guard < 12 && now().phase === 'turns' && !now().result; guard++) {
         const e = now().order[now().turn];
         if (e.kind === 'hero') {
+          // A summon acts right before its summoner: it takes its own turn before the hand is played.
+          if (now().heroTurn && now().heroTurn!.card === 'basic') { resolve(); if (!submit({ type: 'end-turn' })) { monsters(); continue; } monsters(); continue; }
           for (const [card, half] of [[a, 'top'], [b, 'bottom']] as const) {
             if (!submit({ type: 'use', card, half })) continue;
             stats.halves++; played.add(`${card}:${half}`);
