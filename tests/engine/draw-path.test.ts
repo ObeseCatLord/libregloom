@@ -5,6 +5,7 @@ import { hexKey, type Hex } from '../../src/hex';
 import { add, boardOf, neighbors } from '../../src/engine/geometry';
 import { checkRoute, drawTo, endProblem, pointsLeft } from '../../src/engine/draw-path';
 import type { Choice } from '../../src/engine/hero-turn';
+import { bundledFixture } from '../../src/content/zoo';
 import { cardId, offer, onHeroTurn, table } from './helpers';
 
 const stride = () => {
@@ -164,4 +165,39 @@ test('a bare move action cannot walk a character on a table that plays cards a s
   assert.ok(same(gm.figures.find(f => f.id === 'rope')!.hex, b));
   t.act({ type: 'gm-commit', actions: [{ type: 'move', figure: 'rope', hex: me }], summary: ['Rope moved'] });
   assert.ok(same(t.fig('rope').hex, me));
+});
+
+/** The move fixture with a trap put two hexes east of the Ropewright, so equally short ways round it exist. */
+const trapped = () => {
+  const f = structuredClone(bundledFixture('zoo/hero-moves')!);
+  const row = f.map[2].split(' '); row[3] = '^'; f.map[2] = row.join(' ');
+  const t = onHeroTurn(table(f), 'rope', ['hero-vault', 'hero-stride']);
+  t.act({ type: 'use', card: cardId(t, 'hero-stride'), half: 'bottom' });
+  return t;
+};
+test('two equally short paths, one through a trap: the table walks the path that was drawn, and only that path springs traps', () => {
+  const probe = trapped();
+  const board = boardNow(probe); const me = probe.fig('rope').hex;
+  const trap = board.tiles.find(t => t.terrain === 'trap');
+  assert.ok(trap, 'the fixture has a trap');
+  // All simple routes of up to 3 steps; find an end hex reached by an equal-cost route through the trap and one around it.
+  const routes: Hex[][] = [];
+  const grow = (r: Hex[]) => { routes.push(r); if (r.length > 4) return; for (const n of neighbors) { const h = add(r.at(-1)!, n); if (!r.some(x => same(x, h))) { const c = checkRoute(board, 'rope', rulesOf(probe), [...r, h]); if (c.ok) grow([...r, h]); } } };
+  grow([me]);
+  let pair: [Hex[], Hex[]] | null = null;
+  for (const a of routes) for (const b of routes) {
+    if (a.length !== b.length || a.length < 3 || !same(a.at(-1)!, b.at(-1)!)) continue;
+    const ca = checkRoute(board, 'rope', rulesOf(probe), a), cb = checkRoute(board, 'rope', rulesOf(probe), b);
+    if (ca.ok && cb.ok && ca.cost === cb.cost && ca.springs.length === 1 && cb.springs.length === 0 && true) pair ??= [a, b];
+  }
+  assert.ok(pair, 'a trap lies on one of two equal ways to some hex');
+  const [through, around] = pair!;
+  const hp = (t: ReturnType<typeof table>) => t.fig('rope').hp;
+  const trapGone = (t: ReturnType<typeof table>) => t.state().props.some(p => p.kind === "trap" && p.gone);
+  const a = trapped(); const hp0 = hp(a);
+  a.act({ type: 'hero', step: { kind: 'move', hex: around.at(-1)!, route: around } });
+  assert.ok(!trapGone(a) && hp(a) === hp0, 'the way round springs nothing');
+  const b = trapped();
+  b.act({ type: 'hero', step: { kind: 'move', hex: through.at(-1)!, route: through } });
+  assert.ok(trapGone(b), "the way through springs the trap");
 });

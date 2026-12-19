@@ -125,7 +125,7 @@ body.play:has(.chat.docked) #inspect { top: 98px; max-height: calc(100vh - 112px
 #inspect .attack-extra summary { font-size: 11px; color: var(--ink-secondary); cursor: pointer; }
 #inspect .attack-extra .attack-conds { margin-top: 5px; }
 #inspect .insp-eyebrow { white-space: nowrap; }
-body.play:has(#inspect:not([hidden])) .piece-box { right: 328px; bottom: 170px; }
+body.play:has(#inspect:not([hidden])) .piece-box { right: 396px; bottom: 170px; }
 #inspect .attack .atk-go { height: auto; min-height: 32px; font-size: 13px; font-weight: 600; }
 #inspect .atk-last { margin: 0; font-size: 11px; color: var(--ink-secondary); border-top: 1px dashed var(--border-panel); padding-top: 5px; }
 #inspect .atk-deck, #inspect .fp-mods-body { border-radius: 5px; outline-offset: 2px; }
