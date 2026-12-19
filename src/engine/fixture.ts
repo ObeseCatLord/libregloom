@@ -10,6 +10,7 @@
 // Thin walls between two hexes go in `walls`; monster-AI cases go in `ai`.
 // This module has no DOM, three.js or network dependencies.
 import type { Hex } from '../hex';
+import type { GAction } from '../import/ghs';
 
 export const fixtureConditions = ['poison', 'wound', 'immobilize', 'disarm', 'stun', 'muddle', 'invisible', 'strengthen',
   'regenerate', 'ward', 'brittle', 'bane', 'impair', 'safeguard'] as const;
@@ -33,7 +34,11 @@ export type HalfAction = {
   /** A heal, shield or retaliate that goes to allies within the range (and to self) rather than to self alone. */ ally?: boolean;
   /** A persistent bonus's use circles: the XP each use earns. */ slots?: number[];
 };
-export type CardHalfSpec = { text: string; lost?: boolean; persistent?: boolean; uses?: number; action?: HalfAction };
+export type CardHalfSpec = {
+  text: string; lost?: boolean; persistent?: boolean; uses?: number; action?: HalfAction;
+  /** A card half as Secretariat's action tree writes it (made-up cards use it to exercise the readers); read in place of `action`. */
+  actions?: GAction[]; /** `Round` or `Persistent`, for a half whose tree does not mark it. */ active?: 'Round' | 'Persistent';
+};
 export type Card = { id: string; name: string; initiative: number; top: CardHalfSpec; bottom: CardHalfSpec };
 export type ActiveCard = { card: string; half: 'top' | 'bottom'; uses?: number };
 export type Zones = { hand: string[]; active: ActiveCard[]; discard: string[]; lost: string[] };

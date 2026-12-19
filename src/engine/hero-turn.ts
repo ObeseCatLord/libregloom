@@ -39,6 +39,10 @@ export type HeroTurn = {
   /** The hexes the last move crossed, for attacks on every enemy the move passed. */
   trail: Hex[];
   forces: Force[];
+  /** Actions whose bonuses from cards in play are already folded in. */
+  activated?: boolean[];
+  /** The bonuses folded into each action, spent when it is done. */
+  pending?: Record<number, { card: number; half: Half; index: number }[]>;
 };
 
 export type MoveOpt = { hex: Hex; path: Hex[]; cost: number; notes: string[] };
@@ -203,7 +207,7 @@ export function choiceFor(content: Content, s: PlayState, ht: HeroTurn): Choice 
       });
       return { kind: 'summon', hexes };
     }
-    case 'loot': return null;
+    case 'loot': case 'damage': case 'rule': return null;
     case 'manual': return { kind: 'manual', text: a.text };
   }
 }
@@ -218,7 +222,7 @@ function forceChoice(content: Content, s: PlayState, ht: HeroTurn, f: Force): Ch
 /** Whether an action needs nobody's pick: it applies to the character alone, or is a bare bookkeeping step. */
 export function isAuto(a: HeroAct): boolean {
   switch (a.kind) {
-    case 'loot': return true;
+    case 'loot': case 'damage': case 'rule': return true;
     case 'heal': case 'defence': return a.self && !a.ally && a.range === 0 || (a.self && !a.ally);
     case 'condition': return a.self && !a.ally && !a.enemy;
     default: return false;

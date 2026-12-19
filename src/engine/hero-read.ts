@@ -10,6 +10,7 @@ import type { CardHalf } from '../import/digital';
 import type { GAction } from '../import/ghs';
 import type { AreaPattern, HalfAction } from './fixture';
 import { parseArea } from './area';
+import { readSentence, type TargetExtra, type TextRule } from './text-rules';
 
 export type HeroAct =
   | { kind: 'move'; value: number; mode: 'walk' | 'jump' | 'fly' | 'teleport' }
@@ -21,6 +22,8 @@ export type HeroAct =
     /** XP for each enemy attacked. */ xpEach: number;
     /** Positive conditions the attacker gains with the attack. */ self: string[];
     /** A melee attack hits adjacent enemies only. */ melee: boolean;
+    /** Extra attack, XP or conditions against a target in a given spot (next to the attacker's allies, alone). */
+    extras?: TargetExtra[]; /** Both extras apply: the attack gains advantage. */ bothAdvantage?: boolean;
   }
   | { kind: 'force'; how: 'push' | 'pull'; amount: number; range: number; targets: number | 'all' }
   | { kind: 'heal'; value: number; range: number; targets: number | 'all'; self: boolean; ally: boolean }
@@ -28,6 +31,10 @@ export type HeroAct =
   | { kind: 'condition'; condition: string; range: number; targets: number | 'all'; self: boolean; ally: boolean; enemy: boolean }
   | { kind: 'summon'; name: string; key: string; /** A hand-made fixture's summon: its HP, since no import defines it. */ hp?: number; look?: string; stats?: { move: number; attack: number; range: number } }
   | { kind: 'loot'; range: number }
+  /** Damage dealt (suffered, ignoring shield) to the figures next to the character, or to the character. */
+  | { kind: 'damage'; amount: number; who: 'enemies' | 'allies' | 'both' | 'self'; text: string }
+  /** A bonus or guard that stays with the character while the card is in play (src/engine/bonus.ts applies it). */
+  | { kind: 'rule'; rule: TextRule; text: string }
   | { kind: 'manual'; what: string; text: string };
 
 export type Bonus = { attack: number; range: number; target: number; move: number; heal: number; shield: number; pierce: number; push: number; pull: number; conditions: string[]; xp: number };
@@ -64,6 +71,8 @@ function finish(r: HalfRead, manualKinds: { kind: string }[]): HalfRead {
       case 'condition': return `${isPositive(a.condition) ? 'positive' : 'negative'} condition`;
       case 'summon': return 'summon';
       case 'loot': return 'loot';
+      case 'damage': return 'damage';
+      case 'rule': return a.rule.kind === 'bonus' ? 'bonus' : 'guard';
       case 'manual': return a.what;
     }
   };
@@ -282,6 +291,7 @@ function ghsReach(a: GAction): { self: boolean; ally: boolean; enemy: boolean; t
     else if (name === 'selfAlliesAdjacentAffect') { self = true; ally = true; targets = 'all'; range = 1; }
     else if (name === 'enemyAdjacent') { enemy = true; range = 1; }
     else if (name === 'enemiesAdjacent') { enemy = true; targets = 'all'; range = 1; }
+    else if (name === 'enemiesMovedThrough') { enemy = true; targets = 'all'; }
     else if (name === 'enemiesRange') { enemy = true; targets = 'all'; if (arg) range = Number(arg); }
     else if (name === 'all') { self = true; ally = true; targets = 'all'; }
     else return null;
@@ -450,6 +460,29 @@ const infuseOf = (nodes: GAction[]): string[] => nodes.flatMap((a): string[] => 
   return [];
 });
 
+/**
+ * Reads the plain sentences a card leaves as "resolve by hand" (src/engine/text-rules.ts): bonuses and
+ * guards that stay with the character, damage to the figures around it, and extras on the card's attack.
+ */
+export function refine(acts: HeroAct[], active: HalfRead['active']): HeroAct[] {
+  const out: HeroAct[] = [];
+  const attackFor = (i: number) => [...out].reverse().find((x): x is Extract<HeroAct, { kind: 'attack' }> => x.kind === 'attack')
+    ?? acts.slice(i + 1).find((x): x is Extract<HeroAct, { kind: 'attack' }> => x.kind === 'attack');
+  acts.forEach((a, i) => {
+    if (a.kind !== 'manual' || (a.what !== 'text' && a.what !== 'alternative')) { out.push(a); return; }
+    const reading = readSentence(a.text, active);
+    const atk = attackFor(i);
+    if (!reading || (reading.some(x => x.kind === 'xpEach' || x.kind === 'extras') && !atk)) { out.push(a); return; }
+    for (const x of reading) {
+      if (x.kind === 'damage') out.push({ kind: 'damage', amount: x.amount, who: x.who, text: a.text });
+      else if (x.kind === 'rule') out.push({ kind: 'rule', rule: x.rule, text: a.text });
+      else if (x.kind === 'xpEach') atk!.xpEach += 1;
+      else if (x.kind === 'extras') { atk!.extras = [...(atk!.extras ?? []), ...x.extras]; if (x.bothAdvantage) atk!.bothAdvantage = true; }
+    }
+  });
+  return out;
+}
+
 /** A Secretariat card half, from its action tree. `flags` are the card's own: lost, persistent and round markers outside the tree. */
 export function readGhsHalf(half: CardHalf): HalfRead {
   const r = empty();
@@ -464,6 +497,7 @@ export function readGhsHalf(half: CardHalf): HalfRead {
   r.lost = marks.lost || half.lost;
   r.active = half.active ?? (marks.persistent ? 'Persistent' : marks.round ? 'Round' : null);
   if (r.active === 'Persistent') r.slots = marks.slots;
+  r.acts = refine(r.acts, r.active);
   return finish(r, []);
 }
 
@@ -563,6 +597,8 @@ export function describeAct(a: HeroAct): string {
     case 'condition': return `${a.condition[0].toUpperCase()}${a.condition.slice(1)}${a.self && !a.ally && !a.enemy ? ', self' : a.ally ? ', ally' : ''}${a.range > 1 ? `, range ${a.range}` : ''}${a.targets !== 1 ? `, target ${t(a.targets)}` : ''}`;
     case 'summon': return `Summon ${a.name}`;
     case 'loot': return `Loot ${a.range}`;
+    case 'damage': return `${a.who === 'self' ? 'Suffer' : `All adjacent ${a.who === 'both' ? 'allies and enemies' : a.who} suffer`} ${a.amount} damage`;
+    case 'rule': return a.text;
     case 'manual': return a.text;
   }
 }

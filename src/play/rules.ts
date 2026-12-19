@@ -11,6 +11,7 @@ import type { Fixture, Objective } from '../engine/fixture';
 import { cardFace, monsterCardDeltas, monsterCardLines, monsterStats, statLine, type CardFace, type Stats } from './text';
 import { evalExpr, evalFormula, FH_LOOT_CARDS, type HalfEffect, type ImportedObjective, type RuleIdentifier, type ScenarioRule } from '../import/ghs';
 import { readHalf, describeAct, type Bonus, type HeroAct } from '../engine/hero-read';
+import { heldRules, covers, applyBonus, applyDouble, guards, describeRule, ruleKey, type Held } from '../engine/bonus';
 import { areaLegal, areaTargets, bonusText, choiceFor, isAuto, isPositive, payable, placeArea, stepLines, summonDef, type Choice, type HeroTurn } from '../engine/hero-turn';
 import { boardOf } from '../engine/geometry';
 import { chosenOption, narrow, pendingOf, remaining, type Direct, type Extra, type MonsterMode, type MonsterStep, type MonsterTurn } from './monster-state';
@@ -85,6 +86,8 @@ export interface Hero {
   bonuses?: Record<string, { shield: number; retaliate: number }>;
   /** Summons that have acted (or appeared) this turn. */
   acted?: string[];
+  /** Uses spent of text bonuses and guards on cards in play (`card:index`), for those without use slots. */
+  ruleUses?: Record<string, number>;
 }
 /** A Frosthaven loot card: type and amount for 4 / 3 / 2 characters. */
 export interface LootCard { type: string; values: [number, number, number] }
@@ -483,6 +486,12 @@ export function createRules(content: Content) {
     else if (hasCondition(f, 'ward')) { amount = Math.floor(amount / 2); dropCondition(f, 'ward'); text += ` Ward halves the damage to ${label(s, f.id)}.`; }
     else if (hasCondition(f, 'brittle')) { amount *= 2; dropCondition(f, 'brittle'); text += ` Brittle doubles the damage to ${label(s, f.id)}.`; }
     if (amount <= 0) return `${text} ${label(s, f.id)} suffers no damage.`;
+    if (f.kind === 'hero') {
+      // A card's guard may negate the damage outright (rulebook p. 34: an active ability that negates damage).
+      const h = heroOf(s, f.id);
+      const g = h && guards(heldRules(content, h), 'negate').find(x => amount >= x.rule.min);
+      if (h && g) return `${text} ${g.name} negates the ${amount} damage to ${label(s, f.id)}.${spendHeld(s, h, [g])}`;
+    }
     if (hasCondition(f, 'regenerate')) { dropCondition(f, 'regenerate'); text += ` ${label(s, f.id)} loses regenerate.`; }
     f.hp = Math.max(0, f.hp - amount);
     text += ` ${label(s, f.id)} suffers ${amount} (${why}), ${f.hp}/${f.maxHp} HP.`;
@@ -1003,6 +1012,7 @@ export function createRules(content: Content) {
         }
       }
       if (h.deck.reshuffle) { h.deck = { draw: shuffle(s, [...h.deck.draw, ...h.deck.discard]), discard: [], reshuffle: false }; text += ` ${h.member.name}'s modifiers reshuffled.`; }
+      for (const k of Object.keys(h.ruleUses ?? {})) if (!h.active.includes(Number(k.split(':')[0]))) delete h.ruleUses![k];
       h.plan = null; h.used = []; h.rested = false; h.shortRest = null;
     }
     for (const [classId, deck] of Object.entries(s.monsterDecks)) {
@@ -1517,6 +1527,7 @@ export function createRules(content: Content) {
     const stickers = card === 'basic' ? [] : h.member.enhancements?.filter(e => e.card === card && e.half === half) ?? [];
     if (stickers.length) acts.push({ kind: 'manual', what: 'enhancement', text: `Enhancements on this half: ${stickers.map(e => e.sticker.replace(':', ' ')).join(', ')}. Apply them by hand.` });
     const source = card === 'basic' ? (half === 'top' ? 'basic Attack 2' : 'basic Move 2') : `${half} of ${content.cards.get(card)?.name}`;
+    if (typeof card === 'number' && h.ruleUses) for (const k of Object.keys(h.ruleUses)) if (k.startsWith(`${card}:`)) delete h.ruleUses[k];
     const ht: HeroTurn = {
       hero: h.id, card, half, source, acts, done: acts.map(() => 'todo'), at: 0, consumes: structuredClone(read?.consumes ?? []), paid: [],
       infuse: read?.infuse ?? [], lost: read?.lost ?? false, active: read?.active ?? null, slots: read?.slots ?? [], trail: [], forces: [],
@@ -1526,10 +1537,90 @@ export function createRules(content: Content) {
     return heroAdvance(s, ht);
   }
 
+  /** Spends one use of each rule that applied. Cards with use slots advance their token (XP, and the card is lost with the last); others count in `ruleUses`. */
+  function spendHeld(s: PlayState, h: Hero, list: { card: number; half: Half; index: number }[]): string {
+    let text = '';
+    const slotCards = new Set<number>();
+    for (const x of list) {
+      if (h.uses?.[x.card] !== undefined) slotCards.add(x.card);
+      else h.ruleUses = { ...(h.ruleUses ?? {}), [ruleKey(x.card, x.index)]: (h.ruleUses?.[ruleKey(x.card, x.index)] ?? 0) + 1 };
+    }
+    for (const card of slotCards) text += spendSlot(s, h, card, list.find(x => x.card === card)!.half);
+    return text;
+  }
+
+  /** Moves a persistent bonus's token one slot: the slot's XP, and the card is lost when the last use goes. */
+  function spendSlot(s: PlayState, h: Hero, card: number, half: Half): string {
+    const slots = readHalf(content.cards.get(card)![half]).slots;
+    const left = h.uses![card] - 1;
+    h.uses![card] = left;
+    const xp = slots[slots.length - 1 - left] ?? 0;
+    h.xp += xp;
+    let text = ` ${content.cards.get(card)?.name}: ${left} use${left === 1 ? '' : 's'} left${xp ? `, +${xp} XP` : ''}.`;
+    // A card still in hand this turn goes to its pile when the turn ends; one in the active area leaves it now.
+    if (left === 0 && h.active.includes(card)) {
+      h.active = h.active.filter(c => c !== card); (content.cards.get(card)![half].lost ? h.lost : h.discard).push(card);
+      delete h.persistent?.[card]; if (h.bonuses) delete h.bonuses[card];
+      text += ' The card is spent.';
+    }
+    return text;
+  }
+
+  /** Where a target stands: next to one of the attacker's allies, and whether any of its own side are next to it. */
+  function spotsOf(s: PlayState, me: Figure, t: Figure): Record<'allyAdjacent' | 'alone', boolean> {
+    const near = (x: Figure) => x.alive && x.id !== t.id && distance(x.hex, t.hex) === 1;
+    const foe = (f: Figure) => f.kind === 'monster' || (f.kind === 'objective' && !f.ally);
+    return { allyAdjacent: s.figures.some(x => near(x) && x.id !== me.id && !foe(x)), alone: !s.figures.some(x => near(x) && foe(x)) };
+  }
+
+  /** Damage a card deals to the figures next to the character (or to the character), ignoring shields. */
+  function heroDamage(s: PlayState, ht: HeroTurn, a: Extract<HeroAct, { kind: 'damage' }>): string {
+    const me = fig(s, ht.hero)!;
+    const foe = (f: Figure) => f.kind === 'monster' || (f.kind === 'objective' && !f.ally);
+    const victims = a.who === 'self' ? [me] : s.figures.filter(f => f.alive && f.id !== me.id && visible(s, f) && distance(f.hex, me.hex) === 1
+      && (a.who === 'both' || (a.who === 'enemies') === foe(f)));
+    if (!victims.length) return ` Nobody is adjacent to suffer ${a.amount} damage.`;
+    let text = '';
+    for (const v of victims) if (v.alive) text += damage(s, v, a.amount, ht.source);
+    return text;
+  }
+
+  /** The bonuses of cards in play that cover the ability about to be performed are folded into it; the uses are spent when it is done. */
+  function activateRules(s: PlayState, ht: HeroTurn, i: number): string {
+    const a = ht.acts[i];
+    if (ht.activated?.[i] || (a.kind !== 'attack' && a.kind !== 'move' && a.kind !== 'heal')) return '';
+    (ht.activated ??= [])[i] = true;
+    const h = ownerOf(s, ht.hero);
+    const me = fig(s, ht.hero);
+    if (!h || h.id !== ht.hero || !me) return '';
+    const held = heldRules(content, h, { card: ht.card, half: ht.half }).filter(x => x.rule.kind === 'bonus' && !x.rule.when && covers(x.rule, a, me.conditions));
+    if (!held.length) return '';
+    const notes: string[] = [];
+    for (const x of held) { const note = applyBonus(a as Extract<HeroAct, { kind: 'attack' | 'move' | 'heal' }>, x.rule as Extract<Held['rule'], { kind: 'bonus' }>); if (note) notes.push(`${x.name}: ${note}`); }
+    for (const x of held) if ((x.rule as Extract<Held['rule'], { kind: 'bonus' }>).add.double) { applyDouble(a as Extract<HeroAct, { kind: 'attack' | 'move' | 'heal' }>); notes.push(`${x.name}: double the value`); }
+    const counted = held.filter(x => x.left !== null);
+    if (counted.length) (ht.pending ??= {})[i] = counted.map(x => ({ card: x.card, half: x.half, index: x.index }));
+    return ` ${notes.join('; ')}.`;
+  }
+  /** Spends the uses of bonuses that applied to abilities now done. */
+  function settleRules(s: PlayState, ht: HeroTurn): string {
+    let text = '';
+    const h = ownerOf(s, ht.hero);
+    for (const k of Object.keys(ht.pending ?? {})) {
+      const i = Number(k);
+      if (ht.done[i] === 'todo') continue;
+      if (ht.done[i] === 'done' && h) text += spendHeld(s, h, ht.pending![i]);
+      delete ht.pending![i];
+    }
+    return text;
+  }
+
   /** Applies an action to the figures it names (heal, shield and retaliate, a condition, loot, a pull or push to queue). */
   function heroEffect(s: PlayState, ht: HeroTurn, a: HeroAct, ids: string[]): string {
     const h = ownerOf(s, ht.hero)!;
     let text = '';
+    if (a.kind === 'damage') return heroDamage(s, ht, a);
+    if (a.kind === 'rule') return ` ${content.cards.get(ht.card as number)?.name ?? 'The card'} ${describeRule(a.rule)}.`;
     for (const id of ids) {
       const t = fig(s, id);
       if (!t || !t.alive) continue;
@@ -1561,7 +1652,7 @@ export function createRules(content: Content) {
 
   /** Moves on past every action that needs no pick, then closes the half when nothing is left. */
   function heroAdvance(s: PlayState, ht: HeroTurn): string {
-    let text = '';
+    let text = settleRules(s, ht);
     for (let guard = 0; guard < 60; guard++) {
       if (ht.forces.length) {
         const c = choiceFor(content, s, ht);
@@ -1576,9 +1667,11 @@ export function createRules(content: Content) {
       ht.at = i < 0 ? ht.acts.length : i;
       if (i < 0) break;
       const a = ht.acts[i];
+      text += activateRules(s, ht, i);
       if (!isAuto(a)) break;
       text += heroEffect(s, ht, a, [ht.hero]);
       ht.done[i] = 'done';
+      text += settleRules(s, ht);
     }
     if (ht.done.every(d => d !== 'todo') && !ht.forces.length) {
       const h = ownerOf(s, ht.hero)!;
@@ -1700,11 +1793,30 @@ export function createRules(content: Content) {
         const strong = me.conditions.includes('strengthen') ? 1 : 0;
         const weak = me.conditions.includes('muddle') || c.disadvantage ? 1 : 0;
         const mode = strong && weak ? 'normal' : strong ? 'advantage' : weak ? 'disadvantage' : 'normal';
+        // Extras for a target in a given spot (next to the attacker's allies, alone): the card's own and those of bonuses in play.
+        const fa = a as Extract<HeroAct, { kind: 'attack' }>;
+        const ownHero = ownerOf(s, ht!.hero);
+        const spotRules = ownHero && ownHero.id === ht!.hero ? heldRules(content, ownHero, { card: ht!.card, half: ht!.half }).filter(x => x.rule.kind === 'bonus' && x.rule.when && covers(x.rule, fa, me.conditions)) : [];
+        const spotUsed: Held[] = [];
         for (const id of targets) {
           if (cur.result || !fig(cur, ht!.hero)?.alive) break;
           if (!fig(cur, id)?.alive) continue;
           const af = a as Extract<HeroAct, { kind: 'attack' }>;
-          run({ type: 'attack', attacker: ht!.hero, target: id, value: af.value, pierce: af.pierce, conditions: af.conditions.filter(x => (conditionNames as readonly string[]).includes(x)) as Condition[], mode, curse: af.curse });
+          const here = spotsOf(cur, fig(cur, ht!.hero)!, fig(cur, id)!);
+          let value = af.value; let pierce = af.pierce; const conds: string[] = [...af.conditions]; let hit = 0; let xpGain = 0;
+          for (const e of af.extras ?? []) if (here[e.when]) { value += e.attack; xpGain += e.xp; conds.push(...e.conditions); hit++; }
+          const bothHere = Boolean(af.bothAdvantage) && hit > 0 && hit === (af.extras ?? []).length;
+          if (bothHere) xpGain += 1;
+          for (const x of spotRules) {
+            const r = x.rule as Extract<Held['rule'], { kind: 'bonus' }>;
+            if (!here[r.when!]) continue;
+            value += r.add.attack; pierce += r.add.pierce; conds.push(...r.add.conditions);
+            if (r.add.double) value *= 2;
+            if (x.left !== null && !spotUsed.includes(x)) spotUsed.push(x);
+          }
+          const modeHere = bothHere ? (mode === 'disadvantage' ? 'normal' : 'advantage') : mode;
+          if (xpGain && ownHero) { ownHero.xp += xpGain; text += ` ${owner.member.name} gains ${xpGain} XP.`; }
+          run({ type: 'attack', attacker: ht!.hero, target: id, value, pierce, conditions: [...new Set(conds)].filter(x => (conditionNames as readonly string[]).includes(x)) as Condition[], mode: modeHere, curse: af.curse });
           const t = fig(cur, id);
           const nulled = cur.lastDraw?.chosen.includes('null');
           if (af.xpEach) { ownerOf(cur, ht!.hero)!.xp += af.xpEach; }
@@ -1715,6 +1827,7 @@ export function createRules(content: Content) {
         }
         if (!cur.heroTurn) break;
         const af = a as Extract<HeroAct, { kind: 'attack' }>;
+        if (spotUsed.length) (cur.heroTurn.pending ??= {})[idx] = [...(cur.heroTurn.pending?.[idx] ?? []), ...spotUsed.map(x => ({ card: x.card, half: x.half, index: x.index }))];
         if (af.xpEach) text += ` +${af.xpEach} XP for each target.`;
         for (const cond of af.self) if (fig(cur, ht!.hero)?.alive) text += heroEffect(cur, cur.heroTurn, { kind: 'condition', condition: cond, range: 0, targets: 1, self: true, ally: false, enemy: false }, [ht!.hero]);
         finish('done');
@@ -1966,8 +2079,12 @@ export function createRules(content: Content) {
         need(Number.isInteger(action.value) && action.value >= 0 && action.value < 100, 'Attack value must be a whole number.');
         const deck = deckOf(s, a!);
         let value = action.value + (t!.conditions.includes('poison') ? 1 : 0);
-        const mode = action.mode === 'normal' ? undefined : action.mode ?? (a!.conditions.includes('strengthen') && !a!.conditions.includes('muddle') ? 'advantage'
+        const targetHero = t!.kind === 'hero' ? heroOf(s, t!.id) : undefined;
+        const guardsOn = targetHero ? heldRules(content, targetHero) : [];
+        const baseMode = action.mode === 'normal' ? undefined : action.mode ?? (a!.conditions.includes('strengthen') && !a!.conditions.includes('muddle') ? 'advantage'
           : a!.conditions.includes('muddle') && !a!.conditions.includes('strengthen') ? 'disadvantage' : undefined);
+        // A card that gives attacks against its character disadvantage (cancels advantage).
+        const mode = guards(guardsOn, 'disadvantage').length ? (baseMode === 'advantage' ? undefined : 'disadvantage') : baseMode;
         // Advantage and disadvantage draw two chains and keep one; rolling
         // cards add up within a chain (a simplification the table can correct).
         const chains = [drawChain(s, deck)];
@@ -1982,6 +2099,9 @@ export function createRules(content: Content) {
         const nulled = effects.some(e => e.value === 'null');
         const st = figureStats(s, t!);
         const bonus = persistentBonus(s, t!);
+        // Shield and retaliate a card grants for the next few attacks against its character.
+        const defends = guards(guardsOn, 'defend');
+        for (const d of defends) { bonus.shield += d.rule.shield; bonus.retaliate += d.rule.retaliate; }
         const shield = Math.max(0, (st?.shield ?? 0) + t!.shield + bonus.shield - (action.pierce ?? 0));
         const dealt = Math.max(0, value - shield);
         let text = `${label(s, a!.id)} attacks ${label(s, t!.id)}: ${action.value}${t!.conditions.includes('poison') ? ' +1 poison' : ''}, draws ${cards.join(' and ')}${mode ? ` (${mode}, uses ${chosen})` : ''} = ${value}${shield ? `, shield ${shield}` : ''}.`;
@@ -2002,6 +2122,7 @@ export function createRules(content: Content) {
         if (modern && a!.alive && effects.some(x => x.bless)) text += addModifierCard(s, a!, 'bless');
         const retaliate = (st?.retaliate ?? 0) + t!.retaliate + bonus.retaliate;
         if (retaliate && a!.alive && t!.alive && distance(a!.hex, t!.hex) <= (st?.retaliateRange ?? 1)) text += damage(s, a!, retaliate, 'retaliate');
+        if (targetHero && defends.length) text += spendHeld(s, targetHero, defends);
         s.lastDraw = { attacker: a!.id, target: t!.id, cards, chosen, value: action.value, result: value, damage: dealt, text };
         s.event = text + checkResult(s);
         return s;
@@ -2130,7 +2251,8 @@ export function createRules(content: Content) {
               const asked = action.zones?.[String(card)];
               need(asked === undefined || cardZones.includes(asked), 'Unknown card zone.');
               // An active bonus stays in play first; a lost one goes to the lost pile when it ends.
-              const zone: Zone = asked ?? (modern
+              const spent = half?.active === 'Persistent' && h.uses?.[card] === 0;
+              const zone: Zone = asked ?? (spent ? (half?.lost ? 'lost' : 'discard') : modern
                 ? (half?.active ? 'active' : half?.lost ? 'lost' : 'discard')
                 : (half?.lost ? 'lost' : half?.active ? 'active' : 'discard'));
               h.hand = h.hand.filter(c => c !== card);

@@ -38,7 +38,8 @@ function effects(spec: CardHalfSpec): HalfEffect[] {
 function importedCard(card: Card, id: number): ImportedCard {
   const half = (h: CardHalfSpec) => ({
     rows: [h.text], abilities: h.action ?? null, xp: h.action?.xp ?? 0, lost: Boolean(h.lost),
-    ...(h.persistent ? { active: 'Persistent' as const } : {}), ...(h.action?.infuse?.length ? { infuse: [...h.action.infuse] } : {}),
+    ...(h.persistent ? { active: 'Persistent' as const } : h.active ? { active: h.active } : {}), ...(h.action?.infuse?.length ? { infuse: [...h.action.infuse] } : {}),
+    ...(h.actions ? { actions: h.actions } : {}),
     effects: effects(h),
   });
   return { id, key: card.id, name: card.name, classId: '', level: 1, initiative: card.initiative, top: half(card.top), bottom: half(card.bottom) };
