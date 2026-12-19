@@ -3,7 +3,8 @@
 // overlay. main.ts calls `openBench` before it boots and `rendered` after each draw.
 import { zooDeck } from '../content/zoo';
 import { fixtureTable } from '../engine/table';
-import { hostTable, joinTable, playKey, roomOf, seatInvite, tableCode, useTransport } from '../play/net';
+import { hostTable, joinTable, playKey, roomOf, seatInvite, signals, tableCode, useTransport } from '../play/net';
+import { attachStage, stageEdit, staged } from '../play/gm-stage';
 import { createRules, type Action, type Journal } from '../play/rules';
 import { buildJournal, journalOf, NET_MODES, splitLeadIn, type BenchSession, type BenchState, type BenchUi, type NetMode } from './state';
 import { benchState } from './states';
@@ -53,7 +54,23 @@ function backgroundHost(code: string, journal: Journal) {
   const fixture = journal.setup.fixture!;
   const { rules } = fixtureTable(fixture, zooDeck);
   const history = rules.replay(journal);
-  return hostTable(code, { seats: history[0].players, apply: rules.apply, view: rules.view }, history, journal, () => {});
+  const host = hostTable(code, { seats: history[0].players, apply: rules.apply, view: rules.view }, history, journal, () => {});
+  return Object.assign(host, { history, rules });
+}
+
+/** A background host that adjusts the table on a script: it enters GM mode, stages edits, and commits or discards them while the guest on screen watches. */
+function gmHost(host: ReturnType<typeof backgroundHost>, beats: NonNullable<BenchSession['gm']>, timers: ReturnType<typeof setTimeout>[]) {
+  const { history, rules } = host;
+  let on = false;
+  const tell = () => signals.setPending?.(on ? seat => (seat === 0 ? null : staged.pendingFor(seat, rules.view(history, seat))) : null);
+  attachStage({ table: () => ({ history, rules, cardName: id => `card ${id}` }), changed: tell, refused: () => {} });
+  for (const b of beats) timers.push(setTimeout(() => {
+    if ('enter' in b) { on = true; tell(); }
+    else if ('stage' in b) { for (const a of b.stage) stageEdit(a); }
+    else if ('commit' in b) { const taken = staged.take(); if (taken) host.submit({ type: 'gm-commit', actions: taken.actions, summary: taken.summary, ...(b.commit ? { note: b.commit } : {}) }); tell(); }
+    else if ('discard' in b) { staged.clear(); tell(); }
+    else if ('leave' in b) { on = false; staged.clear(); tell(); }
+  }, b.at));
 }
 
 export async function openBench(id: string): Promise<OpenBench> {
@@ -95,10 +112,11 @@ export async function openBench(id: string): Promise<OpenBench> {
     }
     case 'missing-import': return done({ kind: 'lobby', fault: 'import' });
     case 'wrong-code': return done({ kind: 'guest', invite: 'this-is-not-an-invitation' });
-    case 'guest-joins': case 'expired-invite': case 'host-drops': case 'host-silent': case 'seat-reopened': {
+    case 'guest-joins': case 'expired-invite': case 'host-drops': case 'host-silent': case 'seat-reopened': case 'gm-paused': {
       const code = tableCode(true);
       const host = backgroundHost(code, journal!);
       closers.push(() => host.close());
+      if (state.scenario === 'gm-paused') gmHost(host, state.gm ?? [], timers);
       let invite = seatInvite(code, 1, FAKE_HOST_ID);
       if (state.scenario === 'expired-invite') invite = seatInvite(`${code.split('.')[0]}.${crypto.randomUUID()}.${crypto.randomUUID()}.${crypto.randomUUID()}.${code.split('.')[4]}`, 1, FAKE_HOST_ID);
       if (state.scenario === 'seat-reopened') {

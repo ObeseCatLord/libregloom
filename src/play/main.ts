@@ -31,7 +31,7 @@ import type { PlayState } from './rules';
 import { $, button, h, nodes, svgBox, type Child } from './dom';
 import { paintDecision, type Decision, type DecisionButton } from './decision';
 import { undoTarget } from './gm-batch';
-import { drawPicker, type DrawOption } from './draw-picker';
+import { drawPicker, setDrawVariant, type DrawOption } from './draw-picker';
 import { attachStage, HAND_EDITS, overlayPending, pauseGate, paused, stageEdit, staged, type PendingBatch } from './gm-stage';
 import { cardEl, linkHalves, monsterCardEl } from './card-view';
 import { itemColumn, peekable, pilesEl, selectParts, type HandCtx } from './hand';
@@ -407,6 +407,9 @@ function applyBenchUi(v: PlayView) {
   if (flags.actor && figureById(v, flags.actor)) benchHooks.actor(flags.actor);
   if (flags.topView !== undefined) benchHooks.topView(flags.topView);
   if (flags.gm !== undefined) benchHooks.gm(flags.gm);
+  if (flags.draw) setDrawVariant(flags.draw);
+  if (flags.shortRest) ui.restConfirm[flags.shortRest] = 'short';
+  if (flags.stage) for (const a of flags.stage) stageEdit(a);
   show(v);
   if (bench.lead.length && hostSubmit) playLeadIn([...bench.lead]);
 }
@@ -856,12 +859,17 @@ function manualBlock(o: { lines: string[]; card: string[]; subject: string }) {
  * A table opened on a finished attack, or a rollback, shows nothing: only a new attack pops.
  */
 let drawSeen: string | undefined;
+let drawTextSeen: string | undefined;
 /** Names of the figures seen so far: the target of an attack may be gone from the view by the time its draw is shown. */
 const seenNames = new Map<string, string>();
 function popDraw(v: PlayView) {
   const d = v.lastDraw;
   for (const f of v.figures) seenNames.set(f.id, f.label);
-  const key = d && v.log.at(-1)?.text.startsWith(d.text) ? `${v.revision}|${d.text}` : '';
+  const last = v.log.at(-1);
+  // A GM commit holds the draw the host staged: it plays when it is new, though the log's last line is the commit's.
+  const fresh = d && last?.batchFrom !== undefined && last.revision === v.revision && d.text !== drawTextSeen;
+  if (d && !(last as { pending?: boolean } | undefined)?.pending) drawTextSeen = d.text;
+  const key = d && (last?.text.startsWith(d.text) || fresh) ? `${v.revision}|${d.text}` : '';
   const first = drawSeen === undefined;
   if (key === drawSeen) return;
   drawSeen = key;
@@ -1743,11 +1751,11 @@ function showProp(v: PlayView) {
       closeBtn,
     ),
     ...propFacts(v, prop).lines.map(l => h('p', { className: 'prop-line', textContent: l })),
-    prop.kind === 'door' && !prop.open ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' }), { className: 'primary' }) : null,
     prop.kind === 'trap' && figureById(v, ui.actor) ? button(`Spring trap on ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'trap', figure: ui.actor!, prop: prop.id }), { className: 'primary' }) : null,
     (prop.kind === 'loot' || prop.kind === 'chest') && figureById(v, ui.actor)?.kind === 'hero' ? button(`Loot with ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'loot', figure: ui.actor!, prop: prop.id, reason: 'looted by hand' }), { className: 'primary' }) : null,
     ui.gm ? h('div', { className: 'gm-tools' }, h('div', { className: 'section-micro-label', textContent: 'GM' }),
       ['obstacle', 'trap', 'hazard', 'difficult'].includes(prop.kind) ? button(`Remove ${prop.kind}`, () => submit({ type: 'gm', edit: { kind: 'terrain', hex: prop.hex, terrain: null } })) : null,
+      prop.kind === 'door' && !prop.open && isHost ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' })) : null,
       prop.kind === 'door' && prop.open ? button('Close door', () => submit({ type: 'gm', edit: { kind: 'door', hex: prop.hex, open: false } })) : null,
       prop.kind === 'loot' ? button('Remove coins', () => submit({ type: 'gm', edit: { kind: 'coins', hex: prop.hex, coins: 0 } })) : null) : null,
   ));

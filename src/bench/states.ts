@@ -2,6 +2,7 @@
 // so they are safe to ship; a state saved from a table over a private import stays on the machine it was made on.
 import { BENCH_SCHEMA, type CampPlan, type CampStep, type BenchSession, type BenchState, type BenchTable, type NetEvent, type Step } from './state';
 import type { Hex } from '../hex';
+import { offsetToHex } from '../engine/fixture';
 import { bundledFixture } from '../content/zoo';
 import type { CampResult } from '../camp/state';
 
@@ -13,7 +14,7 @@ const session = (id: string, group: string, title: string, label: string, rest: 
 const solo: Step = { solo: true };
 const hex = (q: number, r: number): Hex => ({ q, r });
 
-export const TABLE_GROUPS = ['Choosing cards', 'Your turn', 'Monsters', 'Rest and exhaustion', 'Exploring', 'Endings'] as const;
+export const TABLE_GROUPS = ['Choosing cards', 'Your turn', 'Monsters', 'Rest and exhaustion', 'Exploring', 'GM mode', 'Endings'] as const;
 export const SESSION_GROUPS = ['Camp', 'Hosting and joining', 'When the network misbehaves', 'Saved tables'] as const;
 
 /** A table on a short network script: the host is gone from 4 s to 15 s, long enough to see the clock and a retry or two. */
@@ -157,6 +158,26 @@ export const benchStates: BenchState[] = [
     source: { fixtureInline: { ...bundledFixture('zoo/monster-tie')!, win: ['Kill all enemies'] } }, monsters: 'run', 
     steps: [solo, { choose: 'first' }, { endTurnsUntil: 'rope' }, { action: { type: 'attack', attacker: 'rope', target: 'hound-1', value: 9 } }],
   }),
+  // ---- round 8: GM mode as a staged batch, and the draw pickers --------------------------------------------------
+  table('gm-staged-batch', 'GM mode', 'GM mode: a staged batch', 'Three edits are waiting, none committed: a hound moved (ghost and arrow), a hound hurt, a trap added.', {
+    source: { fixture: 'zoo/push-into-trap' }, monsters: 'off', ui: { gm: true, inspect: 'hound-1', stage: [
+      { type: 'gm', edit: { kind: 'teleport', figure: 'hound-1', hex: offsetToHex(4, 3) } },
+      { type: 'gm', edit: { kind: 'hp', figure: 'hound-2', hp: 2 } },
+      { type: 'gm', edit: { kind: 'terrain', hex: offsetToHex(5, 2), terrain: 'trap' } }] },
+    steps: [solo],
+  }),
+  table('gm-draw-modifier', 'GM mode', 'GM mode: name the modifier card', 'An attack in GM mode: the modifier draw is random unless the host names a card from the deck.', {
+    source: { fixture: 'zoo/hero-forces' }, monsters: 'off', ui: { actor: 'rope', inspect: 'rope', gm: true, draw: 'fan' },
+    steps: [solo, { choose: { rope: ['hero-shove', 'hero-hook'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-shove', half: 'top' } }],
+  }),
+  table('gm-draw-ability', 'GM mode', 'GM mode: name the monster ability card', 'GM mode, hounds yet to act: the host may swap the ability card they will play.', {
+    source: { fixtureInline: { ...bundledFixture('zoo/monster-round')!, spareAbilities: { 'gravel-hound': [20, 60, 80] } } }, monsters: 'off', ui: { gm: true, inspect: 'hound-1', draw: 'deck' },
+    steps: [solo, { choose: 'first' }],
+  }),
+  table('gm-draw-rest', 'GM mode', 'GM mode: pick the card a short rest loses', 'A short rest in GM mode: the lost card is random unless the host names one.', {
+    source: { fixture: 'zoo/long-rest' }, monsters: 'off', ui: { gm: true, shortRest: 'monk', draw: 'ghost' },
+    steps: [solo],
+  }),
   table('scenario-lost', 'Endings', 'The scenario is lost', 'Both heroes are down.', {
     source: { fixtureInline: { ...bundledFixture('zoo/monster-tie')!, win: ['Kill all enemies'] } }, monsters: 'run', 
     steps: [solo, { action: { type: 'hp', figure: 'rope', delta: -99, reason: 'bench' } }, { action: { type: 'hp', figure: 'scribe', delta: -99, reason: 'bench' } }],
@@ -168,6 +189,14 @@ export const benchStates: BenchState[] = [
   }),
   session('guest-joins', 'Hosting and joining', 'A guest joining', 'Seat 2 opens its invitation; the host answers slowly.', {
     scenario: 'guest-joins', table: { source: { fixture: 'zoo/push-into-trap' }, steps: [], monsters: 'run' }, net: { mode: 'slow' },
+  }),
+  session('gm-paused', 'Hosting and joining', 'The host has the table paused', 'The guest sees the pause banner, staged ghosts, a commit that animates, then a discard.', {
+    scenario: 'gm-paused', table: { source: { fixture: 'zoo/push-into-trap' }, steps: [], monsters: 'off' }, net: { mode: 'normal' },
+    gm: [{ at: 1500, enter: true },
+      { at: 3000, stage: [{ type: 'gm', edit: { kind: 'teleport', figure: 'hound-1', hex: offsetToHex(4, 3) } }, { type: 'gm', edit: { kind: 'hp', figure: 'hound-2', hp: 2 } }] },
+      { at: 9000, commit: 'Hound stepped back' },
+      { at: 11000, stage: [{ type: 'gm', edit: { kind: 'teleport', figure: 'hound-2', hex: offsetToHex(6, 3) } }] },
+      { at: 15000, discard: true }, { at: 17000, leave: true }],
   }),
   session('wrong-code', 'Hosting and joining', 'A wrong invitation code', 'The link is not an invitation at all.', {
     scenario: 'wrong-code', net: { mode: 'normal' },

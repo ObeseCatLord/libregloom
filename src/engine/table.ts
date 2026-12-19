@@ -91,8 +91,10 @@ export function fixtureContent(fixture: Fixture, deck: Card[]): Content {
     const card = fixture.ai?.card && members.some(f => f.id === fixture.ai!.figure) ? fixture.ai.card as MonsterCard['data'] : null;
     monsterCards.set(id, { id, file: g, initiative: members.find(f => f.initiative !== undefined)?.initiative ?? 50, shuffle: false, data: card });
     const name = members[0].group ?? members[0].name.replace(/\s*\d+$/, '');
-    monsterClasses.set(g, { id: g, name, standeeLimit: 10, deck: [id], levels: Array(8).fill(level(normal ?? elite)), eliteId: `${g}-elite` });
-    monsterClasses.set(`${g}-elite`, { id: `${g}-elite`, name: `${name} (elite)`, standeeLimit: 10, deck: [id], levels: Array(8).fill(level(elite ?? normal)), eliteId: null });
+    // Spare ability cards give the group's deck something to draw from (and a GM something to name).
+    const spares = (fixture.spareAbilities?.[g] ?? []).map((initiative, k) => { const spare = 9100 + i * 10 + k; monsterCards.set(spare, { id: spare, file: g, initiative, shuffle: false, data: card }); return spare; });
+    monsterClasses.set(g, { id: g, name, standeeLimit: 10, deck: [id, ...spares], levels: Array(8).fill(level(normal ?? elite)), eliteId: `${g}-elite` });
+    monsterClasses.set(`${g}-elite`, { id: `${g}-elite`, name: `${name} (elite)`, standeeLimit: 10, deck: [id, ...spares], levels: Array(8).fill(level(elite ?? normal)), eliteId: null });
   });
   const classes = new Map<string, ImportedClass>(heroes.map(h => [h.id, { id: h.id, name: h.name, health: Array(9).fill(h.maxHp ?? h.hp), handSize: 10, cardIds: [] }]));
   const summons = new Map<string, ImportedSummon>();

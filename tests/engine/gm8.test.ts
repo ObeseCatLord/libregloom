@@ -63,7 +63,7 @@ test('a short rest loses the discard the host names, or one at random; a seat ot
   const other = table('long-rest', 5);
   const was = [...other.state().heroes.find(h => h.id === monk.id)!.discard];
   other.act({ type: 'short-rest', hero: monk.id });
-  assert.ok(was.includes(other.state().heroes.find(h => h.id === monk.id)!.lost[0]), 'random: one of the discard');
+  assert.ok(was.includes(other.state().heroes.find(h => h.id === monk.id)!.lost.at(-1)!), 'random: one of the discard');
   assert.match(other.state().event, /at random/);
   assert.throws(() => table('long-rest', 5).act({ type: 'short-rest', hero: monk.id, lose: 999 }), /discard|rest/i);
 });
