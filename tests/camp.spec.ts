@@ -9,7 +9,12 @@ const VESSA = 'lantern-vessa-thornwick';
 const ORRIN = 'grave-orrin-ashgrove';
 const MIRELLE = 'tide-mirelle-dunmore';
 type CampWindow = { campHost: { session(): { assign: Record<string, number>; ready: Record<string, boolean>; phase: string; last: { success: boolean; members: unknown[] } | null }; campaign(): { members: { id: string; xp: number }[]; scenarios: Record<string, string> }; invites(): { seat: number; url: string }[] } };
-const session = (page: Page) => page.evaluate(() => (window as unknown as CampWindow).campHost.session());
+// The page can be settling the navigation back from a table: read again when the evaluate lands in the old document.
+const session = async (page: Page) => {
+  for (let tries = 0; ; tries++) {
+    try { return await page.evaluate(() => (window as unknown as CampWindow).campHost.session()); } catch (error) { if (tries >= 4) throw error; await page.waitForTimeout(500); }
+  }
+};
 
 async function pitch(page: Page) {
   await page.goto('/camp.html?bundled');
