@@ -686,6 +686,7 @@ function heroBoard(v: PlayView): { reach: Hex[]; plan: PlanMarks } | null {
     }
     if (c.kind === 'force') targets.push(c.target);
   } else if (c.kind === 'summon') legal.push(...c.hexes);
+  else if (c.kind === 'hexes') { legal.push(...c.hexes); for (const k of ui.heroPick) { const o = c.hexes.find(x => hexKey(x) === k); if (o) dest.push(o); } }
   else if (c.kind === 'targets') targets.push(...c.targets.filter(id => !ui.heroPick.includes(id)));
   else if (c.kind === 'attack') {
     defaultArea(c);
@@ -721,6 +722,13 @@ function heroPicked(v: PlayView, pick: Pick): boolean {
   if (c.kind === 'summon') {
     if (!hex || !c.hexes.some(x => hexKey(x) === hexKey(hex))) return false;
     submit({ type: 'hero', step: { kind: 'summon', hex } });
+    return true;
+  }
+  if (c.kind === 'hexes') {
+    if (!hex || !c.hexes.some(x => hexKey(x) === hexKey(hex))) return false;
+    const k = hexKey(hex);
+    ui.heroPick = ui.heroPick.includes(k) ? ui.heroPick.filter(x => x !== k) : [...ui.heroPick, k].slice(-c.count);
+    show(v);
     return true;
   }
   const toggle = (id: string, legal: string[], max: number) => {
@@ -1215,6 +1223,12 @@ function heroStepDecision(v: PlayView): Decision {
     const names = (ids: string[]) => ids.map(id => v.figures.find(f => f.id === id)?.label ?? id).join(', ');
     prompt = c.targets.length ? `Pick ${c.count === 'all' ? 'the targets' : `up to ${c.count}`} (${names(c.targets)}).` : 'No legal target.';
     buttons.push({ label: 'Confirm', primary: true, disabled: !c.targets.length || (c.count !== 'all' && !ui.heroPick.length), run: () => submit({ type: 'hero', step: { kind: 'targets', targets: c.count === 'all' ? c.targets : ui.heroPick } }) });
+  } else if (c?.kind === 'hexes') {
+    const verb = c.what === 'create' ? 'Place' : c.what === 'destroy' ? 'Destroy' : 'Designate';
+    const picked = c.hexes.filter(x => ui.heroPick.includes(hexKey(x)));
+    prompt = c.hexes.length ? `${verb} ${c.count === 1 ? 'one' : `up to ${c.count}`} ${c.tile}${c.count === 1 ? '' : 's'}: click a green hex (${picked.length} picked).` : (c.note ?? `No legal hex for the ${c.tile}.`);
+    buttons.push({ label: `${verb} ${picked.length || ''}`.trim(), aria: `Confirm ${c.what}`, primary: true, disabled: !picked.length, run: () => submit({ type: 'hero', step: { kind: 'hexes', hexes: picked } }) });
+    if (c.hurt) buttons.push({ label: `Suffer ${c.hurt} damage instead`, run: () => submit({ type: 'hero', step: { kind: 'hexes', hexes: [], instead: 'hurt' } }) });
   } else if (c?.kind === 'summon') {
     prompt = c.hexes.length ? 'Click a green hex next to you to place the summon.' : 'No empty hex beside you.';
   } else if (c?.kind === 'manual') {

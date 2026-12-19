@@ -1,6 +1,7 @@
 // Character turns in the rules zoo: one table per mechanic, each with the few original cards it needs.
 // The table offers the legal moves, targets and placements for each action of a played half, in order.
 import type { Card, Fixture, FixtureFigure } from '../../engine/fixture';
+import type { GAction } from '../../import/ghs';
 
 type Spot = [number, number];
 const hero = (id: string, name: string, seat: number, at: Spot, extra: Partial<FixtureFigure> = {}): FixtureFigure =>
@@ -72,3 +73,13 @@ export const heroFixtures: Fixture[] = [
 // The same table with the half resolved by hand (no `heroes: 'auto'`): playing Quench asks whether to consume the fire before the half is played.
 const elementsByHand = heroFixtures.find(f => f.id === 'hero-elements')!;
 heroFixtures.push({ ...elementsByHand, id: 'hero-elements-hand', title: 'Character elements, resolved by hand', heroes: undefined });
+
+// Grant (rulebook p. 30-31): the ally performs the lent ability and decides how; the card is the Ropewright's.
+const grantAbility = (text: string, ...subs: GAction[]): GAction => ({ type: 'custom', value: '', text, subActions: subs });
+const lend: Card = { id: 'hero-lend', name: 'Lend a Hand', initiative: 20,
+  top: { text: 'An ally may move 2.', actions: [grantAbility('One ally within Range 3 may perform, Move 2', { type: 'move', value: 2 })] },
+  bottom: { text: 'An ally may attack 3; if they do, gain Experience and they suffer 2 damage.', actions: [grantAbility('One ally within Range 3 may perform, Attack 3, If they do, gain Experience and this ally suffers 2 damage.', { type: 'attack', value: 3 }, { type: 'custom', value: '', text: 'If they do, gain Experience and this ally suffers 2 damage.' })] } };
+heroFixtures.push(turn('hero-commands', 'Character commands', 'Lend a Hand lets an ally within range perform an ability: the ally picks how it is done, and the card is the Ropewright\'s. If the ally attacks, the Ropewright gains Experience and the ally pays.',
+  open(8, 4),
+  [hero('rope', 'Ropewright', 0, [2, 1]), hero('scribe', 'Ember Scribe', 1, [2, 2]), hound(1, [3, 2], { hp: 20 }), hound(2, [6, 3], { hp: 20 })],
+  [lend]));

@@ -96,3 +96,58 @@ test('skipping an action asks nothing but is logged as a ruling when a reason is
   await expect(page.locator('#game-log')).toContainText('ruling by seat 1: the table agreed');
   await page.getByRole('button', { name: 'End turn' }).click();
 });
+
+test('a grant: the ally picked decides how the lent ability is done, and the card stays the Ropewright\'s', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await open(page, 'zoo/hero-commands');
+  await toRope(page, 'zoo/hero-commands', ['hero-lend', 'hero-pause']);
+  await page.getByRole('button', { name: 'Use top of Lend a Hand' }).click();
+  await expect(page.locator('#decision')).toContainText('Pick up to 1');
+  expect(((await viewOf(page))!.hero!.choice as { kind: string; targets: string[] }).targets).toEqual(['scribe']);
+  const at = (await viewOf(page))!.figures.find(f => f.id === 'scribe')!.hex;
+  await clickHex(page, at);
+  await page.locator('#decision').getByRole('button', { name: 'Confirm', exact: true }).click();
+  // The panel now follows the ally: the nested turn is a move for the Scribe, decided by the Scribe's seat.
+  await expect(page.locator('#decision')).toContainText('Move 2');
+  const v = (await viewOf(page))!;
+  expect(v.hero!.figure).toBe('scribe');
+  expect(v.hero!.commanded).toMatchObject({ by: 'rope', how: 'grant', optional: true });
+  const choice = v.hero!.choice as Extract<NonNullable<NonNullable<PlayView['hero']>['choice']>, { kind: 'move' }>;
+  // A standee can cover a hex on screen, so try the legal hexes until one takes the click.
+  let far = choice.hexes[0];
+  for (const o of choice.hexes) {
+    await clickHex(page, o.hex);
+    far = o;
+    if (await page.locator('#decision').getByText(/Path of \d/).count()) break;
+  }
+  await expect(page.locator('#decision')).toContainText('Path of');
+  await page.getByRole('button', { name: 'Confirm move', exact: true }).click();
+  await expect(page.locator('.hero-step')).toHaveCount(0);
+  const after = (await viewOf(page))!;
+  expect(after.figures.find(f => f.id === 'scribe')!.hex).toEqual(far.hex);
+  expect(after.hero ?? null).toBeNull();
+  expect(errors).toEqual([]);
+});
+
+test('a grant that is attacked with: the granter gains the experience and the ally pays "if they do"', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await open(page, 'zoo/hero-commands');
+  await toRope(page, 'zoo/hero-commands', ['hero-lend', 'hero-pause']);
+  const before = (await viewOf(page))!;
+  const xp0 = before.heroes.find(x => x.id === 'rope')!.xp; const hp0 = before.figures.find(f => f.id === 'scribe')!.hp;
+  await page.getByRole('button', { name: 'Use bottom of Lend a Hand' }).click();
+  const scribe = before.figures.find(f => f.id === 'scribe')!.hex;
+  await clickHex(page, scribe);
+  await page.locator('#decision').getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(page.locator('#decision')).toContainText('Attack 3');
+  expect((await viewOf(page))!.hero!.figure).toBe('scribe');
+  await clickHex(page, before.figures.find(f => f.id === 'hound-1')!.hex);
+  await page.locator('#decision').getByRole('button', { name: /^Attack 1/ }).click();
+  await expect(page.locator('.hero-step')).toHaveCount(0);
+  const after = (await viewOf(page))!;
+  expect(after.heroes.find(x => x.id === 'rope')!.xp).toBe(xp0 + 1);
+  expect(after.figures.find(f => f.id === 'scribe')!.hp).toBe(hp0 - 2);
+  expect(errors).toEqual([]);
+});
