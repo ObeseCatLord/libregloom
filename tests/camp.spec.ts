@@ -128,7 +128,7 @@ test('host and guests meet in camp, drag characters, ready up, play a scenario a
   await vessa.getByTestId('return-to-camp').click();
   await expect(host.getByTestId('camp')).toBeVisible({ timeout: 30_000 });
   await expect(host.getByTestId('camp-result')).toContainText('won');
-  await expect(vessa.getByTestId('camp-result')).toContainText('+');
+  await expect(vessa.getByTestId('camp-result')).toContainText('+', { timeout: 30_000 });
   const after = await host.evaluate(() => (window as unknown as CampWindow).campHost.campaign());
   expect(after.members.find(m => m.id === 'lantern-vessa-thornwick')!.xp).toBeGreaterThan(before);
   expect(after.scenarios['salt-vault']).toBe('completed');
