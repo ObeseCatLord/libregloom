@@ -1700,6 +1700,7 @@ export function createRules(content: Content) {
       if (by.ifDo.xp) { commander.xp += by.ifDo.xp; text += ` ${commander.member.name} gains ${by.ifDo.xp} XP.`; }
       if (by.ifDo.hurt && actor?.alive) text += damage(s, actor, by.ifDo.hurt, 'paying for it');
     }
+    if (actor?.alive) for (const c of by.inflict) if ((conditionNames as readonly string[]).includes(c)) text += inflict(s, actor, c as Condition, immunities(s, actor));
     root.last = [sub.hero];
     root.commanded = [...(root.commanded ?? []), sub.hero];
     const cmd = root.acts[by.at] as HeroCommand;
@@ -1772,7 +1773,7 @@ export function createRules(content: Content) {
       // What a commander pays for goes to the ability the commanded figure performs.
       const boost = a.boost ?? noBonus();
       for (const k of ['attack', 'range', 'target', 'move', 'heal', 'shield', 'pierce', 'push', 'pull', 'hurt'] as const) boost[k] += b[k];
-      boost.conditions.push(...b.conditions);
+      boost.conditions.push(...b.conditions); boost.inflict.push(...b.inflict);
       a.boost = boost;
       if (b.xp) { h.xp += b.xp; text += ` +${b.xp} XP.`; }
       return text;

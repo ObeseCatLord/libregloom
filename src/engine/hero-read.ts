@@ -30,7 +30,7 @@ export type HeroAct =
   | { kind: 'force'; how: 'push' | 'pull'; amount: number; range: number; targets: number | 'all' }
   | { kind: 'heal'; value: number; range: number; targets: number | 'all'; self: boolean; ally: boolean }
   | { kind: 'defence'; shield: number; retaliate: number; range: number; targets: number | 'all'; self: boolean; ally: boolean }
-  | { kind: 'condition'; condition: string; range: number; targets: number | 'all'; self: boolean; ally: boolean; enemy: boolean }
+  | { kind: 'condition'; condition: string; range: number; targets: number | 'all'; self: boolean; ally: boolean; enemy: boolean; /** "A different ally": not the figure the half's last action named. */ notLast?: boolean }
   | { kind: 'summon'; name: string; key: string; /** A hand-made fixture's summon: its HP, since no import defines it. */ hp?: number; look?: string; stats?: { move: number; attack: number; range: number } }
   | { kind: 'loot'; range: number }
   /** Damage dealt (suffered, ignoring shield) to the figures next to the character, or to the character. */
@@ -66,8 +66,8 @@ export type Command = {
   text: string;
 };
 
-export type Bonus = { attack: number; range: number; target: number; move: number; heal: number; shield: number; pierce: number; push: number; pull: number; conditions: string[]; xp: number; /** Damage the commanded figure suffers ("the controlled enemy suffers 2 damage"). */ hurt: number };
-export const noBonus = (): Bonus => ({ attack: 0, range: 0, target: 0, move: 0, heal: 0, shield: 0, pierce: 0, push: 0, pull: 0, conditions: [], xp: 0, hurt: 0 });
+export type Bonus = { attack: number; range: number; target: number; move: number; heal: number; shield: number; pierce: number; push: number; pull: number; conditions: string[]; xp: number; /** Damage the commanded figure suffers ("the controlled enemy suffers 2 damage"). */ hurt: number; /** Conditions the commanded figure gains once it has acted ("stun the acting enemy"). */ inflict: string[] };
+export const noBonus = (): Bonus => ({ attack: 0, range: 0, target: 0, move: 0, heal: 0, shield: 0, pierce: 0, push: 0, pull: 0, conditions: [], xp: 0, hurt: 0, inflict: [] });
 /** An element a half may consume for more: `elements` lists the ones that pay for it (several: any one of them; `any`: any element). */
 export type ConsumeOpt = { elements: string[]; any: boolean; bonus: Bonus; extra: HeroAct[]; /** Index of the action it improves (-1: none). */ at: number; text: string };
 
@@ -339,6 +339,8 @@ function consumeBonus(a: GAction, base: HeroAct[]): { bonus: Bonus; extra: HeroA
       if (s.type === 'concatenationSpacer') continue;
       const hurt = s.type === 'custom' ? (s.text ?? '').match(/^The controlled (?:enemy|ally) suffers (\d+) damage$/i) : null;
       if (hurt) { bonus.hurt += Number(hurt[1]); continue; }
+      const inflict = s.type === 'custom' ? (s.text ?? '').match(/^(\w+) the (?:acting|controlled) (?:enemy|ally)$/i) : null;
+      if (inflict && negativeKnown.includes(low(inflict[1]))) { bonus.inflict.push(low(inflict[1])); continue; }
       if (s.type === 'condition' && !isAdd(s) && !s.valueType) { bonus.conditions.push(low(s.value)); continue; }
       const rel = isAdd(s) || s.valueType === 'subtract';
       if (n !== undefined && rel && ['attack', 'range', 'target', 'move', 'heal', 'shield', 'pierce', 'push', 'pull'].includes(s.type)) { bonus[s.type as 'attack'] += s.valueType === 'subtract' ? -n : n; continue; }
@@ -431,6 +433,12 @@ function readGhsAction(a: GAction, out: HeroAct[], moved: { ref: HeroAct | null 
     case 'condition': {
       const c = low(a.value);
       if (a.valueType || !(negativeKnown.includes(c) || positive.includes(c))) { manual('condition', a.text); return; }
+      // "Target self or one ally within Range 2" / "Target a different ally within Range 3": the sentence names who gets it.
+      const named = subs.filter(x => x.type === 'custom').map(x => x.text ?? '').join(' ').match(/^Target (self or one|a different) ally within Range (\d+)$/i);
+      if (named) {
+        out.push({ kind: 'condition', condition: c, range: Number(named[2]), targets: 1, self: /self/i.test(named[1]), ally: true, enemy: false, ...(/different/i.test(named[1]) ? { notLast: true } : {}) });
+        return;
+      }
       const reach = ghsReach({ ...a, subActions: subs });
       if (!reach) { manual('condition', a.text); return; }
       const posC = isPositive(c);
@@ -451,7 +459,15 @@ function readGhsAction(a: GAction, out: HeroAct[], moved: { ref: HeroAct | null 
     }
     case 'custom': {
       const cmd = readCommand(a, out, ctx);
-      if (!cmd) manual('text', a.text);
+      if (cmd) return;
+      // "bless, strengthen, Target a different ally within Range 3": each positive condition to the one other ally.
+      const m = (a.text ?? '').trim().match(/^((?:\w+, )+)Target (self or one|a different) ally within Range (\d+)$/i);
+      const list = m ? m[1].split(',').map(x => low(x.trim())).filter(Boolean) : [];
+      if (m && list.length && list.every(isPositive)) {
+        for (const c of list) out.push({ kind: 'condition', condition: c, range: Number(m[3]), targets: 1, self: /self/i.test(m[2]), ally: true, enemy: false, ...(/different/i.test(m[2]) ? { notLast: true } : {}) });
+        return;
+      }
+      manual('text', a.text);
       return;
     }
     case 'nonCalc': case 'switchType': manual('text', a.text); return;

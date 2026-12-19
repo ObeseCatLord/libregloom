@@ -652,7 +652,7 @@ function reach(v: PlayView, actor: FigureView, budget: number): Hex[] {
 type HeroView = NonNullable<PlayView['hero']>;
 type HeroChoiceView = NonNullable<HeroView['choice']>;
 type SeatHero = PlayView['heroes'][number];
-const heroActs = (v: PlayView) => Boolean(v.hero && v.hero.choice && (isHost || (v.current?.kind === 'hero' && myTurn(v))) );
+const heroActs = (v: PlayView) => Boolean(v.hero && v.hero.choice && (isHost || (v.current?.kind === 'hero' && myTurn(v)) || v.hero.commanded?.seat === v.seat));
 const countOf = (n: number | 'all', len: number) => (n === 'all' ? len : n);
 
 /** The area as it would lie on the board with the current placement. */

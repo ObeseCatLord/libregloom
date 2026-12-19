@@ -58,6 +58,7 @@ export type Commanded = {
   commander: string; how: 'grant' | 'control'; optional: boolean;
   /** Index of the command in the commander's half. */ at: number;
   ifDo?: { xp: number; hurt: number }; reflect: boolean;
+  /** Conditions the commanded figure gains once it has acted. */ inflict: string[];
   /** Where the commander stood (movement may have to end beside them). */ last: string[];
 };
 
@@ -215,6 +216,7 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
       if (enemyOk) for (const id of inReach(board, sight, ht.hero, Math.max(1, range), 'enemy')) ids.add(id);
       if (a.ally) for (const id of inReach(board, sight, ht.hero, Math.max(1, range), 'ally')) ids.add(id);
       if (a.self) ids.add(ht.hero);
+      if (a.kind === 'condition' && a.notLast) for (const id of ht.last ?? []) ids.delete(id);
       return { kind: 'targets', what: a.kind, count: a.targets, targets: [...ids] };
     }
     case 'summon': {
@@ -274,7 +276,7 @@ export function commandSub(s: PlayState, root: HeroTurn, a: Command, actor: stri
   return {
     hero: actor, card: root.card, half: root.half, source: `${f.name}: ${acts.map(describeAct).join(', ')}`,
     acts, done: acts.map(() => 'todo'), at: 0, consumes: [], paid: [], infuse: [], lost: false, active: null, slots: [], trail: [], forces: [],
-    by: { commander: root.hero, how: a.how, optional: a.optional, at, ...(a.ifDo ? { ifDo: a.ifDo } : {}), reflect: Boolean(a.reflect), last: [...(root.last ?? [])] },
+    by: { commander: root.hero, how: a.how, optional: a.optional, at, ...(a.ifDo ? { ifDo: a.ifDo } : {}), reflect: Boolean(a.reflect), inflict: [...(a.boost?.inflict ?? [])], last: [...(root.last ?? [])] },
   };
 }
 
