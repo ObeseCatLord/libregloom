@@ -96,9 +96,16 @@ test.describe('death, exhaustion and loot animations', () => {
 
   test('a hero who falls tips over and the figure leaves after a short marker', async ({ page }) => {
     await page.goto('/play.html#bench=exhausted-animation');
+    // The exit lasts about a second, so a test that polls from outside can miss it when the page is busy: watch from inside the page.
+    await page.evaluate(() => {
+      const w = window as unknown as { playScene: SceneHook; sawLeaving: boolean };
+      w.sawLeaving = false;
+      const watch = () => { if (w.playScene?.leaving().includes('scribe')) w.sawLeaving = true; else requestAnimationFrame(watch); };
+      watch();
+    });
     await ready(page);
     await expect.poll(async () => (await viewOf(page))!.heroes.find(x => x.id === 'scribe')!.exhausted, { timeout: 15_000 }).toBe(true);
-    await expect.poll(() => sceneOf(page, s => s.leaving()), { timeout: 4000, intervals: [25] }).toContain('scribe');
+    await expect.poll(() => page.evaluate(() => (window as unknown as { sawLeaving: boolean }).sawLeaving), { timeout: 4000 }).toBe(true);
     await page.waitForTimeout(350);
     await shot(page, '7-exhausted-tipping');
     await expect.poll(() => sceneOf(page, s => s.leaving()), { timeout: 4000 }).toEqual([]);
@@ -238,11 +245,11 @@ test.describe('reset', () => {
   });
 });
 
-test.describe('recordings', () => {
+test.describe('recordings', { tag: '@visual' }, () => {
   test.skip(!out, 'set LIBREGLOOM_UI4 to record');
   test('push into a trap, then a GM commit (frames, assembled into WebM afterwards)', async ({ browser }) => {
     test.setTimeout(300_000);
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' });
+    const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' });
     const page = await ctx.newPage();
     rmSync(`${out}/frames`, { recursive: true, force: true });
     mkdirSync(`${out}/frames`, { recursive: true });

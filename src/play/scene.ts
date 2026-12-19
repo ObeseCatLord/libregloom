@@ -3,6 +3,7 @@
 // the page; it never changes game state itself.
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { makeRenderer, noDraw } from '../gl';
 import { hexKey, hexToWorld, type Hex } from '../hex';
 import { heroRecipe, monsterRecipe } from '../art/kit';
 import { Torchlight } from '../art/torchlight';
@@ -236,7 +237,7 @@ function unitPlate(f: FigureView, selected: boolean) {
 }
 
 export class PlayScene {
-  readonly renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  readonly renderer = makeRenderer({ antialias: true, preserveDrawingBuffer: true });
   readonly camera = new T.PerspectiveCamera(36, 1, .1, 400);
   private readonly scene = new T.Scene();
   private readonly orbit: OrbitControls;
@@ -309,7 +310,7 @@ export class PlayScene {
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.35;
     // Test-only (set by playwright.config.ts for software-GL runs): no shadows, and a drawn frame at most every 100 ms.
-    const lowfx = import.meta.env.VITE_TEST_LOWFX === '1';
+    const lowfx = import.meta.env.VITE_TEST_LOWFX === '1' && !noDraw;
     renderer.shadowMap.enabled = !lowfx;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
     stage.append(renderer.domElement);

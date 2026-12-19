@@ -3,6 +3,7 @@
 // `figureRecipe`, so a better model per class swaps in with `registerClassModel`. The stand-ins are the CC0 kit
 // figures of src/art/kit.ts.
 import * as T from 'three';
+import { noDraw } from '../gl';
 import { buildFigure, heroRecipe, type Figure, type Recipe } from '../art/kit';
 
 const overrides = new Map<string, Recipe>();
@@ -36,7 +37,10 @@ const figureOf = (classId: string) => {
   return built.get(classId)!;
 };
 
+// A 1x1 transparent PNG: what a still is in the no-draw test build, where nothing is rasterized.
+const BLANK = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 function draw(fig: Figure, w: number, h: number, yaw: number, into?: CanvasRenderingContext2D) {
+  if (noDraw) { fig.object.rotation.y = yaw; return true; }
   const s = stage();
   if (!s) return false;
   const { renderer, scene, camera } = s;
@@ -72,7 +76,7 @@ export function figureStill(classId: string, w = 120, h = 150): Promise<string |
         const fig = await figureOf(classId);
         fig.mixer?.update(0.3);
         if (!draw(fig, w * 2, h * 2, -0.45)) return null;
-        return stage()!.renderer.domElement.toDataURL('image/png');
+        return noDraw ? BLANK : stage()!.renderer.domElement.toDataURL('image/png');
       } catch { return null; }
     });
     queue = job.catch(() => {});

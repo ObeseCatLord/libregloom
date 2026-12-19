@@ -6,6 +6,13 @@ const port = process.env.LIBREGLOOM_TEST_PORT ?? '4187';
 const gpu = !!process.env.LIBREGLOOM_TEST_GPU;
 const glArgs = gpu ? ['--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--enable-gpu'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 const url = `http://127.0.0.1:${port}`;
+// The functional suite never draws: its pages get a stand-in renderer (VITE_TEST_DRAW=0, src/gl.ts), so there is no WebGL
+// context and no software rasterizing at all. Tests tagged @visual (pixels, motion, recordings) run in the `visual` project
+// against a second dev server that really draws. LIBREGLOOM_TEST_DRAW=1 makes every test draw, and so does setting any
+// screenshot or recording variable (LIBREGLOOM_SHOTS, LIBREGLOOM_UI2..4, *_SCREENSHOT), since those are for people to look at.
+const wantsImages = Object.keys(process.env).some(k => /^LIBREGLOOM_(SHOTS|PLAY_SCREENSHOTS|UI\d|\w*SCREENSHOTS?)$/.test(k) && process.env[k]);
+const drawAll = process.env.LIBREGLOOM_TEST_DRAW === '1' || wantsImages;
+const drawPort = Number(port) + 11;
 
 // LIBREGLOOM_OFFLINE=1 (the cluster runner, a pod with only a loopback interface): fail every non-loopback lookup at once, since the
 // pages' web font links would otherwise hang their load event, and let WebRTC peers connect over loopback with plain host candidates.
@@ -13,22 +20,32 @@ const offline = process.env.LIBREGLOOM_OFFLINE
   ? ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns']
   : [];
 
+// Without drawing a worker is mostly node and chromium script: about one per CPU holds up. The visual project's software WebGL
+// uses every core it gets, so `npm run test:visual` defaults to CPUs/4 workers (LIBREGLOOM_WORKERS or --workers override).
+const defaultWorkers = Math.max(1, Math.min(12, availableParallelism()));
+const lowfx = (process.env.LIBREGLOOM_TEST_LOWFX ?? (gpu ? '0' : '1')) === '1' ? '1' : '';
+const relay = process.env.LIBREGLOOM_PUBLIC_RELAYS ? '' : 'ws://127.0.0.1:4189';
+const launchOptions = (draw: boolean) => ({ executablePath: process.env.CHROMIUM_PATH, args: [...(draw ? glArgs : []), ...offline] });
+const server = (p: number, draw: boolean) => ({
+  command: `npm run dev -- --port ${p} --strictPort`,
+  url: `http://127.0.0.1:${p}`,
+  env: { VITE_TEST_LOWFX: draw ? lowfx : '', VITE_TEST_DRAW: draw ? '1' : '0', VITE_TRYSTERO_RELAY: relay },
+});
+
 export default defineConfig({
   testDir: './tests',
   // tests/engine is the headless suite (npm test).
   testIgnore: ['engine/**'],
-  // Specs share nothing but the dev server: each test gets its own browser context, and the online relay is an in-test route. So files and tests run in parallel; LIBREGLOOM_WORKERS (or --workers) overrides the default.
-  workers: Number(process.env.LIBREGLOOM_WORKERS) || Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2))),
+  // Specs share nothing but the dev servers: each test gets its own browser context, and the online relay is an in-test route. So files and tests run in parallel; LIBREGLOOM_WORKERS (or --workers) overrides the default.
+  workers: Number(process.env.LIBREGLOOM_WORKERS) || defaultWorkers,
   use: {
     viewport: { width: 1440, height: 900 },
     // Walks, reveals and camera moves happen at once, so the suite does not wait on animation. Specs about motion opt back in.
     reducedMotion: 'reduce',
-    baseURL: url,
-    launchOptions: { executablePath: process.env.CHROMIUM_PATH, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...offline] },
   },
-  webServer: {
-    command: `npm run dev -- --port ${Number(port)} --strictPort`,
-    url,
-    env: { VITE_TEST_LOWFX: (process.env.LIBREGLOOM_TEST_LOWFX ?? (gpu ? '0' : '1')) === '1' ? '1' : '', VITE_TRYSTERO_RELAY: process.env.LIBREGLOOM_PUBLIC_RELAYS ? '' : 'ws://127.0.0.1:4189' },
-  },
+  projects: [
+    { name: 'functional', grepInvert: drawAll ? undefined : /@visual/, use: { baseURL: url, launchOptions: launchOptions(drawAll) } },
+    ...(drawAll ? [] : [{ name: 'visual', grep: /@visual/, use: { baseURL: `http://127.0.0.1:${drawPort}`, launchOptions: launchOptions(true) } }]),
+  ],
+  webServer: [server(Number(port), drawAll), ...(drawAll ? [] : [server(drawPort, true)])],
 });

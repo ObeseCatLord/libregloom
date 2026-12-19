@@ -25,8 +25,20 @@ test('party cards carry a figure still, and the modal turns the same figure', as
   await expect(img).toHaveAttribute('src', /^data:image\/png/, { timeout: 30_000 });
   await shot(page, 'party-figures');
   const modal = await open(page);
+  await expect(modal.locator('canvas.turntable-canvas')).toBeVisible();
+  await shot(page, 'modal-turntable');
+  expect(errors).toEqual([]);
+});
+
+// Reads the turntable's pixels, so it runs where the page really draws (the visual project).
+test('the turntable turns when dragged', { tag: '@visual' }, async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await pitch(page);
+  const modal = await open(page);
   const canvas = modal.locator('canvas.turntable-canvas');
   await expect(canvas).toBeVisible();
+  await expect(page.locator(`.camp [data-member="${VESSA}"] img.cc-figure`)).toHaveAttribute('src', /^data:image\/png;base64,.{300,}/, { timeout: 30_000 });
   const before = await canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL());
   const box = (await canvas.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

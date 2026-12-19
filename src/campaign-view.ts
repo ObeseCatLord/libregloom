@@ -2,6 +2,7 @@
 // scenario's rooms, placements and the saved party with Libregloom's own art.
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { makeRenderer } from './gl';
 import { hexKey, type Hex } from './hex';
 import { heroRecipe, monsterRecipe } from './art/kit';
 import { drawBoard, frameBoard, ring, standFigure, tileGeometry, type Pickable } from './art/scenario-board';
@@ -31,7 +32,7 @@ const get = async <V>(path: string): Promise<V> => {
 const scene = new T.Scene();
 scene.background = new T.Color('#100f0d');
 scene.fog = new T.FogExp2('#100f0d', .018);
-const renderer = new T.WebGLRenderer({ antialias: true });
+const renderer = makeRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.toneMapping = T.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.35;

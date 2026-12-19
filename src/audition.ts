@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { makeRenderer } from './gl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { hexToWorld, type Hex } from './hex';
@@ -30,7 +31,7 @@ const assetPath = (file: string) => `models/audition/${file}.glb`;
 
 const scene = new T.Scene();
 scene.background = new T.Color('#202823');
-const renderer = new T.WebGLRenderer({ antialias: true });
+const renderer = makeRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.toneMapping = T.ACESFilmicToneMapping;
 stage.append(renderer.domElement);

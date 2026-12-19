@@ -391,7 +391,7 @@ test.describe('the flight tool', () => {
   });
 });
 
-test.describe('recordings', () => {
+test.describe('recordings', { tag: '@visual' }, () => {
   test.skip(!out, 'set LIBREGLOOM_UI2 to record videos');
   test.use({ reducedMotion: 'no-preference' });
   for (const [name, hash, act] of [
@@ -409,7 +409,7 @@ test.describe('recordings', () => {
   ] as const) {
     test(`video of ${name}`, async ({ browser }) => {
       test.setTimeout(90_000);
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference', recordVideo: { dir: `${out}/video-tmp`, size: { width: 1280, height: 800 } } });
+      const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference', recordVideo: { dir: `${out}/video-tmp`, size: { width: 1280, height: 800 } } });
       const page = await context.newPage();
       await page.goto(`/play.html#bench=${hash}`);
       await ready(page);

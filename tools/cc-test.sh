@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs inside a cc-job pod (see tools/cluster-test): Playwright suite against the image's chromium.
 #   tools/cc-test.sh [--shard i/n] [playwright args or spec files...]
-# Uses CC_TEST_WORKERS workers (default CC_JOB_CPU), private game imports from /w/private if they were sent (otherwise the specs
+# Uses CC_TEST_WORKERS workers for the functional phase (default CC_JOB_CPU) and CC_VISUAL_WORKERS (default 2) for the @visual phase, private game imports from /w/private if they were sent (otherwise the specs
 # that need them skip), and leaves the HTML report, junit.xml and the run log in /w/out/.
 set -eu
 cd "$(dirname "$0")/.."
@@ -28,8 +28,19 @@ fi
 
 mkdir -p out
 export LIBREGLOOM_OFFLINE="${LIBREGLOOM_OFFLINE-1}"
-export PLAYWRIGHT_HTML_OUTPUT_DIR="$PWD/out/report" PLAYWRIGHT_HTML_OPEN=never
-export PLAYWRIGHT_JUNIT_OUTPUT_FILE="$PWD/out/junit.xml"
+export PLAYWRIGHT_HTML_OPEN=never
+# Two phases: the functional project (no drawing, many workers) then the @visual project (software WebGL, few workers).
+# A phase with nothing to run for the given specs passes. Results: out/report, out/junit.xml and out/report-visual, out/junit-visual.xml.
+run_phase() { # name workers args...
+  name=$1 workers=$2; shift 2
+  suffix=""; [ "$name" = visual ] && suffix="-visual"
+  PLAYWRIGHT_HTML_OUTPUT_DIR="$PWD/out/report$suffix" PLAYWRIGHT_JUNIT_OUTPUT_FILE="$PWD/out/junit$suffix.xml" \
+    npx playwright test --project="$name" --workers "$workers" --pass-with-no-tests --reporter=list,html,junit --output "out/test-results$suffix" "$@" 2>&1
+}
 set +e
-{ npx playwright test --workers "${CC_TEST_WORKERS:-${CC_JOB_CPU:-1}}" --reporter=list,html,junit --output out/test-results "$@" 2>&1; echo $? > out/rc; } | tee out/run.log
+{
+  run_phase functional "${CC_TEST_WORKERS:-${CC_JOB_CPU:-1}}" "$@"; rc1=$?
+  run_phase visual "${CC_VISUAL_WORKERS:-2}" "$@"; rc2=$?
+  echo $((rc1 != 0 || rc2 != 0)) > out/rc
+} | tee out/run.log
 exit "$(cat out/rc)"
