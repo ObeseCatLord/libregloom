@@ -811,6 +811,15 @@ export class PlayScene {
     this.orbit.update();
   }
 
+  /** Test hook: looks at a hex from the current direction at a distance (table units). */
+  lookAt(hex: Hex, distance: number) {
+    const { x, z } = hexToWorld(hex);
+    const dir = this.camera.position.clone().sub(this.orbit.target).normalize();
+    this.orbit.target.set(x, 0, z);
+    this.camera.position.copy(this.orbit.target).addScaledVector(dir, distance);
+    this.orbit.update();
+  }
+
   /** Test hook: the figures with a checkpoint ghost showing. */
   batchGhostIds() { return [...this.batchGhosts.keys()]; }
 

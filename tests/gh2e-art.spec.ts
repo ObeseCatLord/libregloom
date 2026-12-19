@@ -8,7 +8,7 @@ import type { Hex } from '../src/hex';
 const shots = process.env.GH2E_ART_SHOTS;
 type W = {
   playView(): PlayView; playSubmit(a: unknown): void;
-  playScene: { hexUnder(x: number, y: number): Hex | null; artInfo(): { key: string; rooms: number[]; pieces: number; figures: number; diagnostics: string[] } | null; turnTo(d: number): void; setTopView(t: boolean): void; moving(): boolean; screenOf(h: Hex): { x: number; y: number }; show(v: PlayView, m: unknown): Promise<void> };
+  playScene: { hexUnder(x: number, y: number): Hex | null; artInfo(): { key: string; rooms: number[]; pieces: number; figures: number; diagnostics: string[] } | null; turnTo(d: number): void; lookAt(h: Hex, d: number): void; setTopView(t: boolean): void; moving(): boolean; screenOf(h: Hex): { x: number; y: number }; show(v: PlayView, m: unknown): Promise<void> };
 };
 const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
@@ -47,6 +47,9 @@ test('@visual camp: the start room, the first door and four angles', async ({ pa
   await expect.poll(() => page.evaluate(() => (window as unknown as W).playScene.artInfo()?.rooms)).toEqual([0, 1]);
   await settle(page);
   await shot(page, 'camp-door');
+  await page.evaluate(() => { const w = window as unknown as W; w.playScene.lookAt(w.playView().board.props.filter(p => p.kind === 'door')[0].hex, 15); });
+  await settle(page);
+  await shot(page, 'camp-door-close');
   expect(errors).toEqual([]);
 });
 
@@ -101,6 +104,7 @@ test('@visual crypt: both orders, no hidden wing in any picking or view, top vie
     const mon = v.figures.filter(f => f.kind === 'monster');
     const hero = v.figures.find(f => f.kind === 'hero')!;
     const t = mon.slice(0, 3);
+    w.playScene.lookAt(v.board.rooms[0].tiles[20], 21);
     void w.playScene.show(v, { actor: hero.id, reach: v.board.rooms[0].tiles.slice(0, 8),
       plan: { targets: t.map(f => f.id), route: v.board.rooms[0].tiles.slice(8, 12), destinations: v.board.rooms[0].tiles.slice(12, 14), area: v.board.rooms[0].tiles.slice(20, 23) } });
   });
