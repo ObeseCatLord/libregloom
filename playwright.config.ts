@@ -2,6 +2,9 @@ import { availableParallelism } from 'node:os';
 import { defineConfig } from '@playwright/test';
 
 const port = process.env.LIBREGLOOM_TEST_PORT ?? '4187';
+// LIBREGLOOM_TEST_GPU=1 renders WebGL on the GPU (ANGLE over Vulkan) instead of in software; run it through the host's GPU wrapper.
+const gpu = !!process.env.LIBREGLOOM_TEST_GPU;
+const glArgs = gpu ? ['--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--enable-gpu'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 const url = `http://127.0.0.1:${port}`;
 
 export default defineConfig({

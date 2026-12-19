@@ -13,8 +13,8 @@ export const near = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 
 export async function settled(seats: Seat[]) {
   // Every seat shows the same, latest revision.
-  const host = await viewOf(seats[0].page);
-  for (const s of seats) await expect.poll(async () => (await viewOf(s.page))?.revision, { timeout: 15_000 }).toBe(host!.revision);
+  // The host may still be applying a command, so compare against its live revision, not one read earlier.
+  for (const s of seats) await expect.poll(async () => (await viewOf(s.page))?.revision === (await viewOf(seats[0].page))?.revision, { timeout: 15_000 }).toBe(true);
   for (const s of seats) await ready(s.page);
   return (await viewOf(seats[0].page))!;
 }
