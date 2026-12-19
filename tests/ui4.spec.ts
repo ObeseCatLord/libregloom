@@ -48,6 +48,8 @@ test.describe('condition tooltips', () => {
     await shot(page, '3-condition-tooltip');
     await page.locator('.cond[data-tip="wound"]:visible').first().hover();
     await expect(tip.locator('.gt-text')).toContainText('start of each of its turns');
+    // The selected figure's panel covers the elements, as it may: put it away first.
+    await page.keyboard.press('Escape');
     await page.locator('#elements .element.fire').hover();
     await expect(tip.locator('.gt-name')).toHaveText('Fire');
     await page.mouse.move(700, 120);
