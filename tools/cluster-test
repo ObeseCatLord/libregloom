@@ -34,9 +34,8 @@ for i in $(seq 1 "$shards"); do
 done
 rc=0
 for n in "${names[@]}"; do
-  "$ccjob" logs "$n" -f | sed -u "s/^/[${n#ccj-}] /"
-  "$ccjob" fetch "$n" >/dev/null
-  r=$(cat ".cc-job/$n/.ccj/rc" 2>/dev/null || echo 1)
+  "$ccjob" wait "$n" | sed -u "s/^/[${n#ccj-}] /"
+  r=${PIPESTATUS[0]}
   echo "cluster-test: $n exit $r (results in .cc-job/$n/out/)"
   [ "$r" = 0 ] || rc=1
   "$ccjob" rm "$n" >/dev/null
