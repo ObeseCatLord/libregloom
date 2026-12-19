@@ -407,7 +407,7 @@ function applyBenchUi(v: PlayView) {
   if (flags.actor && figureById(v, flags.actor)) benchHooks.actor(flags.actor);
   if (flags.topView !== undefined) benchHooks.topView(flags.topView);
   if (flags.gm !== undefined) benchHooks.gm(flags.gm);
-  if (flags.draw) setDrawVariant(flags.draw);
+  if (flags.draw && !new URLSearchParams(location.search).get('draw')) setDrawVariant(flags.draw);
   if (flags.shortRest) ui.restConfirm[flags.shortRest] = 'short';
   if (flags.stage) for (const a of flags.stage) stageEdit(a);
   show(v);
@@ -1528,7 +1528,7 @@ function gmPendingDecision(v: PlayView): Decision | null {
   const note = h('input', { placeholder: 'Note for the log (optional)', value: staged.note, aria: { label: 'Note for the GM commit' }, oninput: () => { staged.note = note.value; clearTimeout(noteTimer); noteTimer = setTimeout(() => publishPending(), 350); } } as Partial<HTMLInputElement>);
   return {
     prompt: `GM changes: ${changes.length || 'none'}`,
-    detail: 'Nothing is in the log yet, and everyone sees these as ghosts while you decide. Commit records them as one moment that plays out for all (undo takes them all back at once); you can commit more than once. Discard puts the table back.',
+    detail: 'Nothing is in the log yet, and everyone sees these as ghosts while you decide. Commit plays them out for all as one moment. Discard puts the table back.',
     notes: [h('ul', { className: 'batch-summary', aria: { label: 'What changed' } }, ...(changes.length ? changes : ['Nothing visible changed.']).map(l => h('li', { textContent: l })))],
     extras: [h('span', { className: 'd-reason' }, note)],
     buttons: [

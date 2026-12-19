@@ -100,6 +100,7 @@ test('Ctrl+click pings the hex for everyone with the pinger\'s name, in and out 
   await expect(page.locator('.ping')).toHaveCount(1);
   await expect(page.locator('.ping')).toHaveAttribute('data-hex', `${target.q},${target.r}`);
   await expect(page.locator('.ping .ping-name')).not.toHaveText('');
+  await page.waitForTimeout(700);
   await shot(page, 'gm8-ping');
   await expect(page.locator('.ping')).toHaveCount(0, { timeout: 5000 });
   // Pinging never makes a revision.
@@ -120,4 +121,27 @@ test('read-only controls: the element rail and HP buttons wake up in GM mode', a
   await expect(page.locator('#elements.readonly')).toBeVisible();
   await gm(page);
   await expect(page.locator('#elements.readonly')).toHaveCount(0);
+});
+
+// The new bench states, saved at 1440x900 for a person to look at (LIBREGLOOM_PLAY_SCREENSHOTS=<dir>, board drawn).
+test.describe('bench surfaces', () => {
+  test.skip(!shots, 'set LIBREGLOOM_PLAY_SCREENSHOTS to save the screenshots');
+  for (const [id, wait] of [['gm-staged-batch', 1500], ['gm-draw-modifier', 1500], ['gm-draw-ability', 1500], ['gm-draw-rest', 1500], ['gm-paused', 5000]] as const) {
+    test(`bench state ${id}`, async ({ page }) => {
+      test.setTimeout(90_000);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`/play.html#bench=${id}`);
+      await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 30_000 });
+      await page.waitForTimeout(wait);
+      if (!id.startsWith('gm-draw')) { await shot(page, `gm8-bench-${id}`); return; }
+      for (const v of ['fan', 'deck', 'ghost'] as const) {
+        await page.goto(`/play.html?draw=${v}#bench=${id}`);
+        await page.reload();
+        await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 30_000 });
+        await page.waitForTimeout(wait);
+        await page.locator('[data-draw]').first().scrollIntoViewIfNeeded().catch(() => {});
+        await shot(page, `gm8-bench-${id}-${v}`);
+      }
+    });
+  }
 });
