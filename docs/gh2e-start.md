@@ -1,0 +1,43 @@
+# Gloomhaven Second Edition: a new campaign and scenarios 1 and 2
+
+What the Secretariat import gives a first campaign, what had to be authored, and how.
+
+## Survey (fields only; no book content here)
+
+Secretariat's scenario files carry, for scenarios 1 and 2: the title, `unlocks`, `rewards` (gold, experience, faction
+reputation), the monster classes, and per room a list of monsters with a type or per-party-size placement
+(`player2`, `player3`, `player4`). Sections carry the monsters and numbered treasures of the rooms a door reveals.
+
+Missing from the data: hex geometry, door and section links, obstacles, traps, difficult terrain, start hexes, coin
+tokens, chest positions, special rules and conclusion text. The importer therefore generated placeholder maps
+(`layout: generated`). Classes, level-1 cards, perks and items are complete for the six starting classes. The
+creator-pack monster stat and ability cards are blank templates, so monster stats could only be checked against
+Secretariat's own tables, not against card images.
+
+## Authored maps
+
+Maps for scenarios 1 and 2 are transcribed from the scenario and section books into the existing book-map format
+(`tools/import-book-maps.ts`: rooms in doubled-width hex coordinates, doors joining rooms by shared label, monsters
+with `p2`/`p3`/`p4` placements, overlays, `treasure` numbers, `coin` tokens and a `goal` section). The sources live in
+the private cache (`~/.cache/libregloom/book-maps/gh2e/<scenario>.json`), never in git:
+
+    npx tsx tools/import-book-maps.ts --edition gh2e --results ~/.cache/libregloom/book-maps/gh2e
+    npm run import-ghs -- --edition gh2e --no-fetch
+
+The importer merges them in place of the generated maps (`scenario.layout: "book"`). Where the printed book and
+Secretariat disagree, the map follows the book; `book-maps/gh2e/deviations.json` (private) lists those placements so
+the placement test can account for them.
+
+## New campaign
+
+`camp.html?edition=gh2e&new` (or the "New campaign" box on the pitch page) makes an empty party kept with the camp
+session. Scenario 1 is open, the six starting classes are offered, and each new character gets the rulebook's starting
+gold. A won scenario opens the scenarios the import says it unlocks and applies its rewards. The first shop visit
+(any item with no reputation requirement) is done on the party page; the camp has no shop yet.
+
+## Tests
+
+`tests/engine/gh2e-start.test.ts` (skips without the private import) covers the authored layout, party-size placements
+against Secretariat, doors and the win, the new campaign, and headless runs. `npm run sim -- --import DIR --scenario 1
+--new-campaign gh2e --heroes 3 --autoplay` runs a table to a result with a simple player (`tools/lib/autoplay.ts`).
+`tests/gh2e-start.spec.ts` drives the camp flow in a browser.
