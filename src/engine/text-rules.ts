@@ -21,18 +21,22 @@ export type BonusRule = {
   /** How many abilities it covers (from the sentence): `null` when it lasts the round or while the card is in play. */
   count: number | null;
   /** Only against a target in this spot (checked per target, at the attack). */
-  when?: 'allyAdjacent' | 'alone';
+  when?: 'allyAdjacent' | 'alone' | 'wallAdjacent';
   add: RuleAdd;
 };
 /** Damage the character would suffer: negated outright, or met with shield and retaliate for the attack. */
 export type GuardRule =
   | { kind: 'negate'; count: number | null; min: number }
   | { kind: 'defend'; count: number | null; shield: number; retaliate: number }
-  | { kind: 'disadvantage'; count: null };
-export type TargetSpot = 'allyAdjacent' | 'alone' | 'obstacleAdjacent' | 'wallAdjacent' | 'negativeCondition';
+  | { kind: 'disadvantage'; count: null }
+  /** Experience the next time the character's retaliate hurts an attacker. */
+  | { kind: 'retaliateXp'; count: number | null };
+export type TargetSpot = 'allyAdjacent' | 'alone' | 'obstacleAdjacent' | 'wallAdjacent' | 'negativeCondition' | 'objective';
 /** `each`: the attack and experience come once for every obstacle, objective or condition that counts ("for each"). */
 export type TargetExtra = { when: TargetSpot; attack: number; xp: number; conditions: string[]; each?: boolean };
-export type TextRule = BonusRule | GuardRule;
+/** A character token kept on a card: +attack to a ranged attack by moving it to the target (Hatchet's Favorite). */
+export type FavoriteRule = { kind: 'favorite'; count: null; attack: number };
+export type TextRule = BonusRule | GuardRule | FavoriteRule;
 
 /**
  * Manipulating tiles (rulebook p. 30): create, destroy or designate an overlay tile or a token on the map.
@@ -59,7 +63,7 @@ export type BlastAct = {
   amount: number; conditions: string[]; xp: number; text: string;
 };
 /** What an attack does to the map: obstacles where targets stood, obstacles smashed by a push. */
-export type AttackMap = { obstacleAt?: 'killed' | 'targeted'; killXp?: number; smash?: { damage: number; xp: number } };
+export type AttackMap = { obstacleAt?: 'killed' | 'targeted'; killXp?: number; smash?: { damage: number; xp: number }; /** The character's Favorite token: `return` brings it back to its card, an object adds attack and experience against a target that has it. */ favorite?: 'return' | { attack: number; xp: number } };
 export type Reading =
   | { kind: 'rule'; rule: TextRule }
   | { kind: 'damage'; amount: number; who: 'enemies' | 'allies' | 'both' | 'self' }
@@ -69,7 +73,7 @@ export type Reading =
   | { kind: 'blast'; act: BlastAct }
   | { kind: 'attackMap'; map: AttackMap }
   /** The move may skip the traps it crosses; the loot of each hex it entered. */
-  | { kind: 'moveFlag'; spare: true }
+  | { kind: 'moveFlag'; spare?: true; ignoreDifficult?: true }
   | { kind: 'lootEntered' };
 
 const words: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, tree: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
@@ -121,8 +125,6 @@ function readThen(rest: string): HeroAct[] | null {
 
 /** Reads the tile-manipulating sentences of a card: create, destroy and designate, and the damage that follows. `null` when any sentence is not one. */
 function readTileText(raw: string, active: 'Round' | 'Persistent' | null): Reading[] | null {
-  if (/^Loot each hex you entered with the move ability$/i.test(clean(raw))) return [{ kind: 'lootEntered' }];
-  if (/^You may choose not to spring traps in hexes you enter with this (?:movement|move)$/i.test(clean(raw))) return [{ kind: 'moveFlag', spare: true }];
   const text = clean(raw).replace(/\s*Square\s*[,.]?\s*/gi, ' ').replace(/\bhey\b/gi, 'hex').replace(/\ban enemies\b/gi, 'and enemies').replace(/\s+/g, ' ').trim();
   const sentences = text.split(/\.\s+(?=[A-Z])/).map(x => clean(x)).filter(Boolean);
   const out: Reading[] = [];
@@ -218,6 +220,23 @@ export function readSentence(raw: string, active: 'Round' | 'Persistent' | null)
   const t = clean(raw);
   let m: RegExpMatchArray | null;
 
+  let f: RegExpMatchArray | null;
+  if ((f = t.match(/^Place one of your character tokens on this card\. You may add \+(\d+) Attack to any of your ranged attacks by moving the token from this card to the target after the attack ability is resolved\. When the target dies, place the token on the hex in which it died\. If you loot that hex, return the token to this card$/i)) && active === 'Persistent') {
+    return [{ kind: 'rule', rule: { kind: 'favorite', count: null, attack: Number(f[1]) } }];
+  }
+  if (/^If the target has your Favorite token, return the token to its card$/i.test(t)) return [{ kind: 'attackMap', map: { favorite: 'return' } }];
+  if ((f = t.match(/^Add \+(\d+) Attack and gain Experience if the target has your Favorite token$/i))) return [{ kind: 'attackMap', map: { favorite: { attack: Number(f[1]), xp: 1 } } }];
+
+  if (/^Loot each hex you (?:entered|enter) with (?:the move ability|this movement)$/i.test(t)) return [{ kind: 'lootEntered' }];
+  if (/^This movement is unaffected by difficult terrain$/i.test(t)) return [{ kind: 'moveFlag', ignoreDifficult: true }];
+  if (/^You may choose not to spring traps in hexes you enter with this (?:movement|move)$/i.test(t)) return [{ kind: 'moveFlag', spare: true }];
+  // Extras on the target: "Add +2 Attack and gain Experience for each negative condition the target has."
+  if ((f = t.match(/^Add \+(\d+) Attack( and gain Experience)? (for each negative condition the target has|if the target has a negative condition|if the target is adjacent to a wall|if the target is an objective)$/i))) {
+    const when = /negative/i.test(f[3]) ? 'negativeCondition' : /wall/i.test(f[3]) ? 'wallAdjacent' : 'objective';
+    return [{ kind: 'extras', bothAdvantage: false, extras: [{ when, attack: Number(f[1]), xp: f[2] ? 1 : 0, conditions: [], ...(/^for each/i.test(f[3]) ? { each: true } : {}) }] }];
+  }
+  if (/^Gain Experience the next time you retaliate this round$/i.test(t) && active === 'Round') return [{ kind: 'rule', rule: { kind: 'retaliateXp', count: 1 } }];
+
   if (/\b(?:obstacles?|traps?|destruction token|created tile|adjacent to the target|entered with the move)\b/i.test(t)) { const tiles = readTileText(raw, active); if (tiles) return tiles; }
 
   // "All adjacent allies and enemies suffer 1 damage."
@@ -252,7 +271,7 @@ export function readSentence(raw: string, active: 'Round' | 'Persistent' | null)
   if (/^All attacks targeting you gain Disadvantage this round$/i.test(t) && active === 'Round') return [{ kind: 'rule', rule: { kind: 'disadvantage', count: null } }];
 
   // Bonuses for the next few abilities: "On your next four single-target ranged attack abilities, add +2 Attack to the attack."
-  if ((m = t.match(/^On your ne(?:xt?) (\w+) ((?:[\w-]+ )*?)(attacks?|moves?|heals?)(?: abilit(?:y|ies))?(?: targeting enemies (adjacent to none of (?:their|its) allies))?(?: while you have (\w+))?,? (?:add|gain) (.+?)(?: to the (?:attack|move|heal))?$/i))) {
+  if ((m = t.match(/^On your ne(?:xt?) (\w+) ((?:[\w-]+ )*?)(attacks?|moves?|heals?)(?: abilit(?:y|ies))?(?: targeting enemies (adjacent to none of (?:their|its) allies|adjacent to a wall))?(?: while you have (\w+))?,? (?:add|gain) (.+?)(?: to the (?:attack|move|heal))?$/i))) {
     const n = count(m[1]); const to = kindOf(m[3]);
     if (!Number.isNaN(n) && to && active) {
       const q = ` ${m[2].toLowerCase()} `;
@@ -261,7 +280,7 @@ export function readSentence(raw: string, active: 'Round' | 'Persistent' | null)
       if (add && known) {
         return [{ kind: 'rule', rule: {
           kind: 'bonus', to, count: n, add, ...(/single/.test(q) ? { single: true } : {}), ...(/ melee /.test(q) ? { melee: true } : {}), ...(/ ranged /.test(q) ? { ranged: true } : {}),
-          ...(m[4] ? { when: 'alone' as const } : {}), ...(m[5] ? { needs: m[5].toLowerCase() } : {}),
+          ...(m[4] ? { when: /wall/.test(m[4]) ? 'wallAdjacent' as const : 'alone' as const } : {}), ...(m[5] ? { needs: m[5].toLowerCase() } : {}),
         } }];
       }
     }

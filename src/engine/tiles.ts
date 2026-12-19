@@ -109,6 +109,17 @@ export function designateHexes(content: Content, s: PlayState, hero: string, a: 
   return live(s).filter(p => p.kind === DESTRUCTION && distance(me.hex, p.hex) <= a.range && sees(me.hex, p.hex)).map(p => ({ q: p.hex.q, r: p.hex.r }));
 }
 
+/** Whether a hex shares a border with a wall line (p. 12): a neighbouring hex off the map, in another room, or behind a closed door. */
+export function wallAdjacent(board: Board, hex: Hex): boolean {
+  const tiles = tileMap(board);
+  const here = tiles.get(hexKey(hex));
+  if (!here) return false;
+  return neighbors.some(n => {
+    const t = tiles.get(hexKey(add(hex, n)));
+    return !t || t.door === 'closed' || (t.room !== here.room && !t.door && !here.door);
+  });
+}
+
 /** The figures a blast reaches: next to the hex, or in it and next to it. Allies are the hero's side other than the hero (the same reading as "all adjacent allies"). */
 export function blastVictims(s: PlayState, hero: string, hexes: Hex[], who: 'allies' | 'enemies' | 'both', reach: 'adjacent' | 'within'): string[] {
   const me = s.figures.find(f => f.id === hero);

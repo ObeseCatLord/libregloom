@@ -62,7 +62,7 @@ export function seatOf(s: Board, f: Figure | undefined): number | undefined {
 export type Reach = { path: Hex[]; cost: number; notes: string[] };
 
 /** Destinations for a move of `budget` points, by movement type. */
-export function reachable(s: Board, id: string, budget: number, mode: 'move' | 'jump' | 'fly', jumpCountsDifficult = false): Map<string, Reach> {
+export function reachable(s: Board, id: string, budget: number, mode: 'move' | 'jump' | 'fly', jumpCountsDifficult = false, ignoreDifficult = false): Map<string, Reach> {
   const mover = figure(s, id);
   const result = new Map<string, Reach>();
   if (!mover) return result;
@@ -83,12 +83,12 @@ export function reachable(s: Board, id: string, budget: number, mode: 'move' | '
         if (!tile || !revealed(s, tile)) continue;
         const other = at(s, to);
         if (!ignoring && (tile.terrain === 'obstacle' || (other && enemies(other, mover)))) continue;
-        const cost = here.cost + (!ignoring && tile.terrain === 'difficult' ? 2 : 1);
+        const cost = here.cost + (!ignoring && !ignoreDifficult && tile.terrain === 'difficult' ? 2 : 1);
         if (cost > budget || (best.get(key)?.cost ?? Infinity) <= cost) continue;
         const notes = [...here.notes];
         if (!ignoring && tile.terrain === 'trap') notes.push(`springs the trap at (${to.q}, ${to.r})`);
         if (!ignoring && tile.terrain === 'hazardous') notes.push(`crosses hazardous terrain at (${to.q}, ${to.r})`);
-        if (!ignoring && tile.terrain === 'difficult') notes.push('difficult terrain costs 2');
+        if (!ignoring && !ignoreDifficult && tile.terrain === 'difficult') notes.push('difficult terrain costs 2');
         if (tile.door === 'closed') notes.push('opens a door');
         best.set(key, { path: [...here.path, to], cost, notes });
         next.push(to);

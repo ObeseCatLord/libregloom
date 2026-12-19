@@ -96,6 +96,8 @@ export function describeRule(rule: TextRule): string {
     case 'negate': return `negates the next ${rule.count ?? ''} source${rule.count === 1 ? '' : 's'} of ${rule.min > 1 ? `${rule.min} or more ` : ''}damage`.replace('  ', ' ');
     case 'defend': return `gives Shield ${rule.shield}${rule.retaliate ? `, Retaliate ${rule.retaliate}` : ''} against the next ${rule.count} attacks`;
     case 'disadvantage': return 'gives attacks against you disadvantage this round';
+    case 'retaliateXp': return 'gives experience the next time the character retaliates';
+    case 'favorite': return `keeps a token on the card: +${rule.attack} Attack to a ranged attack that moves it to the target`;
     case 'bonus': {
       const a = rule.add;
       const what = [a.attack ? `+${a.attack} attack` : '', a.move ? `+${a.move} move` : '', a.range ? `+${a.range} range` : '', a.target ? `+${a.target} target` : '', a.pierce ? `pierce ${a.pierce}` : '', a.heal ? `+${a.heal} heal` : '',

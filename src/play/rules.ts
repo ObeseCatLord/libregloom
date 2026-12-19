@@ -15,7 +15,7 @@ import { heldRules, covers, applyBonus, applyDouble, guards, describeRule, ruleK
 import { areaLegal, areaTargets, bonusText, choiceFor, commandSub, commandTargets, isAuto, isPositive, payable, placeArea, stepLines, summonDef, type Choice, type HeroTurn } from '../engine/hero-turn';
 import { boardOf } from '../engine/geometry';
 import type { BlastAct, TileAct } from '../engine/text-rules';
-import { blastVictims, createHexes, DESTROYERS, DESTRUCTION, obstacleAt, propHere, tokenAt, trapAt } from '../engine/tiles';
+import { blastVictims, createHexes, wallAdjacent, DESTROYERS, DESTRUCTION, obstacleAt, propHere, tokenAt, trapAt } from '../engine/tiles';
 import { chosenOption, narrow, pendingOf, remaining, type Direct, type Extra, type MonsterMode, type MonsterStep, type MonsterTurn } from './monster-state';
 
 export const conditionNames = ['poison', 'wound', 'immobilize', 'disarm', 'stun', 'muddle', 'invisible', 'strengthen',
@@ -92,6 +92,8 @@ export interface Hero {
   ruleUses?: Record<string, number>;
   /** Gated bonuses (`card:index`) the card's own action has unlocked this round. */
   unlocked?: string[];
+  /** A character token kept on a card (Hatchet's Favorite): on the card, on a figure, or on the hex where that figure died. */
+  favorite?: { card: number; at: 'card' } | { card: number; at: 'figure'; id: string } | { card: number; at: 'hex'; hex: Hex };
 }
 /** A Frosthaven loot card: type and amount for 4 / 3 / 2 characters. */
 export interface LootCard { type: string; values: [number, number, number] }
@@ -149,7 +151,7 @@ export interface Command { id: string; revision: number; seat: number; action: A
 export type HeroStep =
   | { kind: 'pay'; option: number; element?: Element }
   | { kind: 'move'; hex: Hex; /** Choose not to spring the traps the move crosses (only where the card allows). */ spare?: boolean }
-  | { kind: 'attack'; targets?: string[]; anchor?: Hex; orient?: number }
+  | { kind: 'attack'; targets?: string[]; anchor?: Hex; orient?: number; /** Move the character's token from its card to the target for the card's extra attack (ranged attacks on one target). */ favorite?: boolean }
   | { kind: 'targets'; targets: string[] }
   | { kind: 'force'; hex: Hex }
   | { kind: 'summon'; hex: Hex }
@@ -662,6 +664,21 @@ export function createRules(content: Content) {
     return text;
   }
 
+  /** The character's token as it stands: gone with its card, on the hex where its figure died. */
+  function normFavorite(s: PlayState, h: Hero): Hero['favorite'] {
+    const fv = h.favorite;
+    if (!fv) return undefined;
+    if (!(h.active.includes(fv.card) || h.used.some(u => u.card === fv.card))) { delete h.favorite; return undefined; }
+    if (fv.at === 'figure') {
+      const f = fig(s, fv.id);
+      if (!f) h.favorite = { card: fv.card, at: 'card' };
+      else if (!f.alive) h.favorite = { card: fv.card, at: 'hex', hex: { q: f.hex.q, r: f.hex.r } };
+    }
+    return h.favorite;
+  }
+  /** What a held Favorite rule adds to a ranged attack that moves the token. */
+  const favoriteBonus = (h: Hero, ht?: HeroTurn): number => heldRules(content, h, ht ? { card: ht.card, half: ht.half } : null).map(x => x.rule).find((r): r is Extract<Held['rule'], { kind: 'favorite' }> => r.kind === 'favorite')?.attack ?? 0;
+
   function lootHex(s: PlayState, f: Figure) {
     let text = '';
     for (const p of s.props) if (!p.gone && hexKey(p.hex) === hexKey(f.hex)) text += lootProp(s, f, p);
@@ -671,6 +688,9 @@ export function createRules(content: Content) {
   function lootProp(s: PlayState, f: Figure, p: Prop) {
     const h = heroOf(s, f.id);
     let text = '';
+    // Looting the hex where a character's token lies (Hatchet's Favorite) returns it to its card.
+    const fv = h ? normFavorite(s, h) : undefined;
+    if (h && fv?.at === 'hex' && hexKey(fv.hex) === hexKey(p.hex) && (p.kind === 'loot' || p.kind === 'chest')) { h.favorite = { card: fv.card, at: 'card' }; text += ` ${f.name}'s token returns to its card.`; }
     {
       if (p.kind === 'loot' && s.lootDeck) {
         p.gone = true;
@@ -1621,7 +1641,9 @@ export function createRules(content: Content) {
         const obstacles = new Set(s.props.filter(p => !p.gone && p.kind === 'obstacle').flatMap(p => (p.hexes?.length ? p.hexes : [p.hex]).map(hexKey)));
         return around.filter(h => obstacles.has(hexKey(h)) || s.figures.some(f => f.alive && f.kind === 'objective' && hexKey(f.hex) === hexKey(h))).length;
       }
-      case 'negativeCondition': return t.conditions.filter(c => negative.includes(c)).length;
+      case 'negativeCondition': { const n = t.conditions.filter(c => negative.includes(c)).length; return e.each ? n : n > 0 ? 1 : 0; }
+      case 'objective': return t.kind === 'objective' ? 1 : 0;
+      case 'wallAdjacent': return wallAdjacent(boardOf(content, s), t.hex) ? 1 : 0;
       default: void me; return 0;
     }
   }
@@ -1722,6 +1744,7 @@ export function createRules(content: Content) {
     let text = '';
     if (a.kind === 'damage') return heroDamage(s, ht, a);
     if (a.kind === 'blast') return heroBlast(s, ht, a);
+    if (a.kind === 'rule' && a.rule.kind === 'favorite' && typeof ht.card === 'number' && h.id === ht.hero) h.favorite = { card: ht.card, at: 'card' };
     if (a.kind === 'rule') return ` ${content.cards.get(ht.card as number)?.name ?? 'The card'} ${describeRule(a.rule)}.`;
     for (const id of ids) {
       const t = fig(s, id);
@@ -1983,6 +2006,15 @@ export function createRules(content: Content) {
         const spotRules = ownHero && ownHero.id === ht!.hero ? heldRules(content, ownHero, { card: ht!.card, half: ht!.half }).filter(x => x.rule.kind === 'bonus' && x.rule.when && covers(x.rule, fa, me.conditions)) : [];
         const spotUsed: Held[] = [];
         const standing: { id: string; hex: Hex }[] = [];
+        // The Favorite token: thrown with a ranged attack on one target, or already on a target the card's sentence asks about.
+        const mine = ownHero && ownHero.id === ht!.hero ? ownHero : undefined;
+        const token = mine ? normFavorite(s, mine) : undefined;
+        if (step.favorite) {
+          need(mine && token?.at === 'card' && favoriteBonus(mine, ht!) > 0, 'The token is not on its card.');
+          need(!fa.melee && fa.range >= 2 && !c.area && targets.length === 1, 'The token goes with a ranged attack on one target.');
+        }
+        const throwIt = Boolean(step.favorite);
+        const thrownBonus = throwIt ? favoriteBonus(mine!, ht!) : 0;
         for (const id of targets) {
           if (cur.result || !fig(cur, ht!.hero)?.alive) break;
           if (!fig(cur, id)?.alive) continue;
@@ -1991,11 +2023,13 @@ export function createRules(content: Content) {
           let value = af.value; let pierce = af.pierce; const conds: string[] = [...af.conditions]; let hit = 0; let xpGain = 0;
           for (const e of af.extras ?? []) { const n = extraCount(cur, fig(cur, ht!.hero)!, fig(cur, id)!, e, here); if (n) { value += e.attack * n; xpGain += e.xp * n; conds.push(...e.conditions); hit++; } }
           standing.push({ id, hex: { ...fig(cur, id)!.hex } });
+          value += thrownBonus;
+          if (typeof af.map?.favorite === 'object' && token?.at === 'figure' && token.id === id) { value += af.map.favorite.attack; xpGain += af.map.favorite.xp; }
           const bothHere = Boolean(af.bothAdvantage) && hit > 0 && hit === (af.extras ?? []).length;
           if (bothHere) xpGain += 1;
           for (const x of spotRules) {
             const r = x.rule as Extract<Held['rule'], { kind: 'bonus' }>;
-            if (!here[r.when!]) continue;
+            if (!(r.when === 'wallAdjacent' ? wallAdjacent(boardOf(content, cur), fig(cur, id)!.hex) : here[r.when!])) continue;
             value += r.add.attack; pierce += r.add.pierce; conds.push(...r.add.conditions);
             if (r.add.double) value *= 2;
             if (x.left !== null && !spotUsed.includes(x)) spotUsed.push(x);
@@ -2018,6 +2052,17 @@ export function createRules(content: Content) {
         const lt = live(cur)!;
         if (spotUsed.length) (lt.pending ??= {})[idx] = [...(lt.pending?.[idx] ?? []), ...spotUsed.map(x => ({ card: x.card, half: x.half, index: x.index }))];
         if (af.xpEach) text += ` +${af.xpEach} XP for each target.`;
+        const keeper = ownerOf(cur, ht!.hero);
+        if (keeper && keeper.id === ht!.hero && token) {
+          if (throwIt) {
+            const tid = targets[0];
+            keeper.favorite = fig(cur, tid)?.alive ? { card: token.card, at: 'figure', id: tid } : { card: token.card, at: 'hex', hex: standing[0]?.hex ?? fig(cur, tid)!.hex };
+            text += ` ${owner.member.name}'s token goes to ${label(cur, tid)}${fig(cur, tid)?.alive ? '' : ' and lies where it fell'}.`;
+          } else if (af.map?.favorite === 'return' && token.at === 'figure' && targets.includes(token.id)) {
+            keeper.favorite = { card: token.card, at: 'card' };
+            text += ` ${owner.member.name}'s token returns to its card.`;
+          }
+        }
         if (af.map?.obstacleAt) {
           // Where the targets stood: for each that fell, or for every target once it has been pushed off (placed when the push is done).
           const fell = standing.filter(x => !fig(cur, x.id)?.alive);
@@ -2394,6 +2439,11 @@ export function createRules(content: Content) {
         if (modern && a!.alive && effects.some(x => x.bless)) text += addModifierCard(s, a!, 'bless');
         const retaliate = (st?.retaliate ?? 0) + t!.retaliate + bonus.retaliate;
         if (retaliate && a!.alive && t!.alive && distance(a!.hex, t!.hex) <= (st?.retaliateRange ?? 1)) text += damage(s, a!, retaliate, 'retaliate');
+        if (targetHero && retaliate && a!.alive && t!.alive && distance(a!.hex, t!.hex) <= (st?.retaliateRange ?? 1)) {
+          // "Gain Experience the next time you retaliate this round."
+          const xpRule = guards(heldRules(content, targetHero), 'retaliateXp')[0];
+          if (xpRule) { targetHero.xp += 1; text += ` ${targetHero.member.name} gains 1 XP for retaliating.${spendHeld(s, targetHero, [xpRule])}`; }
+        }
         if (targetHero && defends.length) text += spendHeld(s, targetHero, defends);
         s.lastDraw = { attacker: a!.id, target: t!.id, cards, chosen, value: action.value, result: value, damage: dealt, text };
         s.event = text + checkResult(s);

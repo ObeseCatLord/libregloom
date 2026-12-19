@@ -14,6 +14,8 @@ import { add, boardOf, distance, enemies, figure, forced, neighbors, reachable, 
 import type { AreaPattern } from './fixture';
 import { Grid } from './ai-grid';
 import { createHexes, designateHexes, destroyHexes } from './tiles';
+import { heldRules } from './bonus';
+import type { TextRule } from './text-rules';
 import { Sight } from './ai-sight';
 import { monsterRules, sceneFromBoard, symmetry } from './monster-ai';
 import type { AiRuleSetId } from './fixture';
@@ -75,7 +77,7 @@ export type AreaChoice = {
 };
 export type Choice =
   | { kind: 'move'; mode: 'walk' | 'jump' | 'fly' | 'teleport'; value: number; hexes: MoveOpt[] }
-  | { kind: 'attack'; value: number; range: number; count: number | 'all'; targets: string[]; every: boolean; area?: AreaChoice; disadvantage: boolean; note?: string }
+  | { kind: 'attack'; value: number; range: number; count: number | 'all'; targets: string[]; every: boolean; area?: AreaChoice; disadvantage: boolean; note?: string; /** The attack the character's token adds when moved to the target (a ranged attack on one target). */ favorite?: number }
   | { kind: 'targets'; what: 'heal' | 'defence' | 'condition' | 'force' | 'command'; count: number | 'all'; targets: string[]; /** For a command: why nobody is on offer. */ note?: string }
   | { kind: 'force'; target: string; how: 'push' | 'pull'; amount: number; hexes: { hex: Hex; path: Hex[]; notes: string[] }[] }
   | { kind: 'summon'; hexes: Hex[] }
@@ -167,7 +169,7 @@ export function trailTargets(board: Board, me: string, trail: Hex[]): string[] {
   return board.figures.filter(f => enemies(f, m) && hexes.some(h => distance(h, f.hex) === 1)).map(f => f.id);
 }
 
-export function moveHexes(board: Board, me: string, value: number, mode: 'walk' | 'jump' | 'fly' | 'teleport', jumpCountsDifficult = false): MoveOpt[] {
+export function moveHexes(board: Board, me: string, value: number, mode: 'walk' | 'jump' | 'fly' | 'teleport', jumpCountsDifficult = false, ignoreDifficult = false): MoveOpt[] {
   const m = figure(board, me);
   if (!m || value <= 0) return [];
   if (mode === 'teleport') {
@@ -176,7 +178,7 @@ export function moveHexes(board: Board, me: string, value: number, mode: 'walk' 
       && !board.figures.some(f => hexKey(f.hex) === hexKey(t)))
       .map(t => ({ hex: { q: t.q, r: t.r }, path: [m.hex, { q: t.q, r: t.r }], cost: distance(m.hex, t), notes: t.terrain === 'trap' ? ['springs the trap here'] : [] }));
   }
-  const reach: Map<string, Reach> = reachable(board, me, value, mode === 'walk' ? 'move' : mode, jumpCountsDifficult);
+  const reach: Map<string, Reach> = reachable(board, me, value, mode === 'walk' ? 'move' : mode, jumpCountsDifficult, ignoreDifficult);
   return [...reach.values()].map(r => ({ hex: r.path.at(-1)!, path: r.path, cost: r.cost, notes: r.notes }));
 }
 
@@ -193,7 +195,7 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
   switch (a.kind) {
     case 'move': {
       const value = ht.left ?? a.value;
-      const hexes = moveHexes(board, ht.hero, value, a.mode, monsterRules[aiRulesFor(content)].jumpCountsDifficult);
+      const hexes = moveHexes(board, ht.hero, value, a.mode, monsterRules[aiRulesFor(content)].jumpCountsDifficult, Boolean(a.ignoreDifficult));
       const boss = ht.by ? figure(board, ht.by.commander) : undefined;
       return { kind: 'move', mode: a.mode, value, hexes: a.endNear && boss ? hexes.filter(x => distance(x.hex, boss.hex) === 1) : hexes };
     }
@@ -212,7 +214,9 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
       }
       const reachable = disarmed ? [] : inReach(board, sight, ht.hero, a.melee ? 1 : Math.max(1, a.range), 'enemy', a.melee);
       const targets = a.onlyLast ? reachable.filter(id => (ht.by?.last ?? ht.last ?? []).includes(id)) : reachable;
-      return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets, every: a.targets === 'all', disadvantage, note };
+      const keeper = s.heroes.find(x => x.id === ht.hero);
+      const favorite = keeper && keeper.favorite?.at === 'card' && ranged(a) && !a.area ? heldRules(content, keeper, { card: ht.card, half: ht.half }).map(x => x.rule).find((r): r is Extract<TextRule, { kind: 'favorite' }> => r.kind === 'favorite')?.attack : undefined;
+      return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets, every: a.targets === 'all', disadvantage, note, ...(favorite ? { favorite } : {}) };
     }
     case 'force': return { kind: 'targets', what: 'force', count: a.targets, targets: inReach(board, los(), ht.hero, Math.max(1, a.range), 'enemy') };
     case 'heal': case 'defence': case 'condition': {

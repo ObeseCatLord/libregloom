@@ -13,7 +13,7 @@ import { parseArea } from './area';
 import { readSentence, type AttackMap, type BlastAct, type TargetExtra, type TextRule, type TileAct } from './text-rules';
 
 export type HeroAct =
-  | { kind: 'move'; value: number; mode: 'walk' | 'jump' | 'fly' | 'teleport'; /** "Move +X" granted to a summon: added to its own move. */ plus?: boolean; /** The movement must end next to the character who commands it. */ endNear?: boolean; /** The character may choose not to spring the traps the move crosses. */ spare?: boolean }
+  | { kind: 'move'; value: number; mode: 'walk' | 'jump' | 'fly' | 'teleport'; /** "Move +X" granted to a summon: added to its own move. */ plus?: boolean; /** The movement must end next to the character who commands it. */ endNear?: boolean; /** The character may choose not to spring the traps the move crosses. */ spare?: boolean; /** Difficult terrain costs nothing extra. */ ignoreDifficult?: boolean }
   | {
     kind: 'attack'; value: number; range: number; targets: number | 'all'; pierce: number; conditions: string[]; curse: boolean;
     push: number; pull: number; area?: AreaPattern;
@@ -376,7 +376,7 @@ function readGhsAction(a: GAction, out: HeroAct[], moved: { ref: HeroAct | null 
     case 'attack': {
       if (v === undefined || a.valueType) { manual('attack', a.text); return; }
       const reach = ghsReach(a);
-      const others = subs.filter(s => !['range', 'target', 'pierce', 'condition', 'push', 'pull', 'area', 'specialTarget', 'element', 'card', 'concatenationSpacer'].includes(s.type));
+      const others = subs.filter(s => !['range', 'target', 'pierce', 'condition', 'push', 'pull', 'area', 'specialTarget', 'element', 'card', 'concatenationSpacer', 'custom'].includes(s.type));
       if (!reach || reach.self || reach.ally || others.length) { manual(`attack (${others[0]?.type ?? 'a target rule'})`, a.text); return; }
       const area = subs.find(s => s.type === 'area');
       const parsed = area ? parseArea(area.value, true) : null;
@@ -393,17 +393,22 @@ function readGhsAction(a: GAction, out: HeroAct[], moved: { ref: HeroAct | null 
       };
       if (sp.includes('enemiesMovedThrough')) act.targets = 'all';
       out.push(act);
+      const at = out.length - 1;
+      // Sentences printed under the attack are read as its own (src/engine/text-rules.ts): extras, map effects, or left for the table.
+      for (const c of subs.filter(x => x.type === 'custom')) out.push({ kind: 'manual', what: 'text', text: c.text ?? 'see the card' });
       // Consumes nested in the attack improve it.
-      subs.filter(s => s.type === 'element' && s.valueType === 'minus').forEach(s => ghsConsume(s, ctx, out.length - 1, out));
+      subs.filter(s => s.type === 'element' && s.valueType === 'minus').forEach(s => ghsConsume(s, ctx, at, out));
       return;
     }
     case 'move': case 'jump': case 'teleport': case 'fly': {
       if (v === undefined || a.valueType) { manual(a.type, a.text); return; }
       const jump = a.type === 'jump' || subs.some(s => s.type === 'jump');
       const act: HeroAct = { kind: 'move', value: v, mode: a.type === 'teleport' ? 'teleport' : a.type === 'fly' || subs.some(s => s.type === 'fly') ? 'fly' : jump ? 'jump' : 'walk' };
-      const odd = subs.filter(s => !['jump', 'fly', 'element', 'card', 'concatenationSpacer'].includes(s.type));
+      const odd = subs.filter(s => !['jump', 'fly', 'element', 'card', 'concatenationSpacer', 'custom'].includes(s.type));
       if (odd.length) { manual(`move (${odd[0].type})`, a.text); return; }
       out.push(act); moved.ref = act;
+      // Sentences printed under the move are read as its own (difficult terrain, loot on the way) or left for the table.
+      for (const c of subs.filter(x => x.type === 'custom')) out.push({ kind: 'manual', what: 'text', text: c.text ?? 'see the card' });
       subs.filter(s => s.type === 'element' && s.valueType === 'minus').forEach(s => ghsConsume(s, ctx, out.length - 1, out));
       return;
     }
@@ -644,7 +649,7 @@ export function refine(acts: HeroAct[], active: HalfRead['active']): HeroAct[] {
       else if (x.kind === 'rule') out.push({ kind: 'rule', rule: x.rule, text: a.text });
       else if (x.kind === 'tile' || x.kind === 'blast') out.push(x.act);
       else if (x.kind === 'lootEntered') out.push({ kind: 'loot', range: 0, entered: true });
-      else if (x.kind === 'moveFlag') { const mv = [...out].reverse().find((y): y is Extract<HeroAct, { kind: 'move' }> => y.kind === 'move') ?? acts.slice(0, i).reverse().find((y): y is Extract<HeroAct, { kind: 'move' }> => y.kind === 'move'); if (mv) mv.spare = true; else out.push(a); }
+      else if (x.kind === 'moveFlag') { const mv = [...out].reverse().find((y): y is Extract<HeroAct, { kind: 'move' }> => y.kind === 'move') ?? acts.slice(0, i).reverse().find((y): y is Extract<HeroAct, { kind: 'move' }> => y.kind === 'move'); if (mv) { if (x.spare) mv.spare = true; if (x.ignoreDifficult) mv.ignoreDifficult = true; } else out.push(a); }
       else if (x.kind === 'attackMap') atk!.map = { ...(atk!.map ?? {}), ...x.map };
       else if (x.kind === 'xpEach') atk!.xpEach += 1;
       else if (x.kind === 'extras') { atk!.extras = [...(atk!.extras ?? []), ...x.extras]; if (x.bothAdvantage) atk!.bothAdvantage = true; }
