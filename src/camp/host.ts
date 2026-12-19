@@ -40,7 +40,7 @@ export interface CampDeps {
 export interface CampNet { startTable(table: Table): void; endTable(): void; note(text: string): void; refresh(): void }
 
 /** Campaign actions a seat may send through the camp, and what each needs. */
-const EDITS = new Set(['set-hand', 'tick-perk', 'untick-perk', 'equip', 'recruit']);
+const EDITS = new Set(['set-hand', 'tick-perk', 'untick-perk', 'equip', 'recruit', 'buy', 'sell']);
 
 export function openCamp(deps: CampDeps) {
   const { room, rules } = deps;
@@ -99,6 +99,8 @@ export function openCamp(deps: CampDeps) {
       const problems = equipProblems(next, m.level);
       if (item && problems.length) throw Error(problems[0]);
     }
+    // The shop's prices are the rules' own: a seat never names one.
+    if (action.type === 'buy' || action.type === 'sell') { stepCampaign(seat, { type: action.type, member: action.member, item: action.item }); return; }
     stepCampaign(seat, action);
   }
 

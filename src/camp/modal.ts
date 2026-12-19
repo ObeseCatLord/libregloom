@@ -21,6 +21,8 @@ export interface ModalOptions {
   /** Why nobody here can change it, when that is so. */
   note: string | null;
   close(): void;
+  /** Opens the shop for this character, when the camp has one. */
+  shop?: () => void;
 }
 
 type Drag =
@@ -288,7 +290,7 @@ export function createCharacterModal(io: ModalIO, repaint: () => void) {
     if (o.edit) zone(inv, d2 => (d2.kind === 'item' ? (d2.from === 'slot' ? null : undefined) : undefined), d2 => { if (d2.kind === 'item') equip(d2.id, false); });
     return h('section', { class: 'cm-col things' },
       paper,
-      h('div', { class: 'deck-head' }, h('h3', {}, 'Items'), h('span', { class: 'muted' }, `${m.items.length} owned · ${m.items.filter(i => i.equipped).length} worn · ${m.smallSlots} small slot${m.smallSlots === 1 ? '' : 's'}`)),
+      h('div', { class: 'deck-head' }, h('h3', {}, 'Items'), o.shop ? btn('Shop', o.shop, 'btn tiny', { 'data-testid': 'modal-shop' }) : null, h('span', { class: 'muted' }, `${m.items.length} owned · ${m.items.filter(i => i.equipped).length} worn · ${m.smallSlots} small slot${m.smallSlots === 1 ? '' : 's'}`)),
       m.itemProblems.length ? h('p', { class: 'cm-note warn' }, m.itemProblems.join(' ')) : null,
       inv);
   }

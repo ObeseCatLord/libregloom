@@ -99,9 +99,9 @@ character they control. Journals from before this replay unchanged.
 `camp.html` (the "Camp" link on the front page) pitches a camp: your name, the game, and optionally the bundled demo party (invented characters, no import needed). The camp is the home of a session. The host opens it, each guest gives a name and lands in it, and everyone sees the whole party, benched and retired characters included.
 
 - Drag a character card onto a player's area (or use the card's menu) to say who plays it. A player can hold several; guests take unclaimed characters, the host can move anything.
-- Each card carries a small still of the class's figure (one shared renderer; `src/camp/figure.ts` takes a recipe per class, so better models swap in with `registerClassModel`).
+- Each card carries a small still of the class's figure (one shared renderer; `src/camp/figure.ts` takes a recipe per class, so better models swap in with `registerClassModel`, and a client that has the owner's model pack stands each class it covers as that model).
 - Click a card to open it full size, in a fixed frame so nothing moves when you change something. The owner or host edits:
-  - **Items** as an inventory: a paper doll (head, body, legs, two hands, small slots by level) around a turntable figure you can drag to turn, and the inventory under it. Drag an item into a slot and out again; a wrong or full slot says why. Click or Enter does the same.
+  - **Items** as an inventory: a paper doll (head, body, legs, two hands, small slots by level) around a turntable figure you can drag to turn, and the inventory under it. Drag an item into a slot and out again; a wrong or full slot says why. Click or Enter does the same. The **Shop** button opens the camp's shop for this character (GH2E campaigns; see `docs/gh2e-start.md`).
   - **Perks** as a shelf: each checkmark box is a small tile showing the cards it takes out of the deck and puts in. Drag one onto the shelf to tick it, off to take it back.
   - The **modifier deck** as a pip per card, ordered null, -2, -1, +0, +1, +2, x2, then elements, conditions and rolling cards. What the last change added or removed glows for a moment.
   - The **hand** and the cards you own, drawn like the table's cards: drag cards into the hand and back, rearrange the hand (arrow keys too), within the hand size. Save hand writes it.

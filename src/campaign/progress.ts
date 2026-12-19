@@ -626,5 +626,7 @@ export function inSupply(state: CampaignState, rules: CampaignRules, itemId: str
   if (!item) return false;
   if (rules.ruleset !== 'gh2e') return true;
   if ((state.unlockedItems ?? []).includes(itemId)) return true;
-  return item.prosperity > 0 && item.prosperity <= prosperityLevelOf(state, rules.ruleset);
+  // The prosperity supply is items 001 to 068 (GH2E rulebook p. 52, "Item Supplies"); the import flags a few others (a character's own item) as open at level 1.
+  const number = Number(/(\d+)$/.exec(itemId)?.[1] ?? 0);
+  return item.prosperity > 0 && item.prosperity <= prosperityLevelOf(state, rules.ruleset) && number >= 1 && number <= 68;
 }

@@ -2,9 +2,10 @@
 // the host's import, plus the session. The host builds it and sends it over the wire, so a guest needs no import of
 // its own to look at a character. No DOM.
 import type { CampaignRules } from '../campaign/data';
-import { cardLevel, equipProblems, maxHp, nextLevelXp, smallItemSlots } from '../campaign/rules';
+import { cardLevel, equipProblems, maxHp, nextLevelXp, sellPrice, smallItemSlots } from '../campaign/rules';
 import type { CampaignState, Member } from '../campaign/state';
 import { cardFace, type CardFace } from '../play/text';
+import { shopView, type ShopView } from './shop';
 import type { CampSession } from './state';
 
 export interface CardLine { id: number; name: string; level: number | string; initiative: number; top: string[]; bottom: string[]; inHand: boolean;
@@ -12,7 +13,8 @@ export interface CardLine { id: number; name: string; level: number | string; in
   face: CardFace }
 /** `add` and `remove` are the modifier labels the perk puts in and takes out of the deck, one per card. */
 export interface PerkLine { id: string; text: string; available: number; ticked: number; add: string[]; remove: string[] }
-export interface ItemLine { id: string; name: string; slot: string; rows: string[]; equipped: boolean; known: boolean; count: number }
+/** `sell` is what the shop pays for it: half the printed cost, rounded down. */
+export interface ItemLine { id: string; name: string; slot: string; rows: string[]; equipped: boolean; known: boolean; count: number; cost: number; sell: number }
 export interface MemberView {
   id: string; name: string; classId: string; className: string; level: number; xp: number; nextXp: number | null; gold: number; maxHp: number;
   retired: boolean; checks: number; perkPoints: number; handSize: number; handCount: number;
@@ -35,6 +37,8 @@ export interface CampView {
   scenarios: ScenarioLine[];
   /** What this import cannot give the camp, said plainly. */
   limits: string[];
+  /** The shop's stock at the campaign's prosperity, or null where the box has no shop yet. */
+  shop: ShopView | null;
   /** The host's address for the next scenario list: a hook for a flowchart later. */
   flowchart: boolean;
 }
@@ -51,7 +55,7 @@ export function memberView(m: Member, rules: CampaignRules): MemberView {
   for (const id of m.items) owned.set(id, (owned.get(id) ?? 0) + 1);
   const items: ItemLine[] = [...owned.keys()].map(id => {
     const it = rules.items.get(id);
-    return { id, name: it?.name ?? id, slot: it?.slot ?? '?', rows: (it?.rows ?? []).map(plain), equipped: m.equipped.includes(id), known: Boolean(it), count: owned.get(id) ?? 1 };
+    return { id, name: it?.name ?? id, slot: it?.slot ?? '?', rows: (it?.rows ?? []).map(plain), equipped: m.equipped.includes(id), known: Boolean(it), count: owned.get(id) ?? 1, cost: it?.cost ?? 0, sell: it ? sellPrice(it) : 0 };
   });
   const equipped = m.equipped.map(id => rules.items.get(id)).filter((i): i is NonNullable<typeof i> => !!i);
   const problems = [...deck.problems];
@@ -89,6 +93,7 @@ export function campView(state: CampaignState, rules: CampaignRules, session: Ca
     classes: [...rules.classes.values()].filter(c => !state.unlockedClasses || !c.locked || state.unlockedClasses.includes(c.id)).map(c => ({ id: c.id, name: c.name, handSize: c.handSize })),
     scenarios: scenarioLines(state, rules),
     limits: extra.limits ?? [],
+    shop: shopView(state, rules),
     flowchart: false,
   };
 }
