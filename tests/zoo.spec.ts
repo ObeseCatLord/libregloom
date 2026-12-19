@@ -41,7 +41,7 @@ test('a GM edit survives reload, appears in the log and can be rolled back', asy
   await page.getByRole('button', { name: 'Set Gravel Monk HP' }).click();
   await page.getByRole('button', { name: 'stun on Gravel Monk' }).click();
   await page.getByRole('button', { name: 'Commit changes' }).click();
-  await expect(page.locator('#game-log')).toContainText(/GM commit, 2 changes/);
+  await expect(page.locator('#game-log')).toContainText(/GM commit, 1 change.*HP 11 → 4; gains stun/s);
   await page.reload();
   await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready');
   await expect(page.locator('#game-log li')).toHaveCount(2);
@@ -59,7 +59,7 @@ test('previews confirm through the journal: push into trap, save as a fixture', 
   const option = preview.locator('button', { hasText: 'trap' }).first();
   await option.click();
   await page.getByRole('button', { name: 'Commit changes' }).click();
-  await expect(page.locator('#game-log')).toContainText(/GM commit, 1 change/);
+  await expect(page.locator('#game-log')).toContainText(/GM commit, 2 changes.*HP 5 → 2/s);
   const hound = (await viewOf(page))!.figures.find(f => f.id === 'hound-1')!;
   expect(hound.hp).toBe(2);
   await page.getByText('Save as fixture').click();
