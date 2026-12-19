@@ -15,7 +15,7 @@ import { loadParty } from '../campaign/api';
 import { savePlayResult, successXp } from '../campaign/handoff';
 import { EDITIONS, currentEdition, editionName, importBase, importCommand } from '../edition';
 import type { ImportedCard, ImportedClass } from '../import/digital';
-import { ELEMENT_SVG, heroCrestSvg } from '../ui/crests';
+import { heroCrestSvg } from '../ui/crests';
 import { formatAbilityRow } from '../ui-tokens';
 import { findFixture, fixtureName, saveFixture, savedFixtures, zooDeck } from '../debug/zoo';
 import { fixtureContent, fixtureJournal, toFixture } from '../engine/table';
@@ -28,6 +28,9 @@ import { $, button, h, nodes, svgBox, type Child } from './dom';
 import { paintDecision, type Decision, type DecisionButton } from './decision';
 import { batchChanges, batchGhosts, undoTarget } from './gm-batch';
 import { cardEl, linkHalves, monsterCardEl } from './card-view';
+import { itemColumn, peekable, pilesEl, selectParts, type HandCtx } from './hand';
+import type { Pick as CardPick } from './hand-pick';
+import { readRows } from '../ui/card-text';
 import { glossOf } from '../ui/glossary';
 import { iconHtml } from '../ui/icons';
 import { installTooltips } from '../ui/tooltip';
@@ -94,8 +97,14 @@ const ui = {
   picks: {} as Record<string, { picked: number[]; lead: number | null }>, focus: undefined as string | undefined,
   actor: undefined as string | undefined, inspect: undefined as string | undefined, prop: undefined as string | undefined,
   zones: {} as Record<string, Zone>, attack: { value: '', pierce: '0', mode: '', conditions: new Set<Condition>(), curse: false }, attackFor: '',
-  /** Spend elements a played half can consume (off: keep them for later). */
-  consume: true,
+  /** Cards drag between the hand and the piles outside GM mode (the player ruled a card moves: lose one to negate damage, recover one). */
+  pileEdit: false,
+  /** A rest waiting on a confirm: the long rest declared here, and the short rests whose lost card was accepted (by character and round). */
+  restConfirm: {} as Record<string, 'long'>, restAccepted: new Set<string>(),
+  /** The discard to lose on a long rest (by character), picked in the pile or the list. */
+  restLose: {} as Record<string, number>,
+  /** A half waiting on the answer to "consume?" (a table that resolves halves by hand), and the halves the player declined to consume for (hero, round and source). */
+  pendingUse: null as { hero: string; card: number; half: 'top' | 'bottom'; elements: string[]; text: string } | null, payAsked: new Set<string>(),
   /** The character's card action in progress: the figures picked as targets, the hex picked for a move, the area placed. */
   heroPick: [] as string[], heroHex: null as Hex | null, area: null as { anchor: Hex; orient: number } | null, heroKey: '', skipReason: '',
   /** The figure the camera was last kept clear of the panels for. */
@@ -863,7 +872,7 @@ function showElements(v: PlayView) {
       aria: { label: `${e}: ${state}. Click to ${level ? 'consume' : 'infuse'}.` },
       onclick: () => submit({ type: 'element', element: e, level: level ? 0 : 2 }),
     },
-      svgBox(ELEMENT_SVG[e] ?? '', 'el-orb'),
+      svgBox(iconHtml(e) ?? '', 'el-orb'),
       h('span', { className: 'el-state-label', textContent: state }),
     );
     return btn;
@@ -1001,18 +1010,6 @@ function showYou(v: PlayView) {
   if (!x) { panel.replaceChildren(); return; }
   const f = figureById(v, x.id);
   const modTotal = x.modifiers.draw + x.modifiers.discard.length;
-  const zoneList = (name: 'discard' | 'lost' | 'active') => {
-    const cards = x[name];
-    if (!cards.length) return null;
-    return h('details', { className: 'zone' }, h('summary', { textContent: `${name} (${cards.length})` }),
-      ...cards.map(c => h('div', { className: 'zone-card' }, h('span', { textContent: `${c.name} (${c.initiative})` }),
-        h('select', { aria: { label: `Move ${c.name}` }, onchange: (e: Event) => {
-          const to = (e.target as HTMLSelectElement).value as Zone;
-          if (to) submit({ type: 'zone', hero: x.id, card: c.id, to, reason: 'manual card move' });
-        } } as Partial<HTMLSelectElement>, new Option('move to…', ''), ...(['hand', 'discard', 'lost', 'active'] as Zone[]).filter(z => z !== name).map(z => new Option(z, z))))));
-  };
-  const zoneDetails = [zoneList('discard'), zoneList('lost'), zoneList('active')].filter(Boolean) as Node[];
-
   panel.replaceChildren(...nodes(
     h('div', { className: 'hero-id-row' },
       svgBox(heroCrestSvg(f?.classId ?? x.className), 'hero-portrait-frame'),
@@ -1052,7 +1049,6 @@ function showYou(v: PlayView) {
     ),
     v.heroMode && x.active.some(c => (x.uses[c.id] ?? 0) > 0) ? h('div', { className: 'hero-bonuses' }, ...x.active.filter(c => (x.uses[c.id] ?? 0) > 0).map(c =>
       button(`Use ${c.name} (${x.uses[c.id]} left)`, () => submit({ type: 'hero', step: { kind: 'bonus', card: c.id } }), { className: 'mini', aria: { label: `Spend a use of ${c.name}` } }))) : null,
-    zoneDetails.length ? h('div', { className: 'zone-details-wrap' }, ...zoneDetails) : null,
   ));
 }
 
@@ -1159,9 +1155,18 @@ function heroStepDecision(v: PlayView): Decision {
   const extras: Child[] = [];
   if (!mine) return { prompt: 'Waiting for the player.', notes, buttons };
   let prompt = '';
+  const payButtons: DecisionButton[] = [];
   for (const o of hv.pay) {
-    for (const e of o.elements) buttons.push({ label: `Consume ${e}: ${o.bonus || 'its bonus'}`, aria: `Consume ${e}`, className: 'element-pay', run: () => submit({ type: 'hero', step: { kind: 'pay', option: o.index, element: e as never } }) });
+    for (const e of o.elements) payButtons.push({ label: `Consume ${e}: ${o.bonus || 'its bonus'}`, aria: `Consume ${e}`, className: 'element-pay', run: () => submit({ type: 'hero', step: { kind: 'pay', option: o.index, element: e as never } }) });
   }
+  // A half with a consume it can pay for asks first, once: consuming is the player's choice (the rulebook says the acting figure chooses which consumptions to activate).
+  const asked = `${turnHero(v)?.id}|${v.round}|${hv.source}`;
+  if (payButtons.length && !ui.payAsked.has(asked)) {
+    const first = hv.pay[0];
+    return { prompt: hv.pay.length === 1 ? `${first.text}${first.bonus ? `: ${first.bonus}` : ''}?` : 'Consume an element for a bonus?', detail: 'Optional. The element is spent for this action only if you choose it.', notes,
+      buttons: [...payButtons.map(b => ({ ...b, primary: true })), { label: 'Do not consume', run: () => { ui.payAsked.add(asked); show(v); } }] };
+  }
+  buttons.push(...payButtons);
   if (c?.kind === 'move' || c?.kind === 'force') {
     const o = ui.heroHex ? c.hexes.find(x => hexKey(x.hex) === hexKey(ui.heroHex!)) : undefined;
     const head = c.kind === 'move' ? `${c.mode === 'walk' ? 'Move' : c.mode === 'jump' ? 'Jump' : c.mode === 'fly' ? 'Fly' : 'Teleport'} ${c.value}` : `${c.how === 'push' ? 'Push' : 'Pull'} ${v.figures.find(f => f.id === c.target)?.label ?? ''} ${c.amount}`;
@@ -1211,9 +1216,23 @@ function heroTurnDecision(v: PlayView): Decision {
   if (!can) return { prompt: `${x.name} is taking their turn.`, buttons: [] };
   if (x.plan && 'rest' in x.plan) {
     if (x.rested) return { prompt: `${x.name}'s long rest is done.`, buttons: [{ label: 'End turn', primary: true, run: () => submit({ type: 'end-turn' }) }] };
-    const choose = h('select', { aria: { label: 'Card to lose' } }, ...x.discard.map(card => new Option(card.name, String(card.id))));
-    return { prompt: 'Long rest: lose one card from discard, heal 2, recover the rest.', extras: [choose], buttons: [{ label: 'Lose it and rest', primary: true, run: () => submit({ type: 'long-rest', lose: Number(choose.value) }) }] };
+    // The card to lose is picked in the discard pile under the hand (a click), or here; the two stay in step.
+    const chosen = x.discard.some(c => c.id === ui.restLose[x.id]) ? ui.restLose[x.id] : x.discard[0]?.id;
+    const choose = h('select', { aria: { label: 'Card to lose' }, onchange: () => { ui.restLose[x.id] = Number(choose.value); showTray(v); } } as Partial<HTMLSelectElement>,
+      ...x.discard.map(card => { const o = new Option(card.name, String(card.id)); o.selected = card.id === chosen; return o; }));
+    return { prompt: 'Long rest: lose one card from your discard pile (your choice), heal 2, recover your spent items; the rest of the discard returns to your hand.', extras: [choose],
+      buttons: [{ label: 'Lose it and rest', primary: true, run: () => submit({ type: 'long-rest', lose: Number(choose.value) }) }] };
   }
+  // A half that can consume an element: asked before it is played (tables that resolve halves by hand).
+  const pend = ui.pendingUse;
+  if (pend && pend.hero === x.id && !x.used.some(u => u.card === pend.card && u.half === pend.half)) {
+    const face = x.plan && 'cards' in x.plan ? x.plan.cards.find(c => c.id === pend.card) : undefined;
+    const play = (consume: boolean) => { ui.pendingUse = null; submit({ type: 'use', card: pend.card, half: pend.half, consume }); };
+    return { prompt: `Consume ${pend.elements.join(' and ')} for the ${pend.half} of ${face?.name ?? 'the card'}?`, detail: pend.text.replace(/\.$/, ''),
+      buttons: [{ label: `Consume ${pend.elements.join(' and ')}`, primary: true, aria: `Consume ${pend.elements.join(' and ')}`, run: () => play(true) }, { label: 'Play without consuming', run: () => play(false) },
+        { label: 'Cancel', run: () => { ui.pendingUse = null; showDecision(v); } }] };
+  }
+  ui.pendingUse = null;
   if (v.hero) return heroStepDecision(v);
   const plan = x.plan && 'cards' in x.plan ? x.plan.cards : [];
   const zoneFor = (card: CardFace) => {
@@ -1244,6 +1263,21 @@ function selectDecision(v: PlayView): Decision {
     return { prompt: 'rest' in plan ? 'Long resting (initiative 99).' : `Ready · leading with ${plan.cards.find(c => c.id === plan.lead)?.name}.`, detail: waiting.length ? `Waiting for ${waiting.join(', ')}.` : detail,
       buttons: [{ label: 'Change cards', run: () => { ui.focus = x.id; submit({ type: 'plan', plan: null, hero: x.id, own: true }); } }] };
   }
+  const restKey = `${x.id}|${v.round}`;
+  if (ui.restConfirm[x.id] === 'long') {
+    return { prompt: `${x.name}: declare a long rest?`, detail: 'A long rest is your whole turn this round, in place of playing two cards, at initiative 99. On your turn you lose one card from your discard pile (your choice), heal 2 and recover your spent items, and the rest of the discard returns to your hand.',
+      buttons: [{ label: 'Confirm long rest', primary: true, run: () => { delete ui.restConfirm[x.id]; ui.focus = controlled(v).find(o => o.id !== x.id && !o.exhausted && !o.ready)?.id ?? x.id; submit({ type: 'plan', plan: { rest: true }, hero: x.id, own: true }); } },
+        { label: 'Not now', run: () => { delete ui.restConfirm[x.id]; showDecision(v); } }] };
+  }
+  if (x.shortRest && !ui.restAccepted.has(restKey)) {
+    const lost = x.shortRest.lost;
+    const accept = () => { ui.restAccepted.add(restKey); show(v); };
+    return { prompt: `Short rest: ${lost.name} was lost${x.shortRest.redrawn ? ' (you took 1 damage and drew a different card)' : ' at random'}.`,
+      detail: x.shortRest.redrawn ? 'You can change it only once per short rest.' : 'You can suffer 1 damage to lose a different random card from the discard instead, but only once per short rest.',
+      notes: [cardEl(lost, { size: 'list' })],
+      buttons: [{ label: `Accept: lose ${lost.name}`, primary: true, run: accept },
+        ...(x.shortRest.redrawn ? [] : [{ label: 'Suffer 1 damage: lose a different random card', run: () => submit({ type: 'short-rest', redraw: true, hero: x.id }) }])] };
+  }
   const hand = x.hand ?? [];
   const pick = pickOf(x, hand);
   const lead = hand.find(c => c.id === pick.lead);
@@ -1252,9 +1286,8 @@ function selectDecision(v: PlayView): Decision {
     { label: `Ready${lead && pick.picked.length === 2 ? ` · initiative ${lead.initiative}` : ''}`, primary: true, disabled: pick.picked.length !== 2,
       run: () => { advance(); submit({ type: 'plan', plan: { cards: [pick.picked[0], pick.picked[1]], lead: pick.lead ?? pick.picked[0] }, hero: x.id, own: true }); } },
   ];
-  if (x.counts.discard >= 2) buttons.push({ label: 'Long rest', run: () => { advance(); submit({ type: 'plan', plan: { rest: true }, hero: x.id, own: true }); } });
+  if (x.counts.discard >= 2) buttons.push({ label: 'Long rest', run: () => { ui.restConfirm[x.id] = 'long'; showDecision(v); } });
   if (x.counts.discard >= 2 && !x.shortRest) buttons.push({ label: 'Short rest', run: () => submit({ type: 'short-rest', hero: x.id }) });
-  if (x.shortRest && !x.shortRest.redrawn) buttons.push({ label: `Keep ${x.shortRest.lost.name}: take 1 damage, lose another`, run: () => submit({ type: 'short-rest', redraw: true, hero: x.id }) });
   return { prompt: `${controlled(v).length > 1 ? `${x.name}: ` : ''}${pick.picked.length < 2 ? `Pick 2 cards (${pick.picked.length}/2).` : `Lead: ${lead?.name} (${lead?.initiative}).`}`, detail: detail ?? (waiting.length > 1 ? `Waiting for ${waiting.join(', ')}.` : undefined), buttons };
 }
 
@@ -1321,6 +1354,8 @@ function decisionFor(v: PlayView): Decision | null {
 }
 
 function showDecision(v: PlayView) {
+  // A pending "consume?" belongs to the turn it was asked on.
+  if (ui.pendingUse && (v.phase !== 'turns' || turnHero(v)?.id !== ui.pendingUse.hero)) ui.pendingUse = null;
   paintDecision($('#decision'), $('#decision-notes'), decisionFor(v));
 }
 
@@ -1669,38 +1704,34 @@ function heroTabs(v: PlayView, current: SeatHero) {
   } as Partial<HTMLButtonElement>)));
 }
 
-/** The enlarged card beside the hand list: the whole card, as printed, for the row the pointer is on. */
-const peek = { timer: undefined as ReturnType<typeof setTimeout> | undefined };
-function showPeek(card: CardFace, row: HTMLElement) {
-  clearTimeout(peek.timer);
-  const box = $('#card-peek');
-  const x = me(view!);
-  const picked = Boolean(x && ui.picks[x.id]?.picked.includes(card.id));
-  box.replaceChildren(cardEl(card, { size: 'full', picked, lead: Boolean(x && ui.picks[x.id]?.lead === card.id) }));
-  box.hidden = false;
-  const col = $('#hud-hero-cluster').getBoundingClientRect();
-  const r = row.getBoundingClientRect();
-  const height = box.offsetHeight || 330;
-  box.style.left = `${Math.round(col.right + 10)}px`;
-  box.style.top = `${Math.round(Math.min(Math.max(r.top + r.height / 2 - height / 2, 70), innerHeight - height - 20))}px`;
+/** What the hand and the piles need from the table: the choice so far, and how a move or a change is sent. */
+function handCtx(v: PlayView, x: SeatHero, extra: Partial<HandCtx> = {}): HandCtx {
+  const pick = pickOf(x, x.hand ?? []);
+  return {
+    hero: x, pick, moveCards: ui.gm || ui.pileEdit, gm: ui.gm,
+    set: (p: CardPick) => { pick.picked = p.picked; pick.lead = p.lead; showTray(v); showDecision(v); },
+    move: (card, to) => submit({ type: 'zone', hero: x.id, card, to, reason: 'moved by hand' }),
+    repaint: () => showTray(v),
+    toggleMove: () => { ui.pileEdit = !ui.pileEdit; showTray(v); },
+    ...extra,
+  };
 }
-function hidePeek() {
-  clearTimeout(peek.timer);
-  peek.timer = setTimeout(() => { $('#card-peek').hidden = true; }, 120);
-}
-/** A list row shows the card larger on the pointer, on keyboard focus and on a click (touch has no pointer to hover with). */
-function peekable(row: HTMLElement, card: CardFace) {
-  row.addEventListener('pointerenter', () => showPeek(card, row));
-  row.addEventListener('pointerleave', hidePeek);
-  row.addEventListener('focus', () => showPeek(card, row));
-  row.addEventListener('blur', hidePeek);
-  row.addEventListener('click', () => showPeek(card, row));
-  return row;
+
+/** The element rows of a half that its elements being ready allows (a consume line whose elements are all strong or waning). */
+function readyConsume(v: PlayView, half: CardFace['top']): { elements: string[]; text: string } | null {
+  for (const line of readRows(half.rows)) {
+    const part = line.parts.find(p => p.kind === 'consume');
+    if (part?.kind !== 'consume' || !part.elements.length) continue;
+    if (!part.elements.every(e => (v.elements as Record<string, number>)[e] > 0)) continue;
+    return { elements: part.elements, text: half.rows.find(r => /^consume/i.test(r)) ?? `Consume ${part.elements.join(' and ')}` };
+  }
+  return null;
 }
 
 /**
- * The hand on the left. Choosing cards: a vertical list, one compact card per row (initiative, title, an icon strip for each half);
- * the pointer enlarges one. Once the cards are committed they stand there larger, side by side, and a half is played by clicking it.
+ * The hand on the left. Choosing cards: two zones (primary, secondary) you drag cards into, the rest of the hand as a vertical list
+ * you can reorder, the discard and lost piles under it; the pointer enlarges one. Once the cards are committed they stand there
+ * larger, side by side, with the equipped items to their left, and a half is played by clicking it.
  */
 function showTray(v: PlayView) {
   const tray = $('#tray');
@@ -1712,49 +1743,49 @@ function showTray(v: PlayView) {
   if (x.exhausted || v.result) { tray.replaceChildren(...nodes(tabs)); return; }
   if (v.phase === 'select') {
     tray.dataset.mode = 'list';
-    const hand = x.hand ?? [];
     if (x.ready && x.plan) {
       const plan = x.plan;
-      tray.replaceChildren(...nodes(tabs, h('div', { className: 'card-list committed' }, ...('cards' in plan ? plan.cards.map(c => peekable(cardEl(c, { size: 'list', picked: true, lead: c.id === plan.lead }), c)) : []))));
+      tray.replaceChildren(...nodes(tabs, h('div', { className: 'card-list committed' }, ...('cards' in plan ? plan.cards.map(c => peekable(cardEl(c, { size: 'list', picked: true, lead: c.id === plan.lead }), c)) : [])), pilesEl(handCtx(v, x))));
       return;
     }
-    const pick = pickOf(x, hand);
-    tray.replaceChildren(...nodes(tabs, h('div', { className: 'card-list' }, ...hand.map(c => peekable(cardEl(c, {
-      size: 'list', picked: pick.picked.includes(c.id), lead: pick.lead === c.id,
-      pick: () => {
-        if (!pick.picked.includes(c.id)) { pick.picked = [...pick.picked, c.id].slice(-2); if (pick.lead === null || !pick.picked.includes(pick.lead)) pick.lead = c.id; }
-        else if (pick.lead !== c.id) pick.lead = c.id;
-        else { pick.picked = pick.picked.filter(id => id !== c.id); pick.lead = pick.picked[0] ?? null; }
-        showTray(v); showDecision(v);
-        const row = Array.from(tray.querySelectorAll<HTMLElement>('.gcard')).find(r => r.getAttribute('aria-label')?.startsWith(`Select ${c.name},`));
-        if (row) showPeek(c, row);
-      },
-    }), c)))));
+    tray.replaceChildren(...nodes(tabs, ...selectParts(handCtx(v, x))));
     return;
   }
   tray.dataset.mode = 'played';
   const plan = x.plan;
-  if (!plan || 'rest' in plan) { tray.replaceChildren(...nodes(tabs, plan ? h('p', { className: 'tray-note', textContent: 'Long resting this round.' }) : null)); return; }
   const mine = myTurn(v) && turnHero(v)?.id === x.id;
+  if (!plan || 'rest' in plan) {
+    const losing = plan && mine && !x.rested ? ui.restLose[x.id] ?? x.discard[0]?.id ?? null : null;
+    const ctx = handCtx(v, x, losing === null ? {} : { choose: { pile: 'discard', chosen: losing, on: c => { ui.restLose[x.id] = c.id; showTray(v); showDecision(v); } } });
+    tray.replaceChildren(...nodes(tabs, plan ? h('p', { className: 'tray-note', textContent: x.rested ? 'Long rested this round.' : 'Long resting this round: pick the card to lose from the discard pile.' }) : null, pilesEl(ctx)));
+    return;
+  }
   const used = x.used;
   const halfState = (card: CardFace) => (half: 'top' | 'bottom') => {
     const done = used.find(u => u.card === card.id && u.half === half);
     if (done) return { state: 'played' as const };
     if (!mine) return null;
     const blocked = used.some(u => u.half === half) || used.some(u => u.card === card.id) || used.length >= 2;
-    return { state: blocked ? 'blocked' as const : 'ready' as const, use: () => submit({ type: 'use', card: card.id, half, consume: ui.consume }) };
+    return { state: blocked ? 'blocked' as const : 'ready' as const, use: () => playHalf(v, x, card, half) };
   };
   const basicState = (which: 'top' | 'bottom') => {
     if (used.find(u => u.card === 'basic' && u.half === which)) return { state: 'played' as const };
     if (!mine) return null;
     return { state: used.some(u => u.half === which) || used.length >= 2 ? 'blocked' as const : 'ready' as const, use: () => submit({ type: 'use', card: 'basic', half: which }) };
   };
-  const consume = h('input', { type: 'checkbox', checked: ui.consume, onchange: () => { ui.consume = consume.checked; } } as Partial<HTMLInputElement>);
   const committed = h('div', { className: 'committed-cards', aria: { label: 'The cards in play this round' } }, ...plan.cards.map(c => cardEl(c, { size: 'full', lead: c.id === plan.lead, half: halfState(c), basic: basicState })));
   linkHalves(committed);
   tray.replaceChildren(...nodes(tabs,
-    committed,
-    mine ? h('label', { className: 'check consume-check', title: 'Spend elements the half can consume' }, consume, ' consume elements') : null));
+    h('div', { className: 'turn-cards' }, itemColumn(x, mine, index => submit({ type: 'item', hero: x.id, index, to: 'use' })), committed),
+    pilesEl(handCtx(v, x))));
+}
+
+/** Plays a half. A table that resolves the half by hand asks first whether to consume an element the half can use; the engine's own steps ask as they come. */
+function playHalf(v: PlayView, x: SeatHero, card: CardFace, half: 'top' | 'bottom') {
+  const ask = v.heroMode ? null : readyConsume(v, card[half]);
+  if (!ask) { submit({ type: 'use', card: card.id, half }); return; }
+  ui.pendingUse = { hero: x.id, card: card.id, half, elements: ask.elements, text: ask.text };
+  showDecision(v);
 }
 
 function showLog(v: PlayView) {

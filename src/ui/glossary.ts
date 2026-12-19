@@ -44,6 +44,8 @@ export const GLOSSARY: Record<string, GlossEntry> = {
   lost: { name: 'Loss', text: 'Playing this half burns the card: it goes to the lost pile for the rest of the scenario instead of the discard pile, and a rest does not bring it back.' },
   persistent: { name: 'Persistent', text: 'The card stays in front of you instead of being discarded, and its effect keeps working until its uses run out or it is lost.' },
   xp: { name: 'Experience', text: 'Playing this half gives the hero that much experience.' },
+  initiative: { name: 'Initiative', text: 'The lower the number, the earlier the card acts. Your lead card sets the initiative; a long rest acts at 99.' },
+  basic: { name: 'Basic action', text: 'Instead of a printed half you can play a basic Attack 2 (in place of a top) or Move 2 (in place of a bottom). The other half still comes from a card.' },
   // Actions
   attack: { name: 'Attack', text: 'Damage a target in range: the value plus a draw from the attack modifier deck, minus its shield.' },
   move: { name: 'Move', text: 'Move up to that many hexes, around allies and monsters\' blockers; obstacles and enemies stop you, traps hurt.' },

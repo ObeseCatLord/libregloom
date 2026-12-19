@@ -68,3 +68,7 @@ export const heroFixtures: Fixture[] = [
       { id: 'hero-purse', name: 'Purse', initiative: 43, top: { text: 'Attack 1. 2 XP.', action: { attack: 1, xp: 2 } }, bottom: { text: 'Move 2. Loot 2. Lost.', lost: true, action: { move: 2, loot: 2 } } },
     ]),
 ];
+
+// The same table with the half resolved by hand (no `heroes: 'auto'`): playing Quench asks whether to consume the fire before the half is played.
+const elementsByHand = heroFixtures.find(f => f.id === 'hero-elements')!;
+heroFixtures.push({ ...elementsByHand, id: 'hero-elements-hand', title: 'Character elements, resolved by hand', heroes: undefined });

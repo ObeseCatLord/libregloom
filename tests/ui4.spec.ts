@@ -18,8 +18,8 @@ test.describe('cards locked in', () => {
     const cards = page.locator('.committed-cards .gcard.full');
     await expect(cards).toHaveCount(2);
     await shot(page, '1-hand-official-icons');
-    await expect(page.locator('.committed-cards .gc-half.top .gc-basic')).toHaveCount(2);
-    await expect(page.locator('.committed-cards .gc-half.bottom .gc-basic')).toHaveCount(2);
+    await expect(page.locator('.committed-cards .gc-band .gc-basic.top')).toHaveCount(2);
+    await expect(page.locator('.committed-cards .gc-band .gc-basic.bottom')).toHaveCount(2);
     await expect(page.getByRole('button', { name: 'Basic Attack 2 (top)' })).toHaveCount(0);
     await cards.nth(0).locator('.gc-half.top').hover({ position: { x: 20, y: 12 } });
     await expect(cards.nth(0).locator('.gc-half.top')).toHaveClass(/hl-self/);

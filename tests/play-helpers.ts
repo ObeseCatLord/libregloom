@@ -77,7 +77,7 @@ export async function chooseCards(seats: Seat[], shot?: string) {
     const me = v.heroes.find(h => h.seat === s.seat)!;
     if (me.exhausted) continue;
     const hand = me.hand!;
-    if (hand.length < 2) { await s.page.getByRole('button', { name: 'Long rest' }).click(); continue; }
+    if (hand.length < 2) { await s.page.getByRole('button', { name: 'Long rest' }).click(); await s.page.getByRole('button', { name: 'Confirm long rest' }).click(); continue; }
     await s.page.getByRole('button', { name: `Select ${hand[0].name}` }).click();
     await expect(s.page.getByRole('button', { name: `Select ${hand[0].name}` })).toHaveAttribute('aria-pressed', 'true');
     await s.page.getByRole('button', { name: `Select ${hand[1].name}` }).click();
