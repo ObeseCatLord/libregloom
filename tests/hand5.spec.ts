@@ -160,6 +160,8 @@ test.describe('rests ask first', () => {
 
   test('on the long rest turn a click on a discard picks the card to lose, and the box follows', async ({ page }) => {
     await open(page, 'long-rest');
+    await page.reload();
+    await ready(page);
     const v = (await viewOf(page))!;
     const monk = v.heroes.find(x => x.plan && 'rest' in x.plan)!;
     expect(monk.discard.length).toBeGreaterThan(1);
@@ -176,6 +178,8 @@ test.describe('rests ask first', () => {
 test.describe('the turn view', () => {
   test('the basic action highlights itself only; a half still lights its pair; each card shows the two basics in the band', async ({ page }) => {
     await open(page, 'committed-cards');
+    await page.reload();
+    await ready(page);
     const cards = page.locator('.committed-cards .gcard.full');
     await expect(cards).toHaveCount(2);
     await cards.nth(0).locator('.gc-band .gc-basic.top').hover();
@@ -193,6 +197,8 @@ test.describe('the turn view', () => {
 
   test('the halves are big targets: a click anywhere on one plays it, and nothing on a card is clipped by its frame', async ({ page }) => {
     await open(page, 'committed-cards');
+    await page.reload();
+    await ready(page);
     const card = page.locator('.committed-cards .gcard.full').first();
     const frame = (await card.boundingBox())!;
     for (const sel of ['.gc-use', '.gc-basic', '.gc-badge', '.gc-marks', '.gc-title']) {
@@ -216,6 +222,8 @@ test.describe('equipped items', () => {
   test('the items a character brought stand in a column to the left of the cards; a ready one is used with a click', async ({ page }) => {
     // The table fixtures carry no items, so the column is built by the same code and set where the table puts it.
     await open(page, 'committed-cards');
+    await page.reload();
+    await ready(page);
     await page.evaluate(async () => {
       const { itemColumn } = await import('/src/play/hand.ts');
       const item = (index: number, name: string, slot: string, state: string) => ({ index, id: `i${index}`, name, slot, usage: 'Spent', state, used: 0, uses: 0, rows: ['Heal 2.'] });
@@ -284,6 +292,8 @@ test.describe('tooltips on every card icon', () => {
 
   test('on the turn, the basic strips, the badge and the marks have tooltips too', async ({ page }) => {
     await open(page, 'committed-cards');
+    await page.reload();
+    await ready(page);
     const tip = page.locator('#gloss-tip');
     await page.locator('.committed-cards .gc-basic.top').first().hover();
     await expect(tip.locator('.gt-name')).toHaveText('Basic action');
@@ -337,6 +347,8 @@ test.describe('elements', () => {
   });
   test('the element rail draws the official icons', async ({ page }) => {
     await open(page, 'committed-cards');
+    await page.reload();
+    await ready(page);
     await expect(page.locator('#elements .element.fire .icon.official')).toBeVisible();
     await expect(page.locator('#elements .element .icon.official')).toHaveCount(6);
     await shot(page, '11-elements');
@@ -388,12 +400,16 @@ test.describe('surfaces with the board @visual', () => {
     await page.mouse.move(900, 300);
     await shot(page, '20-select-picked-piles');
     await open(page, 'committed-cards');
+    await page.reload();
+    await ready(page);
     await page.waitForTimeout(1500);
     await shot(page, '21-turn-board');
     await page.getByRole('button', { name: 'Use top of Vault' }).click();
     await page.mouse.move(900, 300);
     await shot(page, '22-turn-played');
     await open(page, 'long-rest');
+    await page.reload();
+    await ready(page);
     await page.waitForTimeout(1200);
     await shot(page, '23-long-rest-board');
   });

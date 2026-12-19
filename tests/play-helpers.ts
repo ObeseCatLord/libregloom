@@ -50,6 +50,9 @@ export async function openTable(context: BrowserContext, page: Page, scenario: s
 export async function step(page: Page, control: ReturnType<Page['getByRole']>) {
   const before = (await viewOf(page))!.revision;
   await control.click();
+  // A half that could consume an element asks first; the old unchecked box meant "do not consume".
+  const skip = page.getByRole('button', { name: 'Play without consuming' });
+  if (await skip.isVisible().catch(() => false)) await skip.click();
   await expect.poll(async () => (await viewOf(page))!.revision).toBeGreaterThan(before);
 }
 
