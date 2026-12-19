@@ -285,7 +285,7 @@ export class PlayScene {
         focus.expandByScalar(3);
         frameBoard(art ? art.proxies : this.board, this.camera, this.orbit.target, this.moon, focus);
         // The decision bar covers the bottom of the screen: put the room a little higher with the art (move the view toward the camera).
-        if (art) { const dz = Math.max(1.2, focus.getSize(new T.Vector3()).z * .14); this.orbit.target.z += dz; this.camera.position.z += dz; }
+        if (art) { const dz = Math.max(.7, focus.getSize(new T.Vector3()).z * .08); this.orbit.target.z += dz; this.camera.position.z += dz; }
         this.orbit.update(); this.framed = true; }
     }
     loads.push(...this.placeFigures(view.figures, marks.target ?? marks.actor, reveal ? this.revealMs * .7 : 0));

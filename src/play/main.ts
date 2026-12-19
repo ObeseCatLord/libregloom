@@ -39,6 +39,8 @@ import { installTooltips } from '../ui/tooltip';
 import '../style.css';
 import './play.css';
 import './layout.css';
+import { feedback } from '../feedback';
+import type { Mark } from '../feedback/store';
 
 const edition = currentEdition();
 let get = browserFetch(importBase(edition));
@@ -191,6 +193,7 @@ const wasFigure = (id: string) => gmStage && hosted ? hosted.history[gmStage.bas
 /** Wraps the host's own submit: in GM mode every edit is staged, not sent. */
 const gmGate = (send: (action: Action) => void) => (action: Action) => {
   if (action.type === 'rollback') dropStage();
+  feedback().action(action);
   if (isHost && ui.gm && hosted && !NOT_STAGED.has(action.type)) stageEdit(action); else send(action);
 };
 function commitStage() {
@@ -256,7 +259,16 @@ const inviteExits = () => [
 let connLost: number | null = null;
 let connText = '';
 /** The guest's link, for the time the host was last heard. */
-let guestLink: { lostSince(): number | null; retries(): { count: number; at: number } | null } | null = null;
+let guestLink: { lostSince(): number | null; retries(): { count: number; at: number } | null; mark?(mark: Mark): boolean } | null = null;
+/** Marks (production annotate mode): the button, the trail and the way a guest's marks reach the host. */
+let seatName: string | undefined;
+if (!/flight=1/.test(location.hash)) feedback().install({
+  view: () => view, role: () => (isHost ? 'host' : guestLink ? 'guest' : 'solo'), seat: () => view?.seat ?? null, name: () => seatName,
+  room: () => (hostCode ? roomOf(hostCode) : undefined),
+  journal: () => { try { const raw = hostCode ? localStorage.getItem(playKey(roomOf(hostCode))) : null; return raw ? { name: roomOf(hostCode), value: JSON.parse(raw) } : null; } catch { return null; } },
+  send: mark => Boolean(guestLink?.mark?.(mark)),
+  pick: (x, y) => { const p = scene.pickAt(x, y); return p ? { hex: p.hex, figure: p.figure, prop: p.prop } : null; },
+});
 /** When each of the host's seats went away (epoch ms). */
 const awaySince = new Map<number, number>();
 function paintBanner() {
@@ -286,7 +298,7 @@ const campHooks: PageHooks = {
   render: (v, message, ended) => render(v, message, ended),
   back(go) { inCamp = true; campBack = go; },
   host(handle) {
-    isHost = true; inCamp = true;
+    isHost = true; inCamp = true; seatName = undefined;
     if (!handle || !handle.table) { hostSubmit = null; hosted = null; return; }
     hostCode = handle.code;
     const table = handle.table;
@@ -300,8 +312,10 @@ const campHooks: PageHooks = {
   },
   guest(link) {
     guestLink = link;
-    submit = action => { if (!link.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
+    submit = action => { feedback().action(action); if (!link.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
   },
+  mark: (seat, mark) => feedback().receive(seat, mark),
+  markAck: id => feedback().ack(id),
   identity(identity) { hostIdentity = identity; if (view) show(view); },
   presence(away) {
     for (const seat of away) if (!awaySince.has(seat)) awaySince.set(seat, Date.now() - heartbeat.lostMs);
@@ -503,7 +517,7 @@ async function bootHost(code: string) {
       for (const seat of away) if (!awaySince.has(seat)) awaySince.set(seat, Date.now() - heartbeat.lostMs);
       for (const seat of [...awaySince.keys()]) if (!away.includes(seat)) awaySince.delete(seat);
       awaySeats = away; if (view) show(view);
-    });
+    }, { onMark: (seat, mark) => feedback().receive(seat, mark) });
   commitSubmit = action => { table.submit(action); };
   submit = gmGate(action => { table.submit(action); });
   hostSubmit = action => table.submit(action);
@@ -514,9 +528,9 @@ async function bootHost(code: string) {
 
 function bootGuest(invite: string) {
   try {
-    const guest = joinTable<Action, PlayView>(invite, render);
+    const guest = joinTable<Action, PlayView>(invite, render, { onMarkAck: id => feedback().ack(id) });
     guestLink = guest;
-    submit = action => { if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
+    submit = action => { feedback().action(action); if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
     $('#message').textContent = 'Connecting to the host…';
   } catch (error) {
     endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link, or start a game of your own.`, inviteExits());
@@ -526,6 +540,7 @@ function bootGuest(invite: string) {
 function render(next: PlayView | null, message?: string, ended?: boolean) {
   if (ended) { flowEnded(message ?? ''); return; }
   connText = message ?? (next ? '' : LOST);
+  feedback().message(message); feedback().view(next);
   connLost = /^(Lost the host|Reconnecting)/.test(connText) ? (connLost ?? guestLink?.lostSince() ?? Date.now()) : null;
   paintBanner();
   if (!next) return;
@@ -2035,6 +2050,7 @@ function showFixture(v: PlayView) {
 scene.onPick = (pick: Pick) => {
   const v = view;
   if (!v) return;
+  feedback().board(pick);
   // A tie waits for the table: clicking a highlighted hex or figure chooses it.
   const pending = v.monsters.turn?.pending;
   if (pending) {
