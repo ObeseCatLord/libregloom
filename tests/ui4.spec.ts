@@ -1,7 +1,7 @@
 // UI round 4, the table side: official icons, the locked-in hover and basic strips, condition tooltips, death and loot animations,
 // the monster tie confirm, atomic GM commits, GM drag and the piece box. Set LIBREGLOOM_UI4=<dir> to save 1440x900 screenshots.
 import { expect, test, type Page } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import type { Hex } from '../src/hex';
 import type { PlayView } from '../src/play/rules';
 
@@ -241,12 +241,13 @@ test.describe('reset', () => {
 test.describe('recordings', () => {
   test.skip(!out, 'set LIBREGLOOM_UI4 to record');
   test('push into a trap, then a GM commit (frames, assembled into WebM afterwards)', async ({ browser }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(300_000);
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' });
     const page = await ctx.newPage();
+    rmSync(`${out}/frames`, { recursive: true, force: true });
     mkdirSync(`${out}/frames`, { recursive: true });
     let n = 0, on = true;
-    const grab = (async () => { while (on) { await page.screenshot({ path: `${out}/frames/f${String(n++).padStart(4, '0')}.png` }).catch(() => {}); } })();
+    const grab = (async () => { while (on) { await page.screenshot({ path: `${out}/frames/f${String(n).padStart(4, '0')}.png` }).then(() => appendFileSync(`${out}/frames/times.txt`, `${n++} ${Date.now()}\n`)).catch(() => {}); } })();
     await page.goto('/play.html#bench=push-into-trap-death');
     await ready(page);
     await expect(page.locator('#decision')).toContainText('Push', { timeout: 15_000 });

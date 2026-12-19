@@ -67,7 +67,8 @@ async function gm(page: Page) {
 /** GM edits wait for Commit; play on after committing them. */
 async function commitGm(page: Page) {
   const commit = page.getByRole('button', { name: 'Commit changes' });
-  await expect(commit).toBeVisible();
+  // Only the host stages GM edits; a guest's edit goes straight to the journal.
+  if (!(await commit.isVisible())) return;
   await commit.click();
   await expect(commit).toBeHidden();
 }
