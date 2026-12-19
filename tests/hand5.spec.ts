@@ -29,48 +29,6 @@ async function drag(page: Page, from: Locator, to: Locator, o: { at?: 'top' | 'm
 const hand = (page: Page) => page.locator('.card-list.hand .gcard.list');
 const names = (loc: Locator) => loc.locator('.gc-title').allTextContents();
 
-test.describe('card selection by dragging', () => {
-  test('cards drag into the primary and secondary zones, swap, go back, and the hand reorders; click still fills the first empty zone', async ({ page }) => {
-    await open(page, 'cards-three-heroes');
-    const all = await names(hand(page));
-    expect(all.length).toBeGreaterThanOrEqual(4);
-    await shot(page, '1-select-empty');
-    // Drag the third card into the primary zone, the first into the secondary.
-    await drag(page, hand(page).nth(2), page.locator('.pick-zone.primary'));
-    await expect(page.locator('.pick-zone.primary .gc-title')).toHaveText(all[2]);
-    await drag(page, hand(page).nth(0), page.locator('.pick-zone.secondary'), { hold: () => shot(page, '2-select-dragging') });
-    await expect(page.locator('.pick-zone.secondary .gc-title')).toHaveText(all[0]);
-    await expect(page.locator('#decision')).toContainText(`Lead: ${all[2]}`);
-    // Swapping and taking a card back.
-    await page.getByRole('button', { name: 'Swap lead and second card' }).click();
-    await expect(page.locator('.pick-zone.primary .gc-title')).toHaveText(all[0]);
-    await drag(page, page.locator('.pick-zone.secondary .gcard.list'), page.locator('.pick-zone.primary'));
-    await expect(page.locator('.pick-zone.primary .gc-title')).toHaveText(all[2]);
-    await expect(page.locator('.pick-zone.secondary .gc-title')).toHaveText(all[0]);
-    await drag(page, page.locator('.pick-zone.secondary .gcard.list'), page.locator('.card-list.hand'));
-    await expect(page.locator('.pick-zone.secondary .pz-empty')).toBeVisible();
-    await expect(names(hand(page))).resolves.toContain(all[0]);
-    await shot(page, '3-select-one-zone');
-    // Reordering the hand: the last card goes before the first.
-    const before = await names(hand(page));
-    await drag(page, hand(page).last(), hand(page).first(), { at: 'top' });
-    const after = await names(hand(page));
-    expect(after[0]).toBe(before.at(-1));
-    expect(after.slice(1)).toEqual(before.slice(0, -1));
-    // The click fallback: a click puts a card in the first empty zone (and a click on a chosen card takes it back).
-    await hand(page).nth(1).click();
-    await expect(page.locator('.pick-zone.secondary .gcard.list')).toHaveCount(1);
-    await page.locator('.pick-zone.secondary .gcard.list').click();
-    await expect(page.locator('.pick-zone.secondary .pz-empty')).toBeVisible();
-    // Ready sends the lead and the second.
-    await hand(page).nth(1).click();
-    await page.getByRole('button', { name: /^Ready/ }).click();
-    const v = (await viewOf(page))!;
-    const me = v.heroes.find(x => x.name === 'Ropewright')!;
-    expect(me.plan && 'cards' in me.plan ? me.plan.lead : null).not.toBeNull();
-  });
-});
-
 test.describe('piles', () => {
   test('discard and lost piles sit under the hand; cards move between zones only when the player rules it (or in GM mode), and the piles reorder by dragging', async ({ page }) => {
     await open(page, 'cards-three-heroes');
@@ -126,6 +84,7 @@ test.describe('rests ask first', () => {
     await twoInDiscard(page);
     await expect(page.getByRole('button', { name: 'Long rest' })).toBeVisible();
     await page.getByRole('button', { name: 'Short rest' }).click();
+    await page.getByRole('button', { name: 'Confirm short rest' }).click();
     await expect(page.locator('#decision')).toContainText('was lost at random');
     await expect(page.getByRole('button', { name: /^Ready/ })).toHaveCount(0);
     await expect(page.locator('#decision-notes .gcard')).toHaveCount(1);
@@ -141,7 +100,7 @@ test.describe('rests ask first', () => {
     expect(v1.heroes[0].shortRest!.redrawn).toBe(true);
     expect(v1.heroes[0].shortRest!.lost.id).not.toBe(lost0);
     await page.getByRole('button', { name: /^Accept: lose/ }).click();
-    await expect(page.locator('#decision')).toContainText('Pick 2 cards');
+    await expect(page.locator('#decision')).toContainText('Drag two cards');
   });
 
   test('a long rest asks for a confirm, then the card to lose is picked in the discard pile', async ({ page }) => {
@@ -176,7 +135,7 @@ test.describe('rests ask first', () => {
 });
 
 test.describe('the turn view', () => {
-  test('the basic action highlights itself only; a half still lights its pair; each card shows the two basics in the band', async ({ page }) => {
+  test('a basic action lights the other card’s bottom and its basic move; a half still lights its pair; each card shows the two basics in the band', async ({ page }) => {
     await open(page, 'committed-cards');
     await page.reload();
     await ready(page);
@@ -184,11 +143,10 @@ test.describe('the turn view', () => {
     await expect(cards).toHaveCount(2);
     await cards.nth(0).locator('.gc-band .gc-basic.top').hover();
     await expect(cards.nth(0).locator('.gc-basic.top')).toHaveClass(/hl-self/);
-    await expect(page.locator('.committed-cards .hl-lit, .committed-cards .hl-dim')).toHaveCount(0);
-    await expect(page.locator('.committed-cards .gc-half.hl-self')).toHaveCount(0);
+    await expect(cards.nth(1).locator('.gc-half.bottom')).toHaveClass(/hl-lit/);
     await cards.nth(1).locator('.gc-band .gc-basic.bottom').hover();
-    await expect(page.locator('.committed-cards .hl-self')).toHaveCount(1);
-    await expect(page.locator('.committed-cards .hl-lit, .committed-cards .hl-dim')).toHaveCount(0);
+    await expect(cards.nth(1).locator('.gc-basic.bottom')).toHaveClass(/hl-self/);
+    await expect(cards.nth(0).locator('.gc-half.top')).toHaveClass(/hl-lit/);
     await cards.nth(0).locator('.gc-half.top').hover({ position: { x: 30, y: 12 } });
     await expect(cards.nth(1).locator('.gc-half.bottom')).toHaveClass(/hl-lit/);
     await page.mouse.move(700, 20);

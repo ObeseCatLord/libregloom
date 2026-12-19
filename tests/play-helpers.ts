@@ -74,6 +74,15 @@ export async function clickHex(page: Page, hex: Hex) {
   await page.mouse.click(at.x, at.y);
 }
 
+/** Puts a card in each slot (the lead first) with the keyboard's way: 1 for the primary slot, 2 for the secondary. Dragging is the same choice, and has its own tests. */
+export async function pickTwo(page: Page, lead: string, second: string) {
+  for (const [name, key] of [[lead, '1'], [second, '2']] as const) {
+    await page.getByRole('button', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, initiative`) }).focus();
+    await page.keyboard.press(key);
+  }
+  await expect(page.locator('.pick-zone.filled')).toHaveCount(2);
+}
+
 export async function chooseCards(seats: Seat[], shot?: string) {
   for (const s of seats) {
     const v = (await viewOf(s.page))!;
@@ -81,9 +90,7 @@ export async function chooseCards(seats: Seat[], shot?: string) {
     if (me.exhausted) continue;
     const hand = me.hand!;
     if (hand.length < 2) { await s.page.getByRole('button', { name: 'Long rest' }).click(); await s.page.getByRole('button', { name: 'Confirm long rest' }).click(); continue; }
-    await s.page.getByRole('button', { name: `Select ${hand[0].name}` }).click();
-    await expect(s.page.getByRole('button', { name: `Select ${hand[0].name}` })).toHaveAttribute('aria-pressed', 'true');
-    await s.page.getByRole('button', { name: `Select ${hand[1].name}` }).click();
+    await pickTwo(s.page, hand[0].name, hand[1].name);
     if (shots && shot && s.seat === 2) await s.page.screenshot({ path: `${shots}/${shot}.png` });
     await s.page.getByRole('button', { name: /^Ready/ }).click();
   }

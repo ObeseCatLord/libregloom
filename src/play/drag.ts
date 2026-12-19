@@ -30,14 +30,22 @@ function dropAt(x: number, y: number, spec: DragSpec): { zone: HTMLElement; drop
   const zone = under?.closest<HTMLElement>('[data-drop]') ?? null;
   if (!zone || !spec.accepts(zone.dataset.drop!)) return null;
   const rows = Array.from(zone.querySelectorAll<HTMLElement>('[data-card]')).filter(r => Number(r.dataset.card) !== spec.card && r.closest('[data-drop]') === zone);
+  // A list reorders by the row's lower half; a grid (rows side by side) by its right half.
+  const grid = zone.dataset.order === 'grid';
   let row: HTMLElement | null = null;
-  for (const r of rows) { const b = r.getBoundingClientRect(); if (y >= b.top && y <= b.bottom) { row = r; break; } }
+  for (const r of rows) { const b = r.getBoundingClientRect(); if (y >= b.top && y <= b.bottom && (!grid || (x >= b.left && x <= b.right))) { row = r; break; } }
   let after = false;
-  if (row) { const b = row.getBoundingClientRect(); after = y > b.top + b.height / 2; }
+  if (row) { const b = row.getBoundingClientRect(); after = grid ? x > b.left + b.width / 2 : y > b.top + b.height / 2; }
   else if (rows.length && zone.dataset.order !== undefined) {
-    // Below the last row (or in the gap above the first): the end (or the start) of the list.
-    const last = rows[rows.length - 1].getBoundingClientRect();
-    if (y > last.bottom) { row = rows[rows.length - 1]; after = true; } else { row = rows[0]; after = false; }
+    // In a gap, or past the last row: the nearest row, and the side of it the pointer is on.
+    let best = Infinity;
+    for (const r of rows) {
+      const b = r.getBoundingClientRect();
+      const d = Math.hypot(x - (b.left + b.width / 2), y - (b.top + b.height / 2));
+      if (d < best) { best = d; row = r; }
+    }
+    const b = row!.getBoundingClientRect();
+    after = grid ? (y > b.bottom || (y >= b.top && x > b.left + b.width / 2)) : y > b.top + b.height / 2;
   }
   return { zone, drop: { zone: zone.dataset.drop!, over: row ? Number(row.dataset.card) : null, after }, row };
 }
@@ -106,8 +114,8 @@ export function draggable(el: HTMLElement, spec: () => DragSpec | null) {
 }
 
 /** Marks an element as a drop zone. `order` zones also show an insertion marker between their rows. */
-export function dropZone(el: HTMLElement, name: string, order = false): HTMLElement {
+export function dropZone(el: HTMLElement, name: string, order: boolean | 'grid' = false): HTMLElement {
   el.dataset.drop = name;
-  if (order) el.dataset.order = '';
+  if (order) el.dataset.order = order === 'grid' ? 'grid' : '';
   return el;
 }

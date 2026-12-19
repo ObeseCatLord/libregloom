@@ -4,6 +4,7 @@
 // Ported from the retired Salt Vault table's session and online specs.
 import { expect, test, type BrowserContext, type Page, type WebSocketRoute } from '@playwright/test';
 import type { PlayView } from '../src/play/rules';
+import { pickTwo } from './play-helpers';
 
 const viewOf = (page: Page) => page.evaluate(() => (window as unknown as { playView(): PlayView | null }).playView());
 const ready = (page: Page) => expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 30_000 });
@@ -24,8 +25,7 @@ async function hostVault(page: Page, online = false) {
 async function choose(page: Page) {
   const v = (await viewOf(page))!;
   const me = v.heroes.find(h => h.seat === v.seat)!;
-  await page.getByRole('button', { name: `Select ${me.hand![1].name}` }).click();
-  await page.getByRole('button', { name: `Select ${me.hand![0].name}` }).click();
+  await pickTwo(page, me.hand![1].name, me.hand![0].name);
   await page.getByRole('button', { name: /^Ready/ }).click();
 }
 

@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { PlayView } from '../src/play/rules';
+import { pickTwo } from './play-helpers';
 
 // One person plays a whole scenario in one tab: a seat that controls every character. Needs a private
 // import of an owned Gloomhaven Digital install; skips without one.
@@ -33,8 +34,7 @@ test('one tab plays a round for three characters without thinking about seats', 
     await expect(page.locator('#you h2')).toContainText(hero.name);
     await expect(page.locator('.hero-tab.on')).toContainText(hero.name);
     const hand = (await viewOf(page))!.heroes.find(x => x.id === hero.id)!.hand!;
-    await page.getByRole('button', { name: `Select ${hand[0].name}` }).click();
-    await page.getByRole('button', { name: `Select ${hand[1].name}` }).click();
+    await pickTwo(page, hand[0].name, hand[1].name);
     if (shots && i === 1) await page.screenshot({ path: `${shots}/solo-three-hands.png` });
     const before = (await viewOf(page))!.revision;
     await page.getByRole('button', { name: /^Ready/ }).click();

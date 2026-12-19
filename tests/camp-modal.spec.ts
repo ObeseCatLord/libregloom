@@ -97,7 +97,7 @@ test('perks go onto the shelf and back, the deck pips follow, and the list does 
   const before = await rowBox('lantern-p3');
   const deck = (label: string) => modal.locator(`.deck-row[data-label="${label}"]`);
   await expect(deck('+1')).toHaveAttribute('data-count', '6');
-  await expect(modal.locator('.deck-row .dk-label')).toHaveText(['null', '-2', '-1', '+0', '+1', '+2', 'x2']);
+  await expect(modal.locator('.deck-row .dk-label')).toHaveText(['∅', '−2', '−1', '+0', '+1', '+2', '×2']);
   await expect(modal.locator('.perk-shelf .perk-tile')).toHaveCount(2); // p1 and p2 are ticked
   await shot(page, 'modal-perk-shelf-before');
   // Vessa has one perk point: drag "Add two +1" onto the shelf.

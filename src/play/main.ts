@@ -33,7 +33,7 @@ import { paintDecision, type Decision, type DecisionButton } from './decision';
 import { batchChanges, batchGhosts, undoTarget } from './gm-batch';
 import { cardEl, linkHalves, monsterCardEl } from './card-view';
 import { itemColumn, peekable, pilesEl, selectParts, type HandCtx } from './hand';
-import type { Pick as CardPick } from './hand-pick';
+import { emptyPick, isComplete, pickedIds, within, type Pick as CardPick } from './hand-pick';
 import { readRows } from '../ui/card-text';
 import { hpTicksBar } from './plates';
 import { deckPips, drawPopEl, installDeckHover, type DeckView } from './mod-deck';
@@ -108,13 +108,13 @@ let partyFiles: FilesIO | null = null;
 // Local, per-seat interface state; never shared.
 const ui = {
   /** Card choices per character (a seat may play several), and the character whose hand and panel show. */
-  picks: {} as Record<string, { picked: number[]; lead: number | null }>, focus: undefined as string | undefined,
+  picks: {} as Record<string, CardPick>, focus: undefined as string | undefined,
   actor: undefined as string | undefined, inspect: undefined as string | undefined, prop: undefined as string | undefined,
   zones: {} as Record<string, Zone>, attack: { value: '', pierce: '0', mode: '', conditions: new Set<Condition>(), curse: false }, attackFor: '',
   /** Cards drag between the hand and the piles outside GM mode (the player ruled a card moves: lose one to negate damage, recover one). */
   pileEdit: false,
-  /** A rest waiting on a confirm: the long rest declared here, and the short rests whose lost card was accepted (by character and round). */
-  restConfirm: {} as Record<string, 'long'>, restAccepted: new Set<string>(),
+  /** A rest waiting on a confirm: the long or short rest declared here, and the short rests whose lost card was accepted (by character and round). */
+  restConfirm: {} as Record<string, 'long' | 'short'>, restAccepted: new Set<string>(),
   /** The discard to lose on a long rest (by character), picked in the pile or the list. */
   restLose: {} as Record<string, number>,
   /** A half waiting on the answer to "consume?" (a table that resolves halves by hand), and the halves the player declined to consume for (hero, round and source). */
@@ -920,8 +920,11 @@ function show(v: PlayView) {
       const engineFig = engine?.figure && (v.monsters.mode ?? 'off') !== 'off' ? figureById(v, engine.figure) : undefined;
       // Waiting on the table to resolve a card by hand names no one figure: every figure of the group is the table's to play, so bring each into view.
       const group = engine?.manual && v.current?.kind === 'monster' ? v.figures.filter(f => f.kind === 'monster' && f.alive && onTurn(v, f)) : [];
-      const framing = group.length ? group : [engineFig ?? (actor && onTurn(v, actor) ? actor : undefined)].filter(f => f !== undefined);
-      const key = framing.map(f => f.id).join('+') + (engine?.manual ? ':hand' : '');
+      let framing = group.length ? group : [engineFig ?? (actor && onTurn(v, actor) ? actor : undefined)].filter(f => f !== undefined);
+      // Choosing cards: the cards lie over the left of the board, so the character whose hand is open comes into the clear once a round.
+      const choosing = !framing.length && v.phase === 'select' ? me(v) : undefined;
+      if (choosing) framing = [figureById(v, choosing.id)].filter(f => f !== undefined);
+      const key = (choosing ? `select${v.round}:` : '') + framing.map(f => f.id).join('+') + (engine?.manual ? ':hand' : '');
       if (framing.length && key !== ui.framed) { ui.framed = key; for (const f of framing) scene.keepClear(f.hex, clearRect()); }
       stage.dataset.ready = 'ready';
     });
@@ -1403,13 +1406,21 @@ function selectDecision(v: PlayView): Decision {
   if (!x || x.exhausted) return { prompt: waiting.length ? `Waiting for ${waiting.join(', ')}.` : 'Revealing…', detail, buttons: [] };
   if (x.ready && x.plan) {
     const plan = x.plan;
-    return { prompt: 'rest' in plan ? 'Long resting (initiative 99).' : `Ready · leading with ${plan.cards.find(c => c.id === plan.lead)?.name}.`, detail: waiting.length ? `Waiting for ${waiting.join(', ')}.` : detail,
-      buttons: [{ label: 'Change cards', run: () => { ui.focus = x.id; submit({ type: 'plan', plan: null, hero: x.id, own: true }); } }] };
+    // Ready can be taken back until the last player is ready and the round starts; nobody has to undo it for you.
+    const resting = 'rest' in plan;
+    return { prompt: resting ? 'Long resting (initiative 99).' : `Ready · leading with ${plan.cards.find(c => c.id === plan.lead)?.name}.`,
+      detail: `${waiting.length ? `Waiting for ${waiting.join(', ')}. ` : ''}${resting ? 'You can still cancel the rest' : 'You can still change your cards'} until the round starts.${detail ? ` ${detail}` : ''}`,
+      buttons: [{ label: resting ? 'Cancel long rest' : 'Cancel Ready', aria: resting ? 'Cancel the long rest and choose again' : 'Cancel Ready and choose again', run: () => { ui.focus = x.id; submit({ type: 'plan', plan: null, hero: x.id, own: true }); } }] };
   }
   const restKey = `${x.id}|${v.round}`;
   if (ui.restConfirm[x.id] === 'long') {
     return { prompt: `${x.name}: declare a long rest?`, detail: 'A long rest is your whole turn this round, in place of playing two cards, at initiative 99. On your turn you lose one card from your discard pile (your choice), heal 2 and recover your spent items, and the rest of the discard returns to your hand.',
       buttons: [{ label: 'Confirm long rest', primary: true, run: () => { delete ui.restConfirm[x.id]; ui.focus = controlled(v).find(o => o.id !== x.id && !o.exhausted && !o.ready)?.id ?? x.id; submit({ type: 'plan', plan: { rest: true }, hero: x.id, own: true }); } },
+        { label: 'Not now', run: () => { delete ui.restConfirm[x.id]; showDecision(v); } }] };
+  }
+  if (ui.restConfirm[x.id] === 'short' && !x.shortRest) {
+    return { prompt: `${x.name}: take a short rest?`, detail: 'A card chosen at random from your discard pile is lost, and the rest of the discard returns to your hand. You then see which card it was, and may suffer 1 damage once to lose a different random card instead. A rest is not undone: only confirm if you mean to rest.',
+      buttons: [{ label: 'Confirm short rest', primary: true, run: () => { delete ui.restConfirm[x.id]; submit({ type: 'short-rest', hero: x.id }); } },
         { label: 'Not now', run: () => { delete ui.restConfirm[x.id]; showDecision(v); } }] };
   }
   if (x.shortRest && !ui.restAccepted.has(restKey)) {
@@ -1423,15 +1434,16 @@ function selectDecision(v: PlayView): Decision {
   }
   const hand = x.hand ?? [];
   const pick = pickOf(x, hand);
-  const lead = hand.find(c => c.id === pick.lead);
+  const lead = hand.find(c => c.id === pick.primary);
+  const picked = pickedIds(pick).length;
   const advance = () => { ui.focus = controlled(v).find(o => o.id !== x.id && !o.exhausted && !o.ready)?.id ?? x.id; };
   const buttons: DecisionButton[] = [
-    { label: `Ready${lead && pick.picked.length === 2 ? ` · initiative ${lead.initiative}` : ''}`, primary: true, disabled: pick.picked.length !== 2,
-      run: () => { advance(); submit({ type: 'plan', plan: { cards: [pick.picked[0], pick.picked[1]], lead: pick.lead ?? pick.picked[0] }, hero: x.id, own: true }); } },
+    { label: `Ready${lead && isComplete(pick) ? ` · initiative ${lead.initiative}` : ''}`, primary: true, disabled: !isComplete(pick),
+      run: () => { advance(); submit({ type: 'plan', plan: { cards: [pick.primary!, pick.secondary!], lead: pick.primary! }, hero: x.id, own: true }); } },
   ];
   if (x.counts.discard >= 2) buttons.push({ label: 'Long rest', run: () => { ui.restConfirm[x.id] = 'long'; showDecision(v); } });
-  if (x.counts.discard >= 2 && !x.shortRest) buttons.push({ label: 'Short rest', run: () => submit({ type: 'short-rest', hero: x.id }) });
-  return { prompt: `${controlled(v).length > 1 ? `${x.name}: ` : ''}${pick.picked.length < 2 ? `Pick 2 cards (${pick.picked.length}/2).` : `Lead: ${lead?.name} (${lead?.initiative}).`}`, detail: detail ?? (waiting.length > 1 ? `Waiting for ${waiting.join(', ')}.` : undefined), buttons };
+  if (x.counts.discard >= 2 && !x.shortRest) buttons.push({ label: 'Short rest', run: () => { ui.restConfirm[x.id] = 'short'; showDecision(v); } });
+  return { prompt: `${controlled(v).length > 1 ? `${x.name}: ` : ''}${!isComplete(pick) ? `Drag two cards into the slots (${picked}/2).` : `Lead: ${lead?.name} (${lead?.initiative}).`}`, detail: detail ?? (waiting.length > 1 ? `Waiting for ${waiting.join(', ')}.` : undefined), buttons };
 }
 
 /** The seat's proposal to go back, which the host accepts or dismisses. */
@@ -1932,9 +1944,9 @@ function showParty(v: PlayView) {
 
 /** The card choice of a character in card selection (kept while the hand is open). */
 function pickOf(x: SeatHero, hand: CardFace[]) {
-  const pick = (ui.picks[x.id] ??= { picked: [], lead: null });
-  pick.picked = pick.picked.filter(id => hand.some(c => c.id === id));
-  if (pick.lead !== null && !pick.picked.includes(pick.lead)) pick.lead = pick.picked[0] ?? null;
+  const pick = (ui.picks[x.id] ??= emptyPick());
+  const kept = within(pick, hand.map(c => c.id));
+  pick.primary = kept.primary; pick.secondary = kept.secondary;
   return pick;
 }
 
@@ -1956,7 +1968,7 @@ function handCtx(v: PlayView, x: SeatHero, extra: Partial<HandCtx> = {}): HandCt
   const pick = pickOf(x, x.hand ?? []);
   return {
     hero: x, pick, moveCards: ui.gm || ui.pileEdit, gm: ui.gm,
-    set: (p: CardPick) => { pick.picked = p.picked; pick.lead = p.lead; showTray(v); showDecision(v); },
+    set: (p: CardPick) => { pick.primary = p.primary; pick.secondary = p.secondary; showTray(v); showDecision(v); },
     move: (card, to) => submit({ type: 'zone', hero: x.id, card, to, reason: 'moved by hand' }),
     repaint: () => showTray(v),
     toggleMove: () => { ui.pileEdit = !ui.pileEdit; showTray(v); },
@@ -1989,10 +2001,14 @@ function showTray(v: PlayView) {
   const tabs = heroTabs(v, x);
   if (x.exhausted || v.result) { tray.replaceChildren(...nodes(tabs)); return; }
   if (v.phase === 'select') {
-    tray.dataset.mode = 'list';
+    tray.dataset.mode = 'pick';
     if (x.ready && x.plan) {
+      // Ready, taken back with the button in the bar until the round starts: the chosen cards stand as the turn will show them.
       const plan = x.plan;
-      tray.replaceChildren(...nodes(tabs, h('div', { className: 'card-list committed' }, ...('cards' in plan ? plan.cards.map(c => peekable(cardEl(c, { size: 'list', picked: true, lead: c.id === plan.lead }), c)) : [])), pilesEl(handCtx(v, x))));
+      const row = h('div', { className: 'ps-row' }, ...('cards' in plan ? plan.cards.map(c => h('div', { className: 'pick-zone filled' },
+        cardEl(c, { size: 'small', lead: c.id === plan.lead, picked: c.id !== plan.lead, half: () => ({ state: 'preview' }), basic: () => ({ state: 'preview' }) }))) : []));
+      linkHalves(row);
+      tray.replaceChildren(...nodes(tabs, 'cards' in plan ? h('div', { className: 'pick-slots' }, row) : h('p', { className: 'tray-note', textContent: 'Long resting this round (initiative 99).' }), pilesEl(handCtx(v, x))));
       return;
     }
     tray.replaceChildren(...nodes(tabs, ...selectParts(handCtx(v, x))));
@@ -2020,7 +2036,7 @@ function showTray(v: PlayView) {
     if (!mine) return null;
     return { state: used.some(u => u.half === which) || used.length >= 2 ? 'blocked' as const : 'ready' as const, use: () => submit({ type: 'use', card: 'basic', half: which }) };
   };
-  const committed = h('div', { className: 'committed-cards', aria: { label: 'The cards in play this round' } }, ...plan.cards.map(c => cardEl(c, { size: 'full', lead: c.id === plan.lead, half: halfState(c), basic: basicState })));
+  const committed = h('div', { className: 'committed-cards', aria: { label: 'The cards in play this round' } }, ...plan.cards.map(c => cardEl(c, { size: 'small', lead: c.id === plan.lead, picked: c.id !== plan.lead, half: halfState(c), basic: basicState })));
   linkHalves(committed);
   tray.replaceChildren(...nodes(tabs,
     h('div', { className: 'turn-cards' }, itemColumn(x, mine, index => submit({ type: 'item', hero: x.id, index, to: 'use' })), committed),
