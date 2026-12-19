@@ -14,6 +14,8 @@ import { readHalf, describeAct, noBonus, type Bonus, type Command as HeroCommand
 import { heldRules, covers, applyBonus, applyDouble, guards, describeRule, ruleKey, type Held } from '../engine/bonus';
 import { areaLegal, areaTargets, bonusText, choiceFor, commandSub, commandTargets, isAuto, isPositive, payable, placeArea, stepLines, summonDef, type Choice, type HeroTurn } from '../engine/hero-turn';
 import { boardOf } from '../engine/geometry';
+import type { BlastAct, TileAct } from '../engine/text-rules';
+import { blastVictims, createHexes, DESTROYERS, DESTRUCTION, obstacleAt, propHere, tokenAt, trapAt } from '../engine/tiles';
 import { chosenOption, narrow, pendingOf, remaining, type Direct, type Extra, type MonsterMode, type MonsterStep, type MonsterTurn } from './monster-state';
 
 export const conditionNames = ['poison', 'wound', 'immobilize', 'disarm', 'stun', 'muddle', 'invisible', 'strengthen',
@@ -88,10 +90,13 @@ export interface Hero {
   acted?: string[];
   /** Uses spent of text bonuses and guards on cards in play (`card:index`), for those without use slots. */
   ruleUses?: Record<string, number>;
+  /** Gated bonuses (`card:index`) the card's own action has unlocked this round. */
+  unlocked?: string[];
 }
 /** A Frosthaven loot card: type and amount for 4 / 3 / 2 characters. */
 export interface LootCard { type: string; values: [number, number, number] }
-export interface Prop { id: string; kind: string; prefab: string; hex: Hex; hexes: Hex[]; room: string; rotation: number; gone: boolean; open: boolean; value?: number; section?: string; treasure?: string }
+/** `conditions`: what a trap applies besides its damage (`value`). `kind: 'destruction'` is a destruction token: a token, not an overlay tile. */
+export interface Prop { id: string; kind: string; prefab: string; hex: Hex; hexes: Hex[]; room: string; rotation: number; gone: boolean; open: boolean; value?: number; section?: string; treasure?: string; conditions?: string[]; owner?: string }
 export type OrderEntry = { kind: 'hero'; id: string; initiative: number; second: number } | { kind: 'monster'; classId: string; initiative: number };
 export interface Draw { attacker: string; target: string; cards: string[]; chosen: string; value: number; result: number; damage: number; text: string }
 export interface Proposal { seat: number; to: number; text: string }
@@ -143,14 +148,16 @@ export interface Command { id: string; revision: number; seat: number; action: A
 /** One pick in a character's turn (see src/engine/hero-turn.ts). */
 export type HeroStep =
   | { kind: 'pay'; option: number; element?: Element }
-  | { kind: 'move'; hex: Hex }
+  | { kind: 'move'; hex: Hex; /** Choose not to spring the traps the move crosses (only where the card allows). */ spare?: boolean }
   | { kind: 'attack'; targets?: string[]; anchor?: Hex; orient?: number }
   | { kind: 'targets'; targets: string[] }
   | { kind: 'force'; hex: Hex }
   | { kind: 'summon'; hex: Hex }
   | { kind: 'done'; reason?: string }
   | { kind: 'skip'; reason?: string }
-  | { kind: 'bonus'; card: number };
+  | { kind: 'bonus'; card: number }
+  /** A tile action: the hexes to create tiles in, the obstacle or trap to destroy, the token to designate; none with `instead: 'hurt'` takes the card's alternative. */
+  | { kind: 'hexes'; hexes: Hex[]; instead?: 'hurt' };
 
 export type Action =
   /** `keep`: the seat keeps the characters it already controls (a seat may control several). Without it the seat's other character is released, as saved tables expect. */
@@ -601,6 +608,14 @@ export function createRules(content: Content) {
     t.expiring = t.expiring.filter(x => x !== c);
     const past: Record<string, string> = { poison: 'poisoned', wound: 'wounded', stun: 'stunned', muddle: 'muddled', disarm: 'disarmed', immobilize: 'immobilized', impair: 'impaired', strengthen: 'strengthened', infect: 'infected', empower: 'empowered', enfeeble: 'enfeebled', chill: 'chilled', ward: 'warded', bane: 'baned' };
     return ` ${label(s, t.id)} is ${past[c] ?? c}.`;
+  }
+
+  /** A trap sprung on a figure: removed, with its damage and the conditions it applies (rulebook p. 13). */
+  function springTrap(s: PlayState, f: Figure, trap: Prop): string {
+    trap.gone = true;
+    let text = ` Trap sprung.${damage(s, f, trap.value ?? trapDamage(s), 'trap')}`;
+    for (const c of trap.conditions ?? []) if (f.alive && (conditionNames as readonly string[]).includes(c)) text += inflict(s, f, c as Condition, (figureStats(s, f)?.immunities ?? []).map(i => i.toLowerCase()));
+    return text;
   }
 
   /** The modifier deck a figure draws from: its own, its summoner's, or the monsters'. */
@@ -1550,6 +1565,7 @@ export function createRules(content: Content) {
     if (stickers.length) acts.push({ kind: 'manual', what: 'enhancement', text: `Enhancements on this half: ${stickers.map(e => e.sticker.replace(':', ' ')).join(', ')}. Apply them by hand.` });
     const source = card === 'basic' ? (half === 'top' ? 'basic Attack 2' : 'basic Move 2') : `${half} of ${content.cards.get(card)?.name}`;
     if (typeof card === 'number' && h.ruleUses) for (const k of Object.keys(h.ruleUses)) if (k.startsWith(`${card}:`)) delete h.ruleUses[k];
+    if (typeof card === 'number' && h.unlocked) h.unlocked = h.unlocked.filter(k => !k.startsWith(`${card}:`));
     const ht: HeroTurn = {
       hero: h.id, card, half, source, acts, done: acts.map(() => 'todo'), at: 0, consumes: structuredClone(read?.consumes ?? []), paid: [],
       infuse: read?.infuse ?? [], lost: read?.lost ?? false, active: read?.active ?? null, slots: read?.slots ?? [], trail: [], forces: [],
@@ -1595,6 +1611,21 @@ export function createRules(content: Content) {
     return { allyAdjacent: s.figures.some(x => near(x) && x.id !== me.id && !foe(x)), alone: !s.figures.some(x => near(x) && foe(x)) };
   }
 
+  /** How many times an attack's extra applies to a target: once in the spot it names, or once for each obstacle, objective or negative condition that counts. */
+  function extraCount(s: PlayState, me: Figure, t: Figure, e: Extract<HeroAct, { kind: 'attack' }>['extras'] extends (infer X)[] | undefined ? X : never, here: Record<'allyAdjacent' | 'alone', boolean>): number {
+    switch (e.when) {
+      case 'allyAdjacent': return here.allyAdjacent ? 1 : 0;
+      case 'alone': return here.alone ? 1 : 0;
+      case 'obstacleAdjacent': {
+        const around = near.map(n => ({ q: t.hex.q + n.q, r: t.hex.r + n.r }));
+        const obstacles = new Set(s.props.filter(p => !p.gone && p.kind === 'obstacle').flatMap(p => (p.hexes?.length ? p.hexes : [p.hex]).map(hexKey)));
+        return around.filter(h => obstacles.has(hexKey(h)) || s.figures.some(f => f.alive && f.kind === 'objective' && hexKey(f.hex) === hexKey(h))).length;
+      }
+      case 'negativeCondition': return t.conditions.filter(c => negative.includes(c)).length;
+      default: void me; return 0;
+    }
+  }
+
   /** Damage a card deals to the figures next to the character (or to the character), ignoring shields. */
   function heroDamage(s: PlayState, ht: HeroTurn, a: Extract<HeroAct, { kind: 'damage' }>): string {
     const me = fig(s, ht.hero)!;
@@ -1604,6 +1635,54 @@ export function createRules(content: Content) {
     if (!victims.length) return ` Nobody is adjacent to suffer ${a.amount} damage.`;
     let text = '';
     for (const v of victims) if (v.alive) text += damage(s, v, a.amount, ht.source);
+    return text;
+  }
+
+  // ---- tiles and tokens (rulebook p. 30, src/engine/tiles.ts) ----
+  const tilesOf = (ht: HeroTurn) => (ht.tiles ??= { created: [], destroyed: [], designated: [] });
+
+  /** Places an obstacle or trap tile in a hex (nothing is checked here: the caller has offered only legal hexes). */
+  function placeTile(s: PlayState, who: Figure, a: Pick<TileAct, 'what' | 'damage' | 'conditions'>, hex: Hex): void {
+    const kind = a.what === 'trap' ? 'trap' : 'obstacle';
+    s.props.push({ id: `t${s.props.length}`, kind, prefab: kind, hex: { q: hex.q, r: hex.r }, hexes: [{ q: hex.q, r: hex.r }], room: roomsAt(hex)[0] ?? who.room, rotation: 0, gone: false, open: false, owner: who.id,
+      ...(kind === 'trap' ? { value: a.damage ?? trapDamage(s), ...(a.conditions.length ? { conditions: [...a.conditions] } : {}) } : {}) });
+  }
+  /** Removes an overlay tile; a Demolitionist's destroyed obstacle leaves a destruction token on each hex it covered. */
+  function razeTile(s: PlayState, who: Figure, p: Prop, token: boolean): string {
+    p.gone = true;
+    if (token) for (const h of p.hexes?.length ? p.hexes : [p.hex]) if (!tokenAt(s, h)) s.props.push({ id: `t${s.props.length}`, kind: DESTRUCTION, prefab: DESTRUCTION, hex: { q: h.q, r: h.r }, hexes: [{ q: h.q, r: h.r }], room: roomsAt(h)[0] ?? who.room, rotation: 0, gone: false, open: false, owner: who.id });
+    return ` ${label(s, who.id)} destroys the ${p.kind} at (${p.hex.q}, ${p.hex.r}).`;
+  }
+  const leavesTokens = (s: PlayState, hero: string) => DESTROYERS.includes(heroOf(s, hero)?.member.classId ?? '');
+
+  /** Damage and conditions to the figures around the tiles a half created, destroyed or designated. */
+  function heroBlast(s: PlayState, ht: HeroTurn, a: BlastAct): string {
+    const owner = ownerOf(s, ht.hero);
+    const where = a.of === 'target' ? (ht.last ?? []).map(id => fig(s, id)?.hex).filter((x): x is Hex => Boolean(x)) : ht.tiles?.[a.of] ?? [];
+    let text = '';
+    if (!where.length) return text;
+    for (const id of blastVictims(s, ht.hero, where, a.who, a.reach)) {
+      const v = fig(s, id)!;
+      if (a.amount) text += damage(s, v, a.amount, 'tile');
+      for (const c of a.conditions) if (v.alive) text += heroEffect(s, ht, { kind: 'condition', condition: c, range: 0, targets: 1, self: false, ally: false, enemy: false }, [id]);
+    }
+    if (a.xp && owner) { owner.xp += a.xp; text += ` ${owner.member.name} gains ${a.xp} XP.`; }
+    return text;
+  }
+
+  /** Obstacles for the hexes an attack's targets left (rulebook p. 30: only a featureless hex takes one, and the map may not be cut in two). */
+  function placeVacated(s: PlayState, ht: HeroTurn): string {
+    const hexes = ht.vacated ?? [];
+    ht.vacated = undefined;
+    const who = fig(s, ht.hero)!;
+    let text = '';
+    for (const hex of hexes) {
+      const legal = createHexes(content, s, ht.hero, { kind: 'tile', do: 'create', what: 'obstacle', count: 1, range: 99, adjacent: false, conditions: [], text: '' }, { ignoreSight: true });
+      if (!legal.some(h => hexKey(h) === hexKey(hex))) continue;
+      placeTile(s, who, { what: 'obstacle', conditions: [] }, hex);
+      tilesOf(ht).created.push({ q: hex.q, r: hex.r });
+      text += ` An obstacle appears at (${hex.q}, ${hex.r}).`;
+    }
     return text;
   }
 
@@ -1642,6 +1721,7 @@ export function createRules(content: Content) {
     const h = ownerOf(s, ht.hero)!;
     let text = '';
     if (a.kind === 'damage') return heroDamage(s, ht, a);
+    if (a.kind === 'blast') return heroBlast(s, ht, a);
     if (a.kind === 'rule') return ` ${content.cards.get(ht.card as number)?.name ?? 'The card'} ${describeRule(a.rule)}.`;
     for (const id of ids) {
       const t = fig(s, id);
@@ -1668,7 +1748,12 @@ export function createRules(content: Content) {
         default: break;
       }
     }
-    if (a.kind === 'loot') { h.loot = Math.max(h.loot ?? 0, a.range); text += ` Loot ${a.range} at the end of the turn.`; }
+    if (a.kind === 'loot' && a.entered) {
+      // Loot every hex the move crossed (p. 22: loot is picked up from the hex you stand in).
+      const me = fig(s, ht.hero)!; const at = me.hex;
+      for (const hx of ht.trail) { me.hex = hx; text += lootHex(s, me); }
+      me.hex = at;
+    } else if (a.kind === 'loot') { h.loot = Math.max(h.loot ?? 0, a.range); text += ` Loot ${a.range} at the end of the turn.`; }
     return text;
   }
 
@@ -1749,6 +1834,7 @@ export function createRules(content: Content) {
         }
         break;
       }
+      if (ht.vacated?.length) text += placeVacated(s, ht);
       const i = ht.done.indexOf('todo');
       ht.at = i < 0 ? ht.acts.length : i;
       if (i < 0) break;
@@ -1764,10 +1850,12 @@ export function createRules(content: Content) {
   }
 
   /** Folds a paid consume's bonus into the action it improves, or adds the action it brings. */
-  function heroMerge(s: PlayState, ht: HeroTurn, idx: number, b: Bonus): string {
+  function heroMerge(s: PlayState, ht: HeroTurn, idx: number, b: Bonus, extra: HeroAct[] = []): string {
     const h = ownerOf(s, ht.hero)!;
     let text = '';
     const add = (a: HeroAct) => { ht.acts.push(a); ht.done.push('todo'); };
+    // What the element brings besides a bigger number: whole actions of its own (damage around the tiles, a heal).
+    for (const x of extra) add(structuredClone(x));
     const a = ht.acts[idx];
     if (a?.kind === 'command') {
       // What a commander pays for goes to the ability the commanded figure performs.
@@ -1785,6 +1873,7 @@ export function createRules(content: Content) {
     } else if (a?.kind === 'move') a.value += b.move;
     else if (a?.kind === 'heal') a.value += b.heal;
     else if (a?.kind === 'defence') a.shield += b.shield;
+    else if (a?.kind === 'damage') a.amount += b.damage;
     const attack = a?.kind === 'attack' ? a : null;
     if (!attack && (b.attack || b.pierce || b.push || b.pull || b.range || b.target)) add({ kind: 'manual', what: 'consume', text: 'The consumed element improves an action this half does not have: apply it by hand.' });
     if (!a || a.kind !== 'move') if (b.move) add({ kind: 'move', value: b.move, mode: 'walk' });
@@ -1831,7 +1920,7 @@ export function createRules(content: Content) {
         need(el && ready.includes(el), ready.length ? 'Choose which element to consume.' : 'No element is ready for that.');
         s.elements[el!] = 0;
         ht!.paid.push(step.option);
-        text = ` ${owner.member.name} consumes ${el}.${heroMerge(s, ht!, at, opt.bonus)}`;
+        text = ` ${owner.member.name} consumes ${el}.${heroMerge(s, ht!, at, opt.bonus, opt.extra)}`;
         break;
       }
       case 'skip': {
@@ -1839,7 +1928,7 @@ export function createRules(content: Content) {
         if (ht!.forces.length) { const fo = ht!.forces.shift()!; text = ` ${label(s, fo.target)} is not ${fo.how === 'push' ? 'pushed' : 'pulled'}.${ruling(seat, step.reason)}`; break; }
         const ch = choiceFor(content, s, ht!);
         const none = !ch || (ch.kind === 'move' && !ch.hexes.length) || (ch.kind === 'attack' && !ch.area && !ch.targets.length) || (ch.kind === 'attack' && ch.area && !ch.area.anchors.length)
-          || (ch.kind === 'targets' && !ch.targets.length) || (ch.kind === 'summon' && !ch.hexes.length);
+          || (ch.kind === 'targets' && !ch.targets.length) || (ch.kind === 'summon' && !ch.hexes.length) || (ch.kind === 'hexes' && !ch.hexes.length && !ch.hurt);
         text = ` ${owner.member.name} skips ${describeAct(a!)}${none ? ' (nothing legal)' : ''}.${none && !step.reason ? '' : ruling(seat, step.reason)}`;
         ht!.done[idx] = 'skipped'; ht!.left = undefined;
         break;
@@ -1858,7 +1947,8 @@ export function createRules(content: Content) {
         const opt = c.hexes.find(x => hexKey(x.hex) === hexKey(step.hex));
         need(opt, 'That hex is out of reach.');
         const trap = (h: Hex) => s.props.some(p => !p.gone && p.kind === 'trap' && hexKey(p.hex) === hexKey(h));
-        const springs = c.mode === 'fly' ? [] : c.mode === 'walk' ? opt!.path.slice(1).filter(trap) : trap(opt!.hex) ? [opt!.hex] : [];
+        need(!step.spare || (a as Extract<HeroAct, { kind: 'move' }>).spare, 'This move cannot avoid traps.');
+        const springs = step.spare || c.mode === 'fly' ? [] : c.mode === 'walk' ? opt!.path.slice(1).filter(trap) : trap(opt!.hex) ? [opt!.hex] : [];
         const door = s.props.find(p => p.kind === 'door' && !p.open && hexKey(p.hex) === hexKey(step.hex));
         run({ type: 'move', figure: ht!.hero, hex: opt!.hex, route: opt!.path, springs });
         if (!live(cur)) break;
@@ -1892,13 +1982,15 @@ export function createRules(content: Content) {
         const ownHero = ownerOf(s, ht!.hero);
         const spotRules = ownHero && ownHero.id === ht!.hero ? heldRules(content, ownHero, { card: ht!.card, half: ht!.half }).filter(x => x.rule.kind === 'bonus' && x.rule.when && covers(x.rule, fa, me.conditions)) : [];
         const spotUsed: Held[] = [];
+        const standing: { id: string; hex: Hex }[] = [];
         for (const id of targets) {
           if (cur.result || !fig(cur, ht!.hero)?.alive) break;
           if (!fig(cur, id)?.alive) continue;
           const af = a as Extract<HeroAct, { kind: 'attack' }>;
           const here = spotsOf(cur, fig(cur, ht!.hero)!, fig(cur, id)!);
           let value = af.value; let pierce = af.pierce; const conds: string[] = [...af.conditions]; let hit = 0; let xpGain = 0;
-          for (const e of af.extras ?? []) if (here[e.when]) { value += e.attack; xpGain += e.xp; conds.push(...e.conditions); hit++; }
+          for (const e of af.extras ?? []) { const n = extraCount(cur, fig(cur, ht!.hero)!, fig(cur, id)!, e, here); if (n) { value += e.attack * n; xpGain += e.xp * n; conds.push(...e.conditions); hit++; } }
+          standing.push({ id, hex: { ...fig(cur, id)!.hex } });
           const bothHere = Boolean(af.bothAdvantage) && hit > 0 && hit === (af.extras ?? []).length;
           if (bothHere) xpGain += 1;
           for (const x of spotRules) {
@@ -1917,7 +2009,7 @@ export function createRules(content: Content) {
           if (ht!.by?.reflect && cur.lastDraw && cur.lastDraw.damage > 0 && fig(cur, ht!.hero)?.alive) text += damage(cur, fig(cur, ht!.hero)!, cur.lastDraw.damage, 'reflected');
           if (af.xpEach) { const gains = ownerOf(cur, ht!.hero); if (gains) gains.xp += af.xpEach; }
           if (t?.alive && !nulled) {
-            if (af.push) live(cur)!.forces.push({ target: id, how: 'push', amount: af.push });
+            if (af.push) live(cur)!.forces.push({ target: id, how: 'push', amount: af.push, ...(af.map?.smash ? { smash: af.map.smash } : {}) });
             if (af.pull) live(cur)!.forces.push({ target: id, how: 'pull', amount: af.pull });
           }
         }
@@ -1926,6 +2018,14 @@ export function createRules(content: Content) {
         const lt = live(cur)!;
         if (spotUsed.length) (lt.pending ??= {})[idx] = [...(lt.pending?.[idx] ?? []), ...spotUsed.map(x => ({ card: x.card, half: x.half, index: x.index }))];
         if (af.xpEach) text += ` +${af.xpEach} XP for each target.`;
+        if (af.map?.obstacleAt) {
+          // Where the targets stood: for each that fell, or for every target once it has been pushed off (placed when the push is done).
+          const fell = standing.filter(x => !fig(cur, x.id)?.alive);
+          const place = af.map.obstacleAt === 'killed' ? fell : standing;
+          const gains = ownerOf(cur, ht!.hero);
+          if (af.map.killXp && fell.length && gains) { gains.xp += af.map.killXp * fell.length; text += ` ${owner.member.name} gains ${af.map.killXp * fell.length} XP for the kill${fell.length === 1 ? '' : 's'}.`; }
+          lt.vacated = [...(lt.vacated ?? []), ...place.map(x => x.hex)];
+        }
         for (const cond of af.self) if (fig(cur, ht!.hero)?.alive) text += heroEffect(cur, lt, { kind: 'condition', condition: cond, range: 0, targets: 1, self: true, ally: false, enemy: false }, [ht!.hero]);
         (cur.heroTurn!.sub ? cur.heroTurn! : lt).last = targets;
         finish('done');
@@ -1958,8 +2058,63 @@ export function createRules(content: Content) {
         need(opt, 'That is not a legal end for the push or pull.');
         const fo = ht!.forces[0];
         const forceHero = fig(s, ht!.hero)!;
+        // A push that drives the target through obstacles destroys each, and the target suffers for it.
+        let smashed = 0;
+        if (fo.smash) for (const hx of opt!.path.slice(1)) { const ob = obstacleAt(cur, hx); if (ob) { text += razeTile(cur, forceHero, ob, leavesTokens(cur, forceHero.id)); smashed++; } }
         run({ type: 'move', figure: fo.target, hex: opt!.hex, forced: fo.how, path: opt!.path, by: forceHero.id, amount: fo.amount });
+        if (fo.smash && smashed) {
+          const victim = fig(cur, fo.target);
+          if (victim?.alive) text += damage(cur, victim, fo.smash.damage * smashed, 'smashed');
+          const gains = ownerOf(cur, ht!.hero);
+          if (fo.smash.xp && gains) { gains.xp += fo.smash.xp * smashed; text += ` ${gains.member.name} gains ${fo.smash.xp * smashed} XP.`; }
+        }
         if (cur.heroTurn) cur.heroTurn.forces.shift();
+        break;
+      }
+      case 'hexes': {
+        need(a?.kind === 'tile' && !ht!.forces.length, 'There is no tile action to resolve now.');
+        const ta = a as TileAct;
+        const c = choiceFor(content, s, ht!) as Extract<Choice, { kind: 'hexes' }>;
+        const me = fig(s, ht!.hero)!;
+        const hexes = [...new Map((step.hexes ?? []).map(x => [hexKey(x), x])).values()];
+        const ownerHero = ownerOf(s, ht!.hero);
+        const tiles = tilesOf(ht!);
+        const unlock = () => { if (ta.unlocks && typeof ht!.card === 'number' && ownerHero && ownerHero.id === ht!.hero) ownerHero.unlocked = [...(ownerHero.unlocked ?? []), ruleKey(ht!.card, idx + ta.unlocks)]; };
+        if (!hexes.length) {
+          need(step.instead === 'hurt' && ta.orHurt, `Choose ${ta.do === 'create' ? 'where to create it' : ta.do === 'destroy' ? 'what to destroy' : 'the hex'}, or skip it.`);
+          text = ` ${owner.member.name} suffers ${ta.orHurt} damage instead.${damage(s, me, ta.orHurt!, 'paying for it')}`;
+          unlock();
+          ht!.done[idx] = 'done';
+          break;
+        }
+        need(hexes.length <= ta.count && (ta.do === 'create' || hexes.length === 1), `Choose ${ta.do === 'create' ? `1 to ${ta.count} hexes` : 'one hex'}.`);
+        need(hexes.every(x => c.hexes.some(y => hexKey(y) === hexKey(x))), ta.do === 'create' ? 'A tile cannot go in that hex.' : 'There is nothing there for that action.');
+        if (ta.do === 'create') {
+          for (const hx of hexes) {
+            // Each placement is checked against the table as the ones before it left it (two obstacles may not together cut the map).
+            need(createHexes(content, cur, ht!.hero, ta).some(y => hexKey(y) === hexKey(hx)), 'Those tiles together would cut the map in two.');
+            placeTile(cur, me, ta, hx);
+            tiles.created.push({ q: hx.q, r: hx.r });
+          }
+          text = ` ${owner.member.name} creates ${hexes.length === 1 ? 'a' : hexes.length} ${ta.what === 'trap' ? `${ta.damage ?? trapDamage(cur)}-damage trap${hexes.length === 1 ? '' : 's'}${ta.conditions.length ? ` (${ta.conditions.join(', ')})` : ''}` : `obstacle${hexes.length === 1 ? '' : 's'}`} at ${hexes.map(x => `(${x.q}, ${x.r})`).join(' and ')}.`;
+        } else if (ta.do === 'destroy') {
+          const hx = hexes[0];
+          const prop = ta.what === 'trap' ? trapAt(cur, hx) : obstacleAt(cur, hx);
+          need(prop, 'There is nothing there to destroy.');
+          text = razeTile(cur, me, prop!, ta.what === 'obstacle' && leavesTokens(cur, ht!.hero));
+          for (const h of prop!.hexes?.length ? prop!.hexes : [prop!.hex]) tiles.destroyed.push({ q: h.q, r: h.r });
+          if (ta.ifDo) {
+            if (ta.ifDo.xp && ownerHero) { ownerHero.xp += ta.ifDo.xp; text += ` ${owner.member.name} gains ${ta.ifDo.xp} XP.`; }
+            const then = ta.ifDo.then.map(x => structuredClone(x) as HeroAct);
+            ht!.acts.splice(idx + 1, 0, ...then); ht!.done.splice(idx + 1, 0, ...then.map(() => 'todo' as const));
+            for (const o of ht!.consumes) if (o.at > idx) o.at += then.length;
+          }
+          unlock();
+        } else {
+          tiles.designated.push({ q: hexes[0].q, r: hexes[0].r });
+          text = ` ${owner.member.name} designates (${hexes[0].q}, ${hexes[0].r}).`;
+        }
+        ht!.done[idx] = 'done';
         break;
       }
       case 'summon': {
@@ -2175,7 +2330,7 @@ export function createRules(content: Content) {
           : action.forced && Array.isArray(action.path) ? [...action.path.slice(1).map(hexKey).filter(k => k !== key), key] : [key];
         for (const k of crossed) {
           const trap = s.props.find(p => !p.gone && p.kind === 'trap' && hexKey(p.hex) === k);
-          if (trap && f!.kind !== 'summon' && f!.alive && !(action.forced && f!.flying)) { trap.gone = true; s.event += ` Trap sprung.${damage(s, f!, trap.value ?? trapDamage(s), 'trap')}`; }
+          if (trap && f!.kind !== 'summon' && f!.alive && !(action.forced && f!.flying)) s.event += springTrap(s, f!, trap);
         }
         s.event += checkResult(s);
         return s;
@@ -2316,8 +2471,7 @@ export function createRules(content: Content) {
       case 'trap': {
         const f = fig(s, action.figure); const p = s.props.find(x => x.id === action.prop);
         need(f && p && !p.gone && p.kind === 'trap', 'No trap there.');
-        p!.gone = true;
-        s.event = `Trap sprung on ${label(s, f!.id)}.${damage(s, f!, p!.value ?? trapDamage(s), 'trap')}${ruling(seat, action.reason)}${checkResult(s)}`;
+        s.event = `Trap sprung on ${label(s, f!.id)}.${springTrap(s, f!, p!).replace(' Trap sprung.', '')}${ruling(seat, action.reason)}${checkResult(s)}`;
         return s;
       }
       case 'long-rest': {

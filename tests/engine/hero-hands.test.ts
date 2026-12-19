@@ -35,7 +35,7 @@ for (const [edition, names] of families) for (const name of names) {
       try { history.push(rules.apply(history, command)); journal.commands.push(command); return true; } catch (e) { refused.push(`${action.type}: ${(e as Error).message}`); return false; }
     };
     const now = () => history.at(-1)!;
-    const stats = { halves: 0, moves: 0, attacks: 0, targets: 0, areas: 0, forces: 0, summons: 0, pays: 0, manual: 0, skipped: 0 };
+    const stats = { halves: 0, moves: 0, attacks: 0, targets: 0, areas: 0, forces: 0, summons: 0, tiles: 0, pays: 0, manual: 0, skipped: 0 };
     const monsters = () => { for (let i = 0; i < 300; i++) { const a = nextMonsterAction(content, rules, now()); if (!a) { const p = rules.view(history, 0).monsters.turn?.pending; if (!p) return; submit({ type: 'monster', step: { kind: 'pick', choice: p.kind, value: p.options[0].value } }); continue; } submit(a); } };
     /** Resolves what the table asks for the half in progress, taking the first legal option. */
     const resolve = () => {
@@ -51,6 +51,7 @@ for (const [edition, names] of families) for (const name of names) {
           else { step = c.targets.length ? { kind: 'attack', targets: c.targets.slice(0, c.count === 'all' ? c.targets.length : c.count) } : { kind: 'skip' }; if (c.targets.length) stats.attacks++; }
         } else if (c.kind === 'targets') { step = c.targets.length ? { kind: 'targets', targets: c.targets.slice(0, c.count === 'all' ? c.targets.length : c.count) } : { kind: 'skip' }; if (c.targets.length) stats.targets++; }
         else if (c.kind === 'force') { step = c.hexes.length ? { kind: 'force', hex: c.hexes[0].hex } : { kind: 'skip' }; if (c.hexes.length) stats.forces++; }
+        else if (c.kind === 'hexes') { step = c.hexes.length ? { kind: 'hexes', hexes: c.hexes.slice(0, c.count) } : c.hurt ? { kind: 'hexes', hexes: [], instead: 'hurt' } : { kind: 'skip' }; if (c.hexes.length) stats.tiles++; }
         else if (c.kind === 'summon') { step = c.hexes.length ? { kind: 'summon', hex: c.hexes[0] } : { kind: 'skip' }; if (c.hexes.length) stats.summons++; }
         else { stats.manual++; step = { kind: 'done', reason: 'by hand' }; }
         if (step.kind === 'skip') stats.skipped++;

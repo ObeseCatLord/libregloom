@@ -36,6 +36,7 @@ export function heldRules(content: Content, h: Hero, inProgress?: { card: number
     if (!read.active) continue;
     read.acts.forEach((a, index) => {
       if (a.kind !== 'rule') return;
+      if (a.rule.kind === 'bonus' && a.rule.gate && !(h.unlocked ?? []).includes(ruleKey(card, index))) return;
       const slots = h.uses?.[card];
       const spent = h.ruleUses?.[ruleKey(card, index)] ?? 0;
       const count = a.rule.count;

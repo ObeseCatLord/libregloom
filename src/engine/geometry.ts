@@ -114,7 +114,7 @@ export function reachable(s: Board, id: string, budget: number, mode: 'move' | '
 }
 
 /** End hexes of a push (away from `from`) or pull (towards it) of up to `amount` hexes. */
-export function forced(s: Board, id: string, from: Hex, amount: number, mode: 'push' | 'pull'): Map<string, Reach> {
+export function forced(s: Board, id: string, from: Hex, amount: number, mode: 'push' | 'pull', smash = false): Map<string, Reach> {
   const target = figure(s, id);
   const result = new Map<string, Reach>();
   if (!target) return result;
@@ -125,7 +125,7 @@ export function forced(s: Board, id: string, from: Hex, amount: number, mode: 'p
       const tile = tiles.get(hexKey(to));
       const closer = distance(to, from) < distance(hex, from);
       const farther = distance(to, from) > distance(hex, from);
-      return tile && revealed(s, tile) && tile.terrain !== 'obstacle' && tile.door !== 'closed' && !at(s, to)
+      return tile && revealed(s, tile) && (smash || tile.terrain !== 'obstacle') && tile.door !== 'closed' && !at(s, to)
         && !path.some(p => hexKey(p) === hexKey(to)) && (mode === 'push' ? farther : closer);
     });
     if (!options.length) {
@@ -138,7 +138,7 @@ export function forced(s: Board, id: string, from: Hex, amount: number, mode: 'p
     }
     for (const to of options) {
       const tile = tiles.get(hexKey(to))!;
-      const extra = target.flying ? [] : tile.terrain === 'trap' ? [`springs the trap at (${to.q}, ${to.r})`]
+      const extra = tile.terrain === 'obstacle' ? [`smashes the obstacle at (${to.q}, ${to.r})`] : target.flying ? [] : tile.terrain === 'trap' ? [`springs the trap at (${to.q}, ${to.r})`]
         : tile.terrain === 'hazardous' ? [`forced through hazardous terrain at (${to.q}, ${to.r})`] : [];
       walk([...path, to], [...notes, ...extra]);
     }

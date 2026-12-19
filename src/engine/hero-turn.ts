@@ -13,6 +13,7 @@ import { describeAct, elementList } from './hero-read';
 import { add, boardOf, distance, enemies, figure, forced, neighbors, reachable, tileMap, revealed, type Board, type Reach } from './geometry';
 import type { AreaPattern } from './fixture';
 import { Grid } from './ai-grid';
+import { createHexes, designateHexes, destroyHexes } from './tiles';
 import { Sight } from './ai-sight';
 import { monsterRules, sceneFromBoard, symmetry } from './monster-ai';
 import type { AiRuleSetId } from './fixture';
@@ -27,7 +28,7 @@ function aiRulesFor(content: Content): AiRuleSetId {
   }
 }
 
-export type Force = { target: string; how: 'push' | 'pull'; amount: number };
+export type Force = { target: string; how: 'push' | 'pull'; amount: number; /** A push that may drive the target through obstacles: each is destroyed, and the target suffers this damage (rulebook p. 30 manipulation, the card's own sentence). */ smash?: { damage: number; xp: number } };
 /** The half being played: its actions in order, which are done, and what is owed (elements paid, pushes still to place). */
 export type HeroTurn = {
   hero: string; card: number | 'basic'; half: Half; source: string;
@@ -51,6 +52,10 @@ export type HeroTurn = {
   commanded?: string[];
   /** Set on a nested turn: who commands it and what comes of it. */
   by?: Commanded;
+  /** The hexes this half's tile actions touched: tiles created, obstacles destroyed, hexes designated (what the damage that follows reaches). */
+  tiles?: { created: Hex[]; destroyed: Hex[]; designated: Hex[] };
+  /** Hexes where an attack's targets stood, to place obstacles once the attack (and its push) is done. */
+  vacated?: Hex[];
 };
 /** A commanded ability's terms (rulebook p. 30-31). */
 export type Commanded = {
@@ -74,6 +79,8 @@ export type Choice =
   | { kind: 'targets'; what: 'heal' | 'defence' | 'condition' | 'force' | 'command'; count: number | 'all'; targets: string[]; /** For a command: why nobody is on offer. */ note?: string }
   | { kind: 'force'; target: string; how: 'push' | 'pull'; amount: number; hexes: { hex: Hex; path: Hex[]; notes: string[] }[] }
   | { kind: 'summon'; hexes: Hex[] }
+  /** A tile action: pick hexes to create tiles in, an obstacle to destroy, a destruction token to designate. `hurt`: the character may suffer this much instead. */
+  | { kind: 'hexes'; what: 'create' | 'destroy' | 'designate'; tile: 'obstacle' | 'trap' | 'destruction'; count: number; hexes: Hex[]; hurt?: number; note?: string }
   | { kind: 'manual'; text: string };
 
 export const ORIENTATIONS = 12;
@@ -233,7 +240,11 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
       const targets = commandTargets(content, s, ht, a);
       return { kind: 'targets', what: 'command', count: 1, targets, ...(targets.length ? {} : { note: 'Nobody can perform that (out of reach, out of sight, or unable to).' }) };
     }
-    case 'loot': case 'damage': case 'rule': return null;
+    case 'tile': {
+      const hexes = a.do === 'create' ? createHexes(content, s, ht.hero, a) : a.do === 'destroy' ? destroyHexes(content, s, ht.hero, a, ht.trail) : designateHexes(content, s, ht.hero, a);
+      return { kind: 'hexes', what: a.do, tile: a.what, count: a.count, hexes, ...(a.orHurt ? { hurt: a.orHurt } : {}), ...(hexes.length ? {} : { note: a.do === 'create' ? 'No empty hex fits (an obstacle may not cut the map in two).' : a.do === 'destroy' ? 'Nothing to destroy there.' : 'No destruction token in reach.' }) };
+    }
+    case 'loot': case 'damage': case 'rule': case 'blast': return null;
     case 'manual': return { kind: 'manual', text: a.text };
   }
 }
@@ -315,14 +326,14 @@ export function commandTargets(content: Content, s: PlayState, root: HeroTurn, a
 function forceChoice(content: Content, s: PlayState, ht: HeroTurn, f: Force): Choice {
   const board = boardOf(content, s);
   const me = figure(board, ht.hero)!;
-  const hexes = [...forced(board, f.target, me.hex, f.amount, f.how).values()].map(r => ({ hex: r.path.at(-1)!, path: r.path, notes: r.notes }));
+  const hexes = [...forced(board, f.target, me.hex, f.amount, f.how, Boolean(f.smash)).values()].map(r => ({ hex: r.path.at(-1)!, path: r.path, notes: r.notes }));
   return { kind: 'force', target: f.target, how: f.how, amount: f.amount, hexes };
 }
 
 /** Whether an action needs nobody's pick: it applies to the character alone, or is a bare bookkeeping step. */
 export function isAuto(a: HeroAct): boolean {
   switch (a.kind) {
-    case 'loot': case 'damage': case 'rule': return true;
+    case 'loot': case 'damage': case 'rule': case 'blast': return true;
     case 'heal': case 'defence': return a.self && !a.ally && a.range === 0 || (a.self && !a.ally);
     case 'condition': return a.self && !a.ally && !a.enemy;
     default: return false;
@@ -351,7 +362,7 @@ export function summonDef(content: Content, classId: string, a: { name: string; 
 /** "+1 attack, wound, 1 XP" for a consume's bonus. */
 export function bonusText(b: Bonus): string {
   const parts: string[] = [];
-  for (const k of ['attack', 'range', 'target', 'move', 'heal', 'shield', 'pierce', 'push', 'pull'] as const) if (b[k]) parts.push(`+${b[k]} ${k}`);
+  for (const k of ['attack', 'range', 'target', 'move', 'heal', 'shield', 'pierce', 'push', 'pull', 'damage'] as const) if (b[k]) parts.push(`+${b[k]} ${k}`);
   parts.push(...b.conditions);
   if (b.xp) parts.push(`${b.xp} XP`);
   return parts.join(', ');
