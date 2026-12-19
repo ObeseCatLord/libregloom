@@ -111,3 +111,13 @@ test('a guest mark reaches the host once and is acknowledged; a bad or oversize 
     assert.deepEqual(acks, ['mark-0001']);
   } finally { guest.close(); host.close(); net.close(); useTransport(wire); }
 });
+
+test('two tabs of one browser keep the marks the other wrote', () => {
+  const mem = new Map<string, string>();
+  const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } };
+  const a = new MarkStore(storage, 'a'), b = new MarkStore(storage, 'b');
+  a.add(mark(1));
+  b.add(mark(2));
+  a.add(mark(3));
+  assert.deepEqual(new MarkStore(storage, 'c').list().map(m => m.id).sort(), [mark(1).id, mark(2).id, mark(3).id].sort());
+});

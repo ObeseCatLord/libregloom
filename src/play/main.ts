@@ -1592,7 +1592,10 @@ function propFacts(v: PlayView, prop: PlayView['board']['props'][number]): { tit
   switch (prop.kind) {
     case 'trap': {
       const damage = prop.value ?? trapDamage;
-      return { title: 'Trap', lines: [`${damage} damage to the figure that springs it.`, 'Springs when a figure stops on it, or is pushed or pulled across it (summons and flyers moved by force do not); it is removed once sprung.'] };
+      const conds = (prop as { conditions?: string[] }).conditions ?? [];
+      const effect = [damage ? `${damage} damage` : '', ...conds].filter(Boolean);
+      const words = effect.length > 1 ? `${effect.slice(0, -1).join(', ')} and ${effect.at(-1)}` : effect[0] ?? 'nothing';
+      return { title: 'Trap', lines: [`${words[0].toUpperCase()}${words.slice(1)} to the figure that springs it.`, 'Springs when a figure stops on it, or is pushed or pulled across it (summons and flyers moved by force do not); it is removed once sprung.'] };
     }
     case 'loot': {
       const coins = prop.value ?? 1;

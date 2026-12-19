@@ -114,34 +114,47 @@ export class MarkStore {
   private saved: Saved;
   constructor(private readonly store: Store | null, readonly session: string = crypto.randomUUID()) {
     this.saved = { schema: MARK_SCHEMA, session, marks: [], errors: [] };
-    if (store) {
-      try {
-        const raw = JSON.parse(store.getItem(KEY) ?? 'null') as unknown;
-        if (isObject(raw) && raw.schema === MARK_SCHEMA && Array.isArray(raw.marks)) {
-          const marks: Mark[] = [];
-          for (const m of raw.marks) { try { marks.push(validateMark(m)); } catch { /* a damaged mark is dropped */ } }
-          this.saved = { schema: MARK_SCHEMA, session: typeof raw.session === 'string' ? raw.session : session, marks, errors: Array.isArray(raw.errors) ? (raw.errors as ErrorRecord[]).filter(e => isObject(e) && typeof e.message === 'string').slice(-LIMITS.errors) : [] };
-        }
-      } catch { /* unreadable storage starts empty */ }
-    }
+    const read = this.read();
+    if (read) this.saved = { ...read, session: read.session ?? session };
   }
-  list(): readonly Mark[] { return this.saved.marks; }
+  /** What another tab of this browser kept, so a write here does not throw its marks away. */
+  private read(): (Omit<Saved, 'session'> & { session?: string }) | null {
+    if (!this.store) return null;
+    try {
+      const raw = JSON.parse(this.store.getItem(KEY) ?? 'null') as unknown;
+      if (!isObject(raw) || raw.schema !== MARK_SCHEMA || !Array.isArray(raw.marks)) return null;
+      const marks: Mark[] = [];
+      for (const m of raw.marks) { try { marks.push(validateMark(m)); } catch { /* a damaged mark is dropped */ } }
+      return { schema: MARK_SCHEMA, session: typeof raw.session === 'string' ? raw.session : undefined, marks, errors: Array.isArray(raw.errors) ? (raw.errors as ErrorRecord[]).filter(e => isObject(e) && typeof e.message === 'string').slice(-LIMITS.errors) : [] };
+    } catch { return null; /* unreadable storage */ }
+  }
+  /** Takes in the marks another tab wrote since this one last looked (its own copy of a mark wins). */
+  private sync() {
+    const other = this.read();
+    if (!other) return;
+    const mine = new Set(this.saved.marks.map(m => m.id));
+    const theirs = other.marks.filter(m => !mine.has(m.id));
+    if (theirs.length) this.saved.marks = [...this.saved.marks, ...theirs].sort((a, b) => a.at.localeCompare(b.at));
+  }
+  list(): readonly Mark[] { this.sync(); return this.saved.marks; }
   errors(): readonly ErrorRecord[] { return this.saved.errors; }
   get(id: string) { return this.saved.marks.find(m => m.id === id); }
   /** Keeps a mark (a mark with an id already here is left alone). Returns whether it was new. */
   add(mark: Mark): boolean {
+    this.sync();
     if (this.get(mark.id)) return false;
     this.saved.marks.push(mark);
     this.write();
     return true;
   }
   update(id: string, patch: Partial<Mark>) {
+    this.sync();
     const i = this.saved.marks.findIndex(m => m.id === id);
     if (i < 0) return;
     this.saved.marks[i] = { ...this.saved.marks[i], ...patch };
     this.write();
   }
-  remove(id: string) { this.saved.marks = this.saved.marks.filter(m => m.id !== id); this.write(); }
+  remove(id: string) { this.sync(); this.saved.marks = this.saved.marks.filter(m => m.id !== id); this.write(); }
   clear() { this.saved.marks = []; this.saved.errors = []; this.write(); }
   addError(e: ErrorRecord) {
     const last = this.saved.errors.at(-1);
