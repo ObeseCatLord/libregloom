@@ -1,10 +1,12 @@
-// The hand and the card piles of the character on screen: card selection with a primary and a secondary zone you drag
-// cards into (a click puts a card in the first empty zone), the hand reordered by dragging, the discard, lost and active piles
-// under it, the card previewed larger beside the list, and the equipped item slots beside the cards in play.
+// The hand and the card piles of the character on screen: card selection with a primary and a secondary slot, side by side and
+// card-sized, that you drag cards into in any order (a preview of the turn: pointing at a half lights its pair, as it will once
+// the cards are committed), the hand reordered by dragging, the discard, lost and active piles under it, the card previewed
+// larger beside the list, and the equipped item slots beside the cards in play. Cards reach a slot only by dragging; the
+// keyboard has its own keys on a focused card (1, 2, Enter), and a click only shows the larger card.
 // The choice itself is plain data (./hand-pick.ts); this file draws it and wires the pointer.
-import { cardEl } from './card-view';
+import { cardEl, linkHalves } from './card-view';
 import { draggable, dropZone, type Drop } from './drag';
-import { clickCard, fromSlots, inOrder, reorder, secondOf, swapSlots, toSlot, type Pick, type Slot } from './hand-pick';
+import { firstEmpty, fromSlots, inOrder, isPicked, reorder, swapSlots, toSlot, type Pick, type Slot } from './hand-pick';
 import { $, button, h, type Child } from './dom';
 import type { CardFace, PlayView, Zone } from './rules';
 
@@ -18,7 +20,7 @@ export interface HandCtx {
   /** Cards may be dragged between the hand and the piles (GM mode, or the player ruled it by hand). */
   moveCards: boolean;
   gm: boolean;
-  /** The choice changed (a drop, a click). */
+  /** The choice changed (a drop, a key). */
   set(p: Pick): void;
   /** Move a card to another zone at the table (an engine `zone` action). */
   move(card: number, to: Zone): void;
@@ -81,13 +83,15 @@ export function peekable<E extends HTMLElement>(row: E, card: CardFace, flags: (
 
 // ---- card selection ----
 const MOVE_ZONES = ['hand', 'discard', 'lost', 'active'];
+const SLOT_LABEL: Record<Slot, string> = { primary: 'Primary', secondary: 'Secondary' };
+/** After a redraw the keyboard stays on the card it was moving. */
+const refocus = (id: number) => queueMicrotask(() => document.querySelector<HTMLElement>(`#tray [data-card="${id}"]`)?.focus());
 
-/** The two choice zones, the hand under them and the piles under that. */
+/** The two slots side by side, then the hand under them and the piles under that. */
 export function selectParts(ctx: HandCtx): HTMLElement[] {
   const hand = ctx.hero.hand ?? [];
   const byId = new Map(hand.map(c => [c.id, c]));
-  const lead = ctx.pick.lead !== null ? byId.get(ctx.pick.lead) : undefined;
-  const second = byId.get(secondOf(ctx.pick) ?? -1);
+  const inSlot = (name: Slot) => byId.get(ctx.pick[name] ?? -1);
 
   const dropped = (card: number, from: string, d: Drop) => {
     if (d.zone === 'primary' || d.zone === 'secondary') { ctx.set(toSlot(ctx.pick, card, d.zone as Slot)); return; }
@@ -99,31 +103,67 @@ export function selectParts(ctx: HandCtx): HTMLElement[] {
     }
     if (MOVE_ZONES.includes(d.zone) && ctx.moveCards) ctx.move(card, d.zone as Zone);
   };
-  const row = (card: CardFace, from: 'hand' | Slot) => {
-    const el = cardEl(card, {
-      size: 'list', picked: ctx.pick.picked.includes(card.id), lead: ctx.pick.lead === card.id,
-      pick: () => ctx.set(clickCard(ctx.pick, card.id)),
-    });
+  const dragSpec = (card: CardFace, from: 'hand' | Slot) => () => ({
+    card: card.id, from,
+    accepts: (z: string) => z === 'primary' || z === 'secondary' || z === 'hand' || (ctx.moveCards && MOVE_ZONES.includes(z)),
+    onDrop: (d: Drop) => dropped(card.id, from, d),
+  });
+
+  /** A row of the hand: dragged into a slot. Pointing at it shows the card larger; a click does not choose it. */
+  const row = (card: CardFace) => {
+    const el = cardEl(card, { size: 'list' });
     el.dataset.card = String(card.id);
-    draggable(el, () => ({
-      card: card.id, from,
-      accepts: z => z === 'primary' || z === 'secondary' || z === 'hand' || (ctx.moveCards && MOVE_ZONES.includes(z)),
-      onDrop: d => dropped(card.id, from, d),
-    }));
-    return peekable(el, card, () => ({ picked: ctx.pick.picked.includes(card.id), lead: ctx.pick.lead === card.id }));
+    el.tabIndex = 0;
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-keyshortcuts', '1 2 Enter');
+    el.setAttribute('aria-label', `${card.name}, initiative ${card.initiative}. Drag it into a slot, or press 1 for the primary slot, 2 for the secondary, Enter for the first empty one.`);
+    el.onkeydown = e => {
+      const slot: Slot | null = e.key === '1' ? 'primary' : e.key === '2' ? 'secondary' : e.key === 'Enter' || e.key === ' ' ? firstEmpty(ctx.pick) : null;
+      if (!slot) return;
+      e.preventDefault();
+      ctx.set(toSlot(ctx.pick, card.id, slot));
+      refocus(card.id);
+    };
+    draggable(el, dragSpec(card, 'hand'));
+    return peekable(el, card);
   };
 
-  const slot = (name: Slot, card: CardFace | undefined) => dropZone(h('div', { className: `pick-zone ${name}${card ? ' filled' : ''}`, aria: { label: `${name === 'primary' ? 'Primary' : 'Secondary'} card zone` } },
-    card ? row(card, name) : h('div', { className: 'pz-empty' },
-      h('strong', { textContent: name === 'primary' ? 'Primary' : 'Secondary' }),
-      h('span', { textContent: name === 'primary' ? 'drag a card here · it sets your initiative' : 'drag a second card here' }))), name);
-  const zones = h('div', { className: 'pick-zones' }, slot('primary', lead), slot('secondary', second),
-    lead && second ? button('⇅', () => ctx.set(swapSlots(ctx.pick)), { className: 'pz-swap', title: 'Swap: the other card leads', aria: { label: 'Swap lead and second card' } }) : null);
+  /** A card in a slot: drawn as the turn will draw it, so pointing at a half lights its pair. */
+  const slotCard = (card: CardFace, name: Slot) => {
+    const el = cardEl(card, { size: 'small', lead: name === 'primary', picked: name === 'secondary', half: () => ({ state: 'preview' }), basic: () => ({ state: 'preview' }) });
+    el.dataset.card = String(card.id);
+    el.tabIndex = 0;
+    el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', `${card.name}, in the ${name} slot. Press Delete to return it to the hand, the left or right arrow to move it to the other slot.`);
+    el.onkeydown = e => {
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); ctx.set(fromSlots(ctx.pick, card.id)); refocus(card.id); }
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); ctx.set(toSlot(ctx.pick, card.id, e.key === 'ArrowLeft' ? 'primary' : 'secondary')); refocus(card.id); }
+    };
+    draggable(el, dragSpec(card, name));
+    return el;
+  };
 
-  const rest = sorted(ctx.hero.id, 'hand', hand).filter(c => !ctx.pick.picked.includes(c.id));
-  const list = dropZone(h('div', { className: 'card-list hand', aria: { label: 'Your hand' } },
-    ...(rest.length ? rest.map(c => row(c, 'hand')) : [h('p', { className: 'tray-note', textContent: hand.length ? 'The rest of your hand is in the zones above.' : 'Your hand is empty.' })])), 'hand', true);
-  return [zones, list, pilesEl(ctx)];
+  const slot = (name: Slot) => {
+    const card = inSlot(name);
+    return dropZone(h('div', { className: `pick-zone ${name}${card ? ' filled' : ''}`, aria: { label: `${SLOT_LABEL[name]} card slot${card ? '' : ', empty'}` } },
+      card ? slotCard(card, name) : h('div', { className: 'pz-empty' },
+        h('strong', { textContent: SLOT_LABEL[name] }),
+        h('span', { textContent: name === 'primary' ? 'drag a card here · it sets your initiative' : 'drag a second card here' }))), name);
+  };
+  const any = ctx.pick.primary !== null || ctx.pick.secondary !== null;
+  const slotRow = h('div', { className: 'ps-row' }, slot('primary'), slot('secondary'));
+  linkHalves(slotRow);
+  const slots = h('div', { className: 'pick-slots' },
+    h('div', { className: 'ps-head' },
+      h('span', { textContent: 'Primary · lead' }),
+      button('⇅', () => ctx.set(swapSlots(ctx.pick)), { className: 'pz-swap', disabled: !any, title: 'Swap the two slots: the other card leads', aria: { label: 'Swap lead and second card' } }),
+      h('span', { textContent: 'Secondary' })),
+    slotRow);
+
+  const rest = sorted(ctx.hero.id, 'hand', hand).filter(c => !isPicked(ctx.pick, c.id));
+  const list = dropZone(h('div', { className: 'card-list hand grid', aria: { label: 'Your hand' } },
+    ...(rest.length ? rest.map(row) : [h('p', { className: 'tray-note', textContent: hand.length ? 'The rest of your hand is in the slots above.' : 'Your hand is empty.' })])), 'hand', 'grid');
+  return [slots, list, pilesEl(ctx)];
 }
 
 // ---- the piles ----

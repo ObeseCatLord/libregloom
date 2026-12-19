@@ -1,51 +1,51 @@
-// The card choice of card selection: zones, swaps, the click fallback and the reordering of the hand.
+// The card choice of card selection: two freeform slots, swaps, the keyboard's first-empty rule and the reordering of the hand.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clickCard, fromSlots, inOrder, reorder, secondOf, swapSlots, toSlot, type Pick } from '../../src/play/hand-pick';
+import { emptyPick, firstEmpty, fromSlots, inOrder, isComplete, isPicked, pickedIds, reorder, swapSlots, toSlot, within, type Pick } from '../../src/play/hand-pick';
 
-const none: Pick = { picked: [], lead: null };
+const none = emptyPick();
 
-test('dropping on the primary then the secondary zone fills them in turn; a drop on an occupied zone sends the occupant back', () => {
+test('dropping on the primary then the secondary slot fills them in turn; a drop on an occupied slot sends the occupant back', () => {
   let p = toSlot(none, 5, 'primary');
-  assert.deepEqual(p, { picked: [5], lead: 5 });
+  assert.deepEqual(p, { primary: 5, secondary: null });
   p = toSlot(p, 7, 'secondary');
-  assert.deepEqual(p, { picked: [5, 7], lead: 5 });
-  assert.equal(secondOf(p), 7);
+  assert.deepEqual(p, { primary: 5, secondary: 7 });
+  assert.equal(isComplete(p), true);
   p = toSlot(p, 9, 'secondary');
-  assert.deepEqual(p, { picked: [5, 9], lead: 5 }, '7 went back to the hand');
+  assert.deepEqual(p, { primary: 5, secondary: 9 }, '7 went back to the hand');
   p = toSlot(p, 4, 'primary');
-  assert.deepEqual(p, { picked: [4, 9], lead: 4 }, '5 went back to the hand');
+  assert.deepEqual(p, { primary: 4, secondary: 9 }, '5 went back to the hand');
+  assert.deepEqual(pickedIds(p), [4, 9]);
 });
 
-test('a card dragged from one zone to the other swaps them', () => {
-  const p: Pick = { picked: [5, 7], lead: 5 };
-  assert.deepEqual(toSlot(p, 7, 'primary'), { picked: [7, 5], lead: 7 });
-  assert.deepEqual(toSlot(p, 5, 'secondary'), { picked: [7, 5], lead: 7 });
-  assert.deepEqual(swapSlots(p), { picked: [7, 5], lead: 7 });
+test('a card dragged from one slot to the other swaps them; to an empty one it moves', () => {
+  const p: Pick = { primary: 5, secondary: 7 };
+  assert.deepEqual(toSlot(p, 7, 'primary'), { primary: 7, secondary: 5 });
+  assert.deepEqual(toSlot(p, 5, 'secondary'), { primary: 7, secondary: 5 });
+  assert.deepEqual(swapSlots(p), { primary: 7, secondary: 5 });
   assert.deepEqual(toSlot(p, 5, 'primary'), p);
+  assert.deepEqual(toSlot({ primary: 5, secondary: null }, 5, 'secondary'), { primary: null, secondary: 5 });
 });
 
-test('a lone card dropped on the secondary zone leads: the secondary zone is never filled alone', () => {
-  assert.deepEqual(toSlot(none, 3, 'secondary'), { picked: [3], lead: 3 });
-  assert.deepEqual(toSlot({ picked: [3], lead: 3 }, 3, 'secondary'), { picked: [3], lead: 3 });
+test('the slots are freeform: a card can sit in the secondary slot while the primary is empty, and Ready needs both', () => {
+  const p = toSlot(none, 3, 'secondary');
+  assert.deepEqual(p, { primary: null, secondary: 3 });
+  assert.equal(isComplete(p), false);
+  assert.equal(firstEmpty(p), 'primary');
+  assert.equal(firstEmpty({ primary: 1, secondary: null }), 'secondary');
+  assert.equal(firstEmpty({ primary: 1, secondary: 2 }), null);
+  assert.equal(isPicked(p, 3), true);
+  assert.equal(isPicked(p, 4), false);
 });
 
-test('taking a card out of a zone: the other becomes the lead', () => {
-  assert.deepEqual(fromSlots({ picked: [5, 7], lead: 5 }, 5), { picked: [7], lead: 7 });
-  assert.deepEqual(fromSlots({ picked: [5, 7], lead: 5 }, 7), { picked: [5], lead: 5 });
-  assert.deepEqual(fromSlots({ picked: [5], lead: 5 }, 9), { picked: [5], lead: 5 });
+test('taking a card out of a slot leaves the other where it is', () => {
+  assert.deepEqual(fromSlots({ primary: 5, secondary: 7 }, 5), { primary: null, secondary: 7 });
+  assert.deepEqual(fromSlots({ primary: 5, secondary: 7 }, 7), { primary: 5, secondary: null });
+  assert.deepEqual(fromSlots({ primary: 5, secondary: null }, 9), { primary: 5, secondary: null });
 });
 
-test('the click fallback: first empty zone, then the secondary is replaced, and a click on a chosen card takes it back', () => {
-  let p = clickCard(none, 1);
-  assert.deepEqual(p, { picked: [1], lead: 1 });
-  p = clickCard(p, 2);
-  assert.deepEqual(p, { picked: [1, 2], lead: 1 });
-  p = clickCard(p, 3);
-  assert.deepEqual(p, { picked: [1, 3], lead: 1 });
-  p = clickCard(p, 1);
-  assert.deepEqual(p, { picked: [3], lead: 3 });
-  assert.deepEqual(clickCard(p, 3), none);
+test('cards the hand no longer holds leave the slots', () => {
+  assert.deepEqual(within({ primary: 5, secondary: 7 }, [1, 7, 8]), { primary: null, secondary: 7 });
 });
 
 test('reordering the hand: before or after a card, or to the end', () => {

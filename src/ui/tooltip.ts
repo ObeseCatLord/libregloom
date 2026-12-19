@@ -16,8 +16,8 @@ const tipBox = () => {
 };
 
 /** The tooltip's content for a key: icon, name, text. Exposed so tests and other views can build the same markup. */
-export function tipContent(key: string): DocumentFragment | null {
-  const g = glossOf(key);
+export function tipContent(key: string, custom?: { name: string; text: string }): DocumentFragment | null {
+  const g = custom ?? glossOf(key);
   if (!g) return null;
   const frag = document.createDocumentFragment();
   const icon = iconHtml(key);
@@ -44,16 +44,25 @@ function place(anchor: HTMLElement) {
 
 function show(anchor: HTMLElement) {
   const key = anchor.dataset.tip;
-  const content = key ? tipContent(key) : null;
+  // An element can bring its own wording (a modifier card, a perk) with data-tip-name and data-tip-text.
+  const custom = anchor.dataset.tipName && anchor.dataset.tipText ? { name: anchor.dataset.tipName, text: anchor.dataset.tipText } : undefined;
+  const content = key ? tipContent(key, custom) : null;
   if (!content) return;
   const tip = tipBox();
   current = anchor;
   tip.replaceChildren(content);
   tip.dataset.tip = key!;
   tip.hidden = false;
+  // An open modal dialog (the camp's character screen) covers the page, so the tip goes inside it while one is up.
+  const host = document.querySelector('dialog:modal') ?? document.body;
+  if (tip.parentElement !== host) host.append(tip);
   place(anchor);
 }
-export function hideTip() { current = null; if (box) box.hidden = true; }
+export function hideTip() {
+  current = null;
+  if (!box) return;
+  box.hidden = true;
+}
 
 /** Wires the page once: hover and keyboard focus on any `[data-tip]` element. */
 export function installTooltips() {

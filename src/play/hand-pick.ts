@@ -1,43 +1,37 @@
-// The card choice of card selection as plain data (no DOM): which card is in the primary (lead) zone, which in the secondary,
-// and the order the player keeps the hand and the piles in. `picked` is [lead, second]; a lone card is always the lead.
-export interface Pick { picked: number[]; lead: number | null }
+// The card choice of card selection as plain data (no DOM): the card in each of the two slots (either may be empty while the
+// player sorts through their hand; Ready needs both), and the order the player keeps the hand and the piles in. The primary
+// slot is the lead: its card sets the initiative.
+export interface Pick { primary: number | null; secondary: number | null }
 export type Slot = 'primary' | 'secondary';
 
-export const secondOf = (p: Pick): number | null => p.picked.find(id => id !== p.lead) ?? null;
-const make = (lead: number | null, second: number | null): Pick => {
-  const picked = [lead, second].filter((x): x is number => x !== null);
-  return { picked, lead: picked[0] ?? null };
-};
+export const emptyPick = (): Pick => ({ primary: null, secondary: null });
+/** The cards in the slots, primary first (whichever are filled). */
+export const pickedIds = (p: Pick): number[] => [p.primary, p.secondary].filter((x): x is number => x !== null);
+export const isPicked = (p: Pick, card: number) => p.primary === card || p.secondary === card;
+export const isComplete = (p: Pick) => p.primary !== null && p.secondary !== null;
+/** The first empty slot, primary first (where a card goes when the keyboard just says "choose it"). */
+export const firstEmpty = (p: Pick): Slot | null => (p.primary === null ? 'primary' : p.secondary === null ? 'secondary' : null);
+/** The choice without cards the hand no longer holds. */
+export const within = (p: Pick, hand: number[]): Pick => ({ primary: p.primary !== null && hand.includes(p.primary) ? p.primary : null, secondary: p.secondary !== null && hand.includes(p.secondary) ? p.secondary : null });
 
-/** Puts a card (from the hand or the other zone) in a zone. A card dropped on an occupied zone sends the occupant back to the hand, unless it came from the other zone, in which case they swap. */
+/** Puts a card (from the hand or the other slot) in a slot. A card dropped on an occupied slot sends the occupant back to the hand, unless it came from the other slot, in which case they swap. A slot can be filled while the other is empty. */
 export function toSlot(p: Pick, card: number, slot: Slot): Pick {
-  const lead = p.lead, second = secondOf(p);
-  if (slot === 'primary') {
-    if (card === lead) return p;
-    if (card === second) return make(card, lead);
-    return make(card, second);
-  }
-  if (card === second) return p;
-  if (card === lead) return second === null ? p : make(second, card);
-  // Nothing in the primary yet: the first card goes there, whichever zone it was dropped on.
-  return lead === null ? make(card, null) : make(lead, card);
+  if (p[slot] === card) return p;
+  const next = { ...p };
+  const from: Slot | null = p.primary === card ? 'primary' : p.secondary === card ? 'secondary' : null;
+  const occupant = p[slot];
+  if (from) next[from] = occupant;
+  next[slot] = card;
+  return next;
 }
 
-/** Takes a card out of both zones (back to the hand). */
+/** Takes a card out of both slots (back to the hand). */
 export function fromSlots(p: Pick, card: number): Pick {
-  if (!p.picked.includes(card)) return p;
-  return card === p.lead ? make(secondOf(p), null) : make(p.lead, null);
-}
-
-/** The keyboard and click fallback: a card in the hand goes to the first empty zone (the secondary one is replaced when both are full); a card in a zone goes back. */
-export function clickCard(p: Pick, card: number): Pick {
-  if (p.picked.includes(card)) return fromSlots(p, card);
-  if (p.lead === null) return make(card, null);
-  return make(p.lead, card);
+  return { primary: p.primary === card ? null : p.primary, secondary: p.secondary === card ? null : p.secondary };
 }
 
 /** The other card leads. */
-export const swapSlots = (p: Pick): Pick => (secondOf(p) === null ? p : make(secondOf(p), p.lead));
+export const swapSlots = (p: Pick): Pick => ({ primary: p.secondary, secondary: p.primary });
 
 /** `ids` with `card` moved next to `over` (before it, or after it); `over` null moves it to the end. Ids not in the list are ignored. */
 export function reorder(ids: number[], card: number, over: number | null, after: boolean): number[] {

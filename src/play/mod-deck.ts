@@ -1,6 +1,10 @@
 // Attack modifier decks, shown as cards and pips: what is left to draw and what has been drawn, for a monster set or a
 // character, and the cards an attack drew (advantage shows both draws, a rolling card chains into the next).
-import { h } from './dom';
+import { iconHtml } from '../ui/icons';
+import '../ui/icons/pack';
+import { readRows } from '../ui/card-text';
+import { partEl } from './card-view';
+import { h, svgBox } from './dom';
 import { BASE_DECK, parseModifier, type Draw } from './rules';
 
 /** What a deck shows of itself: how many cards remain, which, and which have been drawn since the last shuffle. */
@@ -20,10 +24,48 @@ export function modFace(card: string) {
   return { kind, main: rolling ? `↻${main === '0' ? '' : main}` : main, extra, rolling, label: card };
 }
 
+/** What a card of the attack modifier deck does, for its tooltip (the card's own value; its extras have icons with tooltips of their own). */
+export function modTip(card: string): { name: string; text: string } {
+  const { rolling, value } = parseModifier(card);
+  const lower = card.toLowerCase();
+  const roll = rolling ? ' It is a rolling card: its effect applies and you draw another modifier card.' : '';
+  if (lower === 'null' || lower === 'curse' || value === 'null') return { name: lower === 'curse' ? 'Curse card' : 'Null card', text: `A drawn null card makes the attack miss: no damage.${lower === 'curse' ? ' A curse card is removed from the deck once drawn.' : ''}${roll}` };
+  if (value === 'x2') return { name: lower === 'bless' ? 'Bless card' : 'Double card', text: `Doubles the attack value.${lower === 'bless' ? ' A bless card is removed from the deck once drawn.' : ''}${roll}` };
+  const n = Number(value);
+  if (n === 0) return { name: '+0 card', text: `The attack value does not change.${roll}` };
+  return { name: `${value.replace('-', '−')} card`, text: `${n > 0 ? 'Adds' : 'Subtracts'} ${Math.abs(n)} ${n > 0 ? 'to' : 'from'} the attack value.${roll}` };
+}
+
+/**
+ * A modifier card as a small symbol chip: its value (the null card is the null set, the double card ×2), then an icon for each
+ * condition, element or action it carries, and a mark for a sentence of card text. Every part has a tooltip. `count` shows ×n.
+ */
+export function modChipEl(label: string, count = 1, className = '') {
+  const prose: string[] = [];
+  const bare = label.replace(/“([^”]*)”/g, (_, t: string) => { prose.push(t); return ' '; });
+  const { rolling, value, conditions, infuse, manual } = parseModifier(bare);
+  const lower = bare.trim().toLowerCase();
+  const kind = lower === 'bless' ? 'bless' : lower === 'curse' ? 'curse' : value === 'null' ? 'null' : value === 'x2' ? 'x2' : value.startsWith('-') ? 'minus' : value === '+0' ? 'zero' : 'plus';
+  const symbol = kind === 'null' || kind === 'curse' ? '∅' : kind === 'x2' || kind === 'bless' ? '×2' : value.replace('-', '−');
+  const tip = modTip(bare);
+  const ic = (name: string) => { const html = iconHtml(name); return html ? svgBox(html, 'mc-ic') : null; };
+  const extras = [
+    ...conditions.map(c => { const i = ic(c); if (i) i.dataset.tip = c; return i; }),
+    ...infuse.map(e => { const i = ic(e); if (i) i.dataset.tip = e; return i; }),
+    ...(manual ? manual.split(/(?<=\d)\s+(?=[A-Za-z])/).filter(m => !prose.includes(m)).flatMap(m => readRows([m]).flatMap(l => l.parts.map(partEl))) : []),
+    ...prose.map(t => h('span', { className: 'mc-prose', textContent: '✦', data: { tip: 'prose', tipName: 'Card text', tipText: t } })),
+  ];
+  return h('span', { className: `mod-chip ${kind}${rolling ? ' roll' : ''} ${className}`.trim(), data: { tip: 'mod', tipName: tip.name, tipText: tip.text }, aria: { label: `${count > 1 ? `${count} × ` : ''}${label}` } },
+    rolling ? h('span', { className: 'mc-roll', textContent: '↻', data: { tip: 'rolling', tipName: 'Rolling', tipText: 'Its effect applies, then you draw another modifier card.' } }) : null,
+    h('b', { className: 'mc-val', textContent: symbol }), ...extras,
+    count > 1 ? h('sub', { className: 'mc-n', textContent: `×${count}` }) : null);
+}
+
 /** One card, as the face the table knows it by. */
 export function modCardEl(card: string, extra: { className?: string } = {}) {
   const f = modFace(card);
-  return h('span', { className: `mod-card ${f.kind}${f.rolling ? ' roll' : ''} ${extra.className ?? ''}`.trim(), title: card, aria: { label: card } }, f.main);
+  const tip = modTip(card);
+  return h('span', { className: `mod-card ${f.kind}${f.rolling ? ' roll' : ''} ${extra.className ?? ''}`.trim(), data: { tip: 'mod', tipName: tip.name, tipText: tip.text }, aria: { label: card } }, f.main);
 }
 
 const columns = (deck: DeckView) => {
