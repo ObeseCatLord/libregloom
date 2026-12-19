@@ -8,7 +8,7 @@ import type { Hex } from '../src/hex';
 const shots = process.env.GH2E_ART_SHOTS;
 type W = {
   playView(): PlayView; playSubmit(a: unknown): void;
-  playScene: { pickAt(x: number, y: number): { figure?: string; prop?: string; hex?: Hex } | null; markCount(): number; figureAt(id: string): { x: number; z: number } | null; hexUnder(x: number, y: number): Hex | null; artInfo(): { key: string; rooms: number[]; pieces: number; figures: number; diagnostics: string[] } | null; turnTo(d: number): void; lookAt(h: Hex, d: number): void; setTopView(t: boolean): void; moving(): boolean; screenOf(h: Hex): { x: number; y: number }; show(v: PlayView, m: unknown): Promise<void> };
+  playScene: { pickAt(x: number, y: number): { figure?: string; prop?: string; hex?: Hex } | null; markCount(): number; figureAt(id: string): { x: number; z: number } | null; hexUnder(x: number, y: number): Hex | null; artInfo(): { key: string; rooms: number[]; pieces: number; figures: number; extras: number; diagnostics: string[] } | null; turnTo(d: number): void; lookAt(h: Hex, d: number): void; setTopView(t: boolean): void; moving(): boolean; screenOf(h: Hex): { x: number; y: number }; show(v: PlayView, m: unknown): Promise<void> };
 };
 const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
@@ -120,6 +120,8 @@ test('without the art files the plain board plays; the model pack is optional', 
   await page.goto('/play.html#bench=gh2e-1-three');
   await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 90_000 });
   await page.waitForTimeout(3000);
+  // Art that is truly absent holds nothing back: no loading line is left behind.
+  await expect(page.locator('#stage .art-loading')).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as W).playScene.artInfo())).toBeNull();
   const v = await page.evaluate(() => (window as unknown as W).playView());
   expect(await hexOf(page, v.board.starts[0])).toEqual(v.board.starts[0]);
@@ -139,11 +141,30 @@ test('without the model pack the heroes keep their usual figures and the board s
   await shot(page, 'crypt-no-pack');
 });
 
-test('art that arrives late replaces the plain board without losing the table', async ({ page }) => {
+test('art that is still loading holds the reveal behind a loading line instead of flashing the plain board', async ({ page }) => {
   test.setTimeout(240_000);
-  await page.route('**/private/gh2e-art/camp.json', async r => { await new Promise(res => setTimeout(res, 6000)); await r.continue(); });
+  await page.route('**/private/gh2e-art/camp.json', async r => { await new Promise(res => setTimeout(res, 4000)); await r.continue(); });
   await page.goto('/play.html#bench=gh2e-1-three');
+  await expect(page.locator('#stage')).toHaveAttribute('data-art', 'loading', { timeout: 30_000 });
+  await expect(page.locator('#stage .art-loading')).toBeVisible();
+  // Nothing of the plain board is drawn meanwhile: the stage is not yet "ready" and no tile can be picked.
+  await expect(page.locator('#stage')).not.toHaveAttribute('data-ready', 'ready');
+  expect(await page.evaluate(() => (window as unknown as W).playScene.artInfo())).toBeNull();
   await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 90_000 });
+  // The first board that shows is the art, and the loading line is gone.
+  expect((await page.evaluate(() => (window as unknown as W).playScene.artInfo()))?.key).toBe('camp');
+  await expect(page.locator('#stage .art-loading')).toHaveCount(0);
+  const v = await page.evaluate(() => (window as unknown as W).playView());
+  expect(await hexOf(page, v.board.starts[0])).toEqual(v.board.starts[0]);
+});
+
+test('art that never arrives falls back to the plain board after a while, and replaces it if it turns up', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.route('**/private/gh2e-art/camp.json', async r => { await new Promise(res => setTimeout(res, 13_000)); await r.continue(); });
+  await page.goto('/play.html#bench=gh2e-1-three');
+  await expect(page.locator('#stage')).toHaveAttribute('data-art', 'loading', { timeout: 30_000 });
+  await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 90_000 });
+  await expect(page.locator('#stage .art-loading')).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as W).playScene.artInfo())).toBeNull();
   await expect.poll(() => page.evaluate(() => (window as unknown as W).playScene.artInfo()?.key ?? null), { timeout: 90_000 }).toBe('camp');
   const v = await page.evaluate(() => (window as unknown as W).playView());
@@ -300,4 +321,48 @@ test('@visual crypt acceptance: rubble, undo and reload keep the art in step', a
     expect(await picksAgree(page)).toEqual([]);
   } else test.info().annotations.push({ type: 'note', description: 'a bench table is not kept across a reload' });
   expect(errors).toEqual([]);
+});
+
+test('@visual camp: a placed obstacle, a trap, rubble, a hazard, a chest and coins have a look and sit on the floor', async ({ page }) => {
+  test.setTimeout(240_000);
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await open(page, 'gh2e-1-four');
+  const v = await view(page);
+  const busy = new Set([...v.figures.map(f => key(f.hex)), ...v.board.props.flatMap(p => p.hexes.map(key))]);
+  const near = v.board.starts[0];
+  const free = v.board.rooms.filter(r => r.revealed).flatMap(r => r.tiles).filter(t => !busy.has(key(t)))
+    .sort((a, b) => Math.hypot(a.q - near.q, a.r - near.r) - Math.hypot(b.q - near.q, b.r - near.r)).slice(0, 8);
+  const before = (await info(page))!.extras;
+  const edits = [
+    { kind: 'terrain', hex: free[1], terrain: 'obstacle' }, { kind: 'terrain', hex: free[2], terrain: 'trap' }, { kind: 'coins', hex: free[3], coins: 4 },
+    { kind: 'terrain', hex: free[4], terrain: 'difficult' }, { kind: 'terrain', hex: free[5], terrain: 'hazardous' }, { kind: 'chest', hex: free[6] },
+  ];
+  for (const edit of edits) await gm(page, edit);
+  // Everything but the coins (which have stacks of their own) is drawn by the table's own looks.
+  await expect.poll(async () => (await info(page))!.extras).toBe(before + 5);
+  await page.evaluate(h => (window as unknown as W).playScene.lookAt(h, 9), free[2]);
+  await settle(page);
+  await shot(page, 'camp-placed-tokens');
+  await page.evaluate(h => (window as unknown as W).playScene.lookAt(h, 8), free[5]);
+  await settle(page);
+  await shot(page, 'camp-placed-tokens-2');
+  expect(errors).toEqual([]);
+});
+
+test('@visual crypt: coins dropped on the floor stand on it', async ({ page }) => {
+  test.setTimeout(240_000);
+  await open(page, 'gh2e-2-three');
+  const v = await view(page);
+  const busy = new Set([...v.figures.map(f => key(f.hex)), ...v.board.props.flatMap(p => p.hexes.map(key))]);
+  const near = v.board.starts[0];
+  const free = v.board.rooms.filter(r => r.revealed).flatMap(r => r.tiles).filter(t => !busy.has(key(t)))
+    .sort((a, b) => Math.hypot(a.q - near.q, a.r - near.r) - Math.hypot(b.q - near.q, b.r - near.r)).slice(0, 4);
+  await gm(page, { kind: 'coins', hex: free[1], coins: 5 });
+  await gm(page, { kind: 'terrain', hex: free[2], terrain: 'obstacle' });
+  await page.evaluate(h => (window as unknown as W).playScene.lookAt(h, 6), free[1]);
+  await settle(page);
+  await shot(page, 'crypt-dropped-coins');
+  await page.evaluate(() => (window as unknown as W).playScene.turnTo(90));
+  await settle(page);
+  await shot(page, 'crypt-dropped-coins-side');
 });

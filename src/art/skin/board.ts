@@ -9,6 +9,7 @@ import { ArtRoom, type Gate, type RoomData, type RoomLook } from './art-room';
 import { cutout, cutTurnaround, SHEETS, type Cutout, type Turnaround } from './standee';
 import { heightOf, instance, miniature, modelFor, spriteFor, type Pack } from './figures';
 import { artKinds, overlayCells, placement, solveMapping, STUDY_SCALE, type Mapping } from './mapping';
+import { placedPropLook } from '../prop-look';
 import type { ArtKey } from './library';
 
 /** How high the table's own marks (reach, route, area) sit over the art floor, above its grid lines and gravel. */
@@ -40,6 +41,8 @@ export class ArtBoard {
   /** Invisible picking geometry on the revealed floor and props; also what the camera frames. */
   readonly proxies = new T.Group();
   private readonly loot = new T.Group();
+  /** Tokens the art has no piece for (a placed obstacle, a trap set mid-scenario, ...), drawn with the table's own looks. */
+  private readonly extras = new T.Group();
   private readonly room: ArtRoom;
   readonly mapping: Mapping;
   /** Table-space bounds of the revealed floor (and doors), for framing. */
@@ -96,8 +99,8 @@ export class ArtBoard {
   /** Draws (or redraws) the board for a seat view's rooms and props into `group`, and lists what can be picked. */
   draw(group: T.Group, spec: BoardSpec, picks: Pickable[], motion: Motion) {
     group.clear();
-    group.add(this.root, this.proxies, this.loot);
-    this.proxies.clear(); this.loot.clear();
+    group.add(this.root, this.proxies, this.loot, this.extras);
+    this.proxies.clear(); this.loot.clear(); this.extras.clear();
     const { mapping, room } = this;
     const revealed = new Set(spec.rooms.filter(r => r.revealed).map(r => r.id));
     const doors = new Map(spec.props.filter(p => p.kind === 'door').map(p => [hexKey(p.hex), p]));
@@ -119,6 +122,12 @@ export class ArtBoard {
       const cells = overlayCells(p, room.cells, mapping);
       if (cells) { for (const i of cells) live.add(i); continue; }
       if (artKinds(p) && p.kind !== 'door') this.diagnostics.push(`${p.prefab} at ${hexKey(p.hex)} has no matching art`);
+      // No art piece stands for it: it still gets a look, so a placed obstacle or trap is never invisible. (Coins have their own stacks below.)
+      if (p.kind === 'door' || p.kind === 'loot') continue;
+      for (const hex of p.hexes ?? [p.hex]) {
+        const look = placedPropLook(p.kind, hex, ART_LIFT);
+        if (look) this.extras.add(look);
+      }
     }
     for (const [i, piece] of room.pieces) piece.visible = live.has(i);
     this.rubble = new Set([...live].filter(i => room.cells[i].kind === 'rubble').map(i => hexKey(mapping.hexes[i]!)));
@@ -197,10 +206,12 @@ export class ArtBoard {
       const { x, z } = hexToWorld(hex);
       stack.position.set(x, 0, z);
       stack.scale.setScalar(STUDY_SCALE);
-      for (const [dx, dz, h, n] of [[-9, -3, 5, 4], [-2, -7, 7, 7], [6, -4, 4, 4], [6, 5, 6, 3], [-3, 3, 9, 4]]) {
+      // Each stack stands on the floor: the lowest coin's underside is at the floor's lift (the art floor has gravel and grid lines of its own).
+      const floor = ART_LIFT / STUDY_SCALE;
+      for (const [dx, dz, , n] of [[-9, -3, 5, 4], [-2, -7, 7, 7], [6, -4, 4, 4], [6, 5, 6, 3], [-3, 3, 9, 4]]) {
         for (let j = 0; j < n; j++) {
           const c = new T.Mesh(this.pile.geo, [this.pile.rim, this.pile.coin, this.pile.rim]);
-          c.position.set(dx, h + 0.9 + j * 1.85, dz);
+          c.position.set(dx, floor + 0.8 + j * 1.65, dz);
           stack.add(c);
         }
       }
@@ -219,6 +230,8 @@ export class ArtBoard {
   stale(camera: T.Camera) { return this.lastCamera.distanceToSquared(camera.position) > 1e-6; }
   /** Whether a revealed room has art room index `a` (for tests). */
   shownRooms() { return [...this.seen].sort(); }
+  /** How many table-made looks stand in for tokens the art has no piece for (for tests). */
+  extraCount() { return this.extras.children.length; }
   /** How many figures wear the art (for tests). */
   figureCount() { return this.figs.size; }
   /** How many art pieces show now (for tests). */
@@ -284,6 +297,6 @@ export class ArtBoard {
     this.room.dispose();
     for (const s of this.sheets.values()) s.dispose();
     this.sheets.clear(); this.figs.clear();
-    this.root.removeFromParent(); this.proxies.removeFromParent(); this.loot.removeFromParent();
+    this.root.removeFromParent(); this.proxies.removeFromParent(); this.loot.removeFromParent(); this.extras.removeFromParent();
   }
 }

@@ -1453,10 +1453,47 @@ scene.plates.avoid = () => Array.from(document.querySelectorAll<HTMLElement>('#h
 
 /** The lighter popup on the pointer: HP, conditions, shield and retaliate, and for a monster its ability card this round. */
 let tipFigure: string | undefined;
+/** The prop the pointer tip is about (a trap, coins, an obstacle...), when it is not a figure. */
+let tipProp: string | undefined;
+
+/** What a token on the board is and does, as short lines, for its tip and its popup. */
+function propFacts(v: PlayView, prop: PlayView['board']['props'][number]): { title: string; lines: string[] } {
+  const { trapDamage, goldPerCoin, lootCards } = v.board.tokens;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  switch (prop.kind) {
+    case 'trap': {
+      const damage = prop.value ?? trapDamage;
+      return { title: 'Trap', lines: [`${damage} damage to the figure that springs it.`, 'Springs when a figure stops on it, or is pushed or pulled across it (summons and flyers moved by force do not); it is removed once sprung.'] };
+    }
+    case 'loot': {
+      const coins = prop.value ?? 1;
+      return { title: coins === 1 ? 'Coin' : `${coins} coins`, lines: [lootCards ? `${plural(coins, 'coin')}: looting draws ${plural(coins, 'loot card')}.` : `${plural(coins, 'coin')}, worth ${coins * goldPerCoin} gold at this level (${goldPerCoin} each).`, 'A character picks it up by ending a move on it, or by looting it.'] };
+    }
+    case 'obstacle': return { title: 'Obstacle', lines: ['Blocks movement: no figure can enter or cross this hex.'] };
+    case 'difficult': return { title: 'Difficult terrain', lines: ['Entering the hex costs 2 movement.'] };
+    case 'hazard': return { title: 'Hazardous terrain', lines: ['A figure that enters it takes 1 damage (not when flying or jumping).'] };
+    case 'chest': return { title: 'Treasure chest', lines: ['A character opens it by ending a move on it, or by looting it.'] };
+    case 'door': return { title: prop.open ? 'Open door' : 'Closed door', lines: [prop.open ? 'Open: figures can pass.' : 'A character opens it by moving onto it.'] };
+    default: return { title: prop.prefab, lines: [] };
+  }
+}
 function showTip(pick: Pick | null) {
   const tip = $('#figure-tip');
   const v = view;
   const id = pick?.figure;
+  tipProp = undefined;
+  if (v && pick && !id && pick.prop && pick.prop !== ui.prop) {
+    const prop = v.board.props.find(p => p.id === pick.prop);
+    if (prop) {
+      const facts = propFacts(v, prop);
+      tipFigure = undefined; tipProp = prop.id;
+      tip.replaceChildren(...nodes(h('div', { className: 'tip-head' }, h('strong', { textContent: facts.title }), h('span', { className: 'tip-kind', textContent: `${prop.kind} · ${prop.hex.q},${prop.hex.r}` })),
+        ...facts.lines.map(l => h('p', { className: 'tip-line', textContent: l }))));
+      tip.hidden = false;
+      placeTip();
+      return;
+    }
+  }
   if (!v || !id || id === ui.inspect) { tipFigure = undefined; tip.hidden = true; return; }
   const f = figureById(v, id);
   if (!f) { tipFigure = undefined; tip.hidden = true; return; }
@@ -1478,10 +1515,10 @@ const monsterName = (v: PlayView, classId?: string) => v.monsterClasses.find(m =
 function placeTip() {
   const tip = $('#figure-tip');
   const v = view;
-  if (tip.hidden || !v || !tipFigure) return;
-  const f = figureById(v, tipFigure);
-  if (!f) return;
-  const at = scene.screenOf(f.hex);
+  if (tip.hidden || !v || !(tipFigure || tipProp)) return;
+  const hex = tipFigure ? figureById(v, tipFigure)?.hex : v.board.props.find(p => p.id === tipProp)?.hex;
+  if (!hex) return;
+  const at = scene.screenOf(hex);
   const w = tip.offsetWidth || 220, hgt = tip.offsetHeight || 120;
   let left = at.x + 50;
   if (left + w > innerWidth - 80) left = at.x - 50 - w;
@@ -1514,6 +1551,7 @@ function showProp(v: PlayView) {
       ),
       closeBtn,
     ),
+    ...propFacts(v, prop).lines.map(l => h('p', { className: 'prop-line', textContent: l })),
     prop.kind === 'door' && !prop.open ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' }), { className: 'primary' }) : null,
     prop.kind === 'trap' && figureById(v, ui.actor) ? button(`Spring trap on ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'trap', figure: ui.actor!, prop: prop.id }), { className: 'primary' }) : null,
     (prop.kind === 'loot' || prop.kind === 'chest') && figureById(v, ui.actor)?.kind === 'hero' ? button(`Loot with ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'loot', figure: ui.actor!, prop: prop.id, reason: 'looted by hand' }), { className: 'primary' }) : null,
@@ -2024,6 +2062,8 @@ scene.onPick = (pick: Pick) => {
     // Placing a figure anywhere is a GM move. Normal play moves it only to a hex it can reach (the green ones).
     const reachable = onTurn(v, actor) && reach(v, actor, moveBudget(v, actor)).some(x => hexKey(x) === hexKey(pick.hex!));
     if (ui.gm || reachable) { submit({ type: 'move', figure: actor.id, hex: pick.hex }); return; }
+    // A token the figure cannot reach is looked at instead: its popup says what it is.
+    if (prop) { ui.prop = prop.id; ui.inspect = undefined; show(v); return; }
     if (!v.hero) $('#message').textContent = 'That hex is out of reach. Turn on GM mode to place a figure anywhere.';
     // A click on the empty board that moves nothing puts the figure panel away.
     if (ui.inspect) { ui.inspect = undefined; show(v); }
@@ -2055,9 +2095,52 @@ function showDragNote(text: string, x: number, y: number, tone: 'ok' | 'bad' | '
   stage.classList.toggle('drag-off', tone === 'off');
 }
 function clearDragNote() { dragNote.hidden = true; stage.classList.remove('drag-off'); }
+// A token (a trap, coins, a placed obstacle) is dragged the same way: the GM edit that makes it is a remove plus a place, staged together.
+const TOKEN_TERRAIN: Record<string, 'obstacle' | 'trap' | 'hazardous' | 'difficult'> = { obstacle: 'obstacle', trap: 'trap', hazard: 'hazardous', difficult: 'difficult' };
+type BoardProp = PlayView['board']['props'][number];
+/** Tokens a GM may move: traps and coins, and obstacles, rubble and hazards the table placed (a scenario's own multi-hex or named pieces keep their place; a trap a character set carries its own damage). */
+function movableToken(p: BoardProp) {
+  if (p.gone || p.hexes.length > 1) return false;
+  if (p.kind === 'loot') return true;
+  if (p.kind === 'trap') return p.value === undefined;
+  return ['obstacle', 'difficult', 'hazard'].includes(p.kind) && p.prefab === p.kind;
+}
+const propById = (id: string) => view?.board.props.find(p => p.id === id);
+scene.canDragProp = id => { const p = propById(id); return Boolean(ui.gm && isHost && p && movableToken(p)); };
+scene.canDropProp = (id, hex) => {
+  const p = propById(id);
+  if (!view || !p) return false;
+  if (hexKey(hex) === hexKey(p.hex)) return true;
+  const k = hexKey(hex);
+  if (view.board.props.some(x => x.id !== p.id && !x.gone && x.kind === 'obstacle' && x.hexes.some(o => hexKey(o) === k))) return false;
+  return p.kind !== 'obstacle' || !view.figures.some(f => f.alive && hexKey(f.hex) === k);
+};
+/** The GM edit that takes a token off its hex. */
+function takeToken(p: BoardProp): Action {
+  return p.kind === 'loot' ? { type: 'gm', edit: { kind: 'coins', hex: p.hex, coins: 0 } } : { type: 'gm', edit: { kind: 'terrain', hex: p.hex, terrain: null } };
+}
+scene.onDragProp = (id, hex) => {
+  const p = propById(id);
+  if (!p || !view || !ui.gm || hexKey(hex) === hexKey(p.hex)) return;
+  const k = hexKey(hex);
+  submit(takeToken(p));
+  if (p.kind === 'loot') {
+    // Coins dropped on coins add up.
+    const there = view.board.props.find(x => x.id !== p.id && !x.gone && x.kind === 'loot' && x.hexes.some(o => hexKey(o) === k));
+    submit({ type: 'gm', edit: { kind: 'coins', hex, coins: (p.value ?? 1) + (there?.value ?? 0) } });
+  } else submit({ type: 'gm', edit: { kind: 'terrain', hex, terrain: TOKEN_TERRAIN[p.kind] } });
+};
+scene.onDragPropOff = id => { const p = propById(id); if (p && ui.gm) submit(takeToken(p)); };
 scene.onDragState = state => {
   if (!state || !view) { clearDragNote(); return; }
   showTip(null);
+  if (state.prop) {
+    const p = propById(state.prop);
+    const what = p ? propFacts(view, p).title.toLowerCase() : 'token';
+    if (!state.hex) showDragNote(`Off the board: release to remove the ${what}`, state.x, state.y, 'off');
+    else showDragNote(state.ok ? `Move the ${what} to (${state.hex.q}, ${state.hex.r})` : 'Not here: the hex is taken', state.x, state.y, state.ok ? 'ok' : 'bad');
+    return;
+  }
   const f = figureById(view, state.figure);
   if (!state.hex) showDragNote(f?.kind === 'hero' ? 'Off the board: a character cannot be removed' : 'Off the board: release to remove', state.x, state.y, 'off');
   else showDragNote(state.ok ? `Move to (${state.hex.q}, ${state.hex.r})` : 'Not here: the hex is taken', state.x, state.y, state.ok ? 'ok' : 'bad');
