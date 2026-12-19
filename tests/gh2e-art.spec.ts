@@ -113,21 +113,20 @@ test('@visual crypt: both orders, no hidden wing in any picking or view, top vie
   expect(errors).toEqual([]);
 });
 
-test('without the art files the table says so and never shows the plain board', async ({ page }) => {
+test('without the art files the plain board plays; the model pack is optional', async ({ page }) => {
   test.setTimeout(240_000);
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.route('**/private/gh2e-art/camp.json', r => r.fulfill({ status: 404, body: '' }));
   await page.goto('/play.html#bench=gh2e-1-three');
   await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 90_000 });
-  await expect(page.locator('#stage .art-missing')).toContainText('no game files for this scenario');
-  await expect(page.locator('#stage')).toHaveAttribute('data-art', 'missing');
+  await page.waitForTimeout(3000);
+  // Art that is truly absent holds nothing back: no loading line is left behind.
+  await expect(page.locator('#stage .art-loading')).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as W).playScene.artInfo())).toBeNull();
-  // Not the stand-in board: nothing on the stage can be picked.
   const v = await page.evaluate(() => (window as unknown as W).playView());
-  const at = await page.evaluate(h => { const sc = (window as unknown as W).playScene; return sc.screenOf(h); }, v.board.starts[0]);
-  expect(await page.evaluate(([x, y]) => (window as unknown as W).playScene.pickAt(x, y), [at.x, at.y])).toBeNull();
-  await shot(page, 'camp-art-missing');
-  // An unrelated scenario has no art to miss.
+  expect(await hexOf(page, v.board.starts[0])).toEqual(v.board.starts[0]);
+  await shot(page, 'camp-plain');
+  // An unrelated scenario: no art, no diagnostics.
   await page.goto('/play.html');
   expect(errors).toEqual([]);
 });
@@ -159,15 +158,15 @@ test('art that is still loading holds the reveal behind a loading line instead o
   expect(await hexOf(page, v.board.starts[0])).toEqual(v.board.starts[0]);
 });
 
-test('art that is slow to arrive shows the statement after a while, and the art replaces it when it turns up', async ({ page }) => {
+test('art that never arrives falls back to the plain board after a while, and replaces it if it turns up', async ({ page }) => {
   test.setTimeout(240_000);
   await page.route('**/private/gh2e-art/camp.json', async r => { await new Promise(res => setTimeout(res, 13_000)); await r.continue(); });
   await page.goto('/play.html#bench=gh2e-1-three');
   await expect(page.locator('#stage')).toHaveAttribute('data-art', 'loading', { timeout: 30_000 });
-  await expect(page.locator('#stage .art-missing')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 90_000 });
+  await expect(page.locator('#stage .art-loading')).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as W).playScene.artInfo())).toBeNull();
   await expect.poll(() => page.evaluate(() => (window as unknown as W).playScene.artInfo()?.key ?? null), { timeout: 90_000 }).toBe('camp');
-  await expect(page.locator('#stage .art-missing')).toHaveCount(0);
   const v = await page.evaluate(() => (window as unknown as W).playView());
   expect(await hexOf(page, v.board.starts[0])).toEqual(v.board.starts[0]);
 });
