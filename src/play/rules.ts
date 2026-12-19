@@ -164,7 +164,7 @@ export type Action =
   | { type: 'use'; card: number | 'basic'; half: Half; consume?: boolean }
   | { type: 'unuse' }
   | { type: 'move'; figure: string; hex: Hex; reason?: string; forced?: 'push' | 'pull'; path?: Hex[]; by?: string; amount?: number; /** A planned walk (monster turns): the hexes crossed, and which of them spring traps. */ route?: Hex[]; springs?: Hex[] }
-  | { type: 'attack'; attacker: string; target: string; value: number; pierce?: number; conditions?: Condition[]; mode?: 'advantage' | 'disadvantage' | 'normal'; curse?: boolean }
+  | { type: 'attack'; attacker: string; target: string; value: number; pierce?: number; conditions?: Condition[]; mode?: 'advantage' | 'disadvantage' | 'normal'; curse?: boolean; /** The host's ruling: these modifier cards come off the deck first, in this order (what a GM draws to see an attack resolve). */ force?: string[] }
   | { type: 'monster'; step: MonsterStep }
   | { type: 'hero'; step: HeroStep }
   | { type: 'monster-mode'; mode: MonsterMode }
@@ -276,6 +276,9 @@ export function parseModifier(card: string) {
   manual.push(...prose);
   return { rolling, value, conditions, infuse, bless, curse, manual: manual.length ? manual.join(' ') : '' };
 }
+
+/** How many of each card a pile holds (what is left in a modifier deck, by card). */
+const tally = (cards: string[]) => cards.reduce<Record<string, number>>((n, c) => { n[c] = (n[c] ?? 0) + 1; return n; }, {});
 
 /** Applies a chain of drawn modifiers (rolling cards, then one that ends it) to an attack value. */
 const isBlessOrCurse = (card: string) => card === 'bless' || card === 'curse';
@@ -2106,6 +2109,15 @@ export function createRules(content: Content) {
         const mode = guards(guardsOn, 'disadvantage').length ? (baseMode === 'advantage' ? undefined : 'disadvantage') : baseMode;
         // Advantage and disadvantage draw two chains and keep one; rolling
         // cards add up within a chain (a simplification the table can correct).
+        if (action.force?.length) {
+          need(seat === 0, 'Only the host can choose the modifier cards.');
+          // Each card named comes out of the draw pile (or the discard, or the supply) and goes on top, in order.
+          for (const card of [...action.force].reverse()) {
+            need(typeof card === 'string' && card.length > 0 && card.length < 12, 'Choose modifier cards from the list.');
+            for (const pile of [deck.draw, deck.discard]) { const at = pile.indexOf(card); if (at >= 0) { pile.splice(at, 1); break; } }
+            deck.draw.unshift(card);
+          }
+        }
         const chains = [drawChain(s, deck)];
         if (mode) chains.push(drawChain(s, deck));
         const results = chains.map(c => modifierValue(c, value));
@@ -2506,7 +2518,7 @@ export function createRules(content: Content) {
         counts: { hand: h.hand.length, discard: h.discard.length, lost: h.lost.length, active: h.active.length },
         hand: own ? faces(h.hand, h) : null,
         discard: faces(h.discard, h), lost: faces(h.lost, h), active: faces(h.active, h),
-        modifiers: { draw: h.deck.draw.length, discard: h.deck.discard, reshuffle: h.deck.reshuffle, bless: h.deck.draw.filter(c => c === 'bless').length, curse: h.deck.draw.filter(c => c === 'curse').length },
+        modifiers: { draw: h.deck.draw.length, pool: tally(h.deck.draw), discard: h.deck.discard, reshuffle: h.deck.reshuffle, bless: h.deck.draw.filter(c => c === 'bless').length, curse: h.deck.draw.filter(c => c === 'curse').length },
         resources: h.resources ?? null, treasures: h.treasures ?? [], campaignId: h.member.campaignId,
         items: (h.items ?? []).map((i, index) => ({ ...i, index })),
         persistentBonus: persistentBonus(s, f), uses: h.uses ?? {},
@@ -2595,7 +2607,7 @@ export function createRules(content: Content) {
       order: s.order.map((e, i) => ({ ...e, name: name(e), current: s.phase === 'turns' && i === s.turn, done: s.phase === 'turns' && i < s.turn })),
       current: entry ? { ...entry, name: name(entry) } : null,
       elements: s.elements,
-      monsterModifiers: { draw: s.monsterModifiers.draw.length, discard: s.monsterModifiers.discard, reshuffle: s.monsterModifiers.reshuffle, bless: s.monsterModifiers.draw.filter(c => c === 'bless').length, curse: s.monsterModifiers.draw.filter(c => c === 'curse').length },
+      monsterModifiers: { draw: s.monsterModifiers.draw.length, pool: tally(s.monsterModifiers.draw), discard: s.monsterModifiers.discard, reshuffle: s.monsterModifiers.reshuffle, bless: s.monsterModifiers.draw.filter(c => c === 'bless').length, curse: s.monsterModifiers.draw.filter(c => c === 'curse').length },
       lastDraw: s.lastDraw, proposal: s.proposal,
       /** Fixture tables: what the fixture is for, its focus preview, its counters, and the uses left on active cards. */
       fixture: content.fixture ? { ...content.fixture.info, focus: content.fixture.focus ?? null, preview: content.fixture.preview?.(s) as import('../engine/geometry').Preview | null ?? null } : null,
