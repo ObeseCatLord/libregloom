@@ -151,7 +151,7 @@ export interface Command { id: string; revision: number; seat: number; action: A
 export type HeroStep =
   | { kind: 'pay'; option: number; element?: Element }
   | { kind: 'move'; hex: Hex; /** Choose not to spring the traps the move crosses (only where the card allows). */ spare?: boolean }
-  | { kind: 'attack'; targets?: string[]; anchor?: Hex; orient?: number; /** Move the character's token from its card to the target for the card's extra attack (ranged attacks on one target). */ favorite?: boolean }
+  | { kind: 'attack'; targets?: string[]; anchor?: Hex; orient?: number; /** Move the character's token from its card to the target for the card's extra attack (ranged attacks on one target). */ favorite?: boolean; /** With several targets: which one takes the token and its bonus (rulebook p. 23: each target is its own attack). */ favoriteAt?: string }
   | { kind: 'targets'; targets: string[] }
   | { kind: 'force'; hex: Hex }
   | { kind: 'summon'; hex: Hex }
@@ -1666,6 +1666,8 @@ export function createRules(content: Content) {
   /** Places an obstacle or trap tile in a hex (nothing is checked here: the caller has offered only legal hexes). */
   function placeTile(s: PlayState, who: Figure, a: Pick<TileAct, 'what' | 'damage' | 'conditions'>, hex: Hex): void {
     const kind = a.what === 'trap' ? 'trap' : 'obstacle';
+    // A new overlay in a hex takes the destruction token that lay there away (the Demolitionist FAQ).
+    for (const p of s.props) if (!p.gone && p.kind === DESTRUCTION && propHere(p, hex)) p.gone = true;
     s.props.push({ id: `t${s.props.length}`, kind, prefab: kind, hex: { q: hex.q, r: hex.r }, hexes: [{ q: hex.q, r: hex.r }], room: roomsAt(hex)[0] ?? who.room, rotation: 0, gone: false, open: false, owner: who.id,
       ...(kind === 'trap' ? { value: a.damage ?? trapDamage(s), ...(a.conditions.length ? { conditions: [...a.conditions] } : {}) } : {}) });
   }
@@ -1893,12 +1895,13 @@ export function createRules(content: Content) {
       a.value += b.attack; a.pierce += b.pierce; a.push += b.push; a.pull += b.pull;
       if (b.range && !a.melee) a.range += b.range;
       if (b.target && a.targets !== 'all') a.targets += b.target;
+      if (b.reach && a.melee) a.reach = Math.max(a.reach ?? 1, b.reach);
     } else if (a?.kind === 'move') a.value += b.move;
     else if (a?.kind === 'heal') a.value += b.heal;
     else if (a?.kind === 'defence') a.shield += b.shield;
     else if (a?.kind === 'damage') a.amount += b.damage;
     const attack = a?.kind === 'attack' ? a : null;
-    if (!attack && (b.attack || b.pierce || b.push || b.pull || b.range || b.target)) add({ kind: 'manual', what: 'consume', text: 'The consumed element improves an action this half does not have: apply it by hand.' });
+    if (!attack && (b.attack || b.pierce || b.push || b.pull || b.range || b.target || b.reach)) add({ kind: 'manual', what: 'consume', text: 'The consumed element improves an action this half does not have: apply it by hand.' });
     if (!a || a.kind !== 'move') if (b.move) add({ kind: 'move', value: b.move, mode: 'walk' });
     if (a?.kind !== 'heal' && b.heal) add({ kind: 'heal', value: b.heal, range: 0, targets: 1, self: true, ally: false });
     if (a?.kind !== 'defence' && b.shield) add({ kind: 'defence', shield: b.shield, retaliate: 0, range: 0, targets: 1, self: true, ally: false });
@@ -2011,9 +2014,12 @@ export function createRules(content: Content) {
         const token = mine ? normFavorite(s, mine) : undefined;
         if (step.favorite) {
           need(mine && token?.at === 'card' && favoriteBonus(mine, ht!) > 0, 'The token is not on its card.');
-          need(!fa.melee && fa.range >= 2 && !c.area && targets.length === 1, 'The token goes with a ranged attack on one target.');
+          need(!fa.melee && fa.range >= 2, 'The token goes with a ranged attack.');
+          need(targets.length === 1 || (step.favoriteAt && targets.includes(step.favoriteAt)), 'Choose which target the token goes to.');
         }
         const throwIt = Boolean(step.favorite);
+        // The token and its bonus go to one target: the attack against it is the one that gains the bonus.
+        const throwAt = throwIt ? step.favoriteAt ?? targets[0] : undefined;
         const thrownBonus = throwIt ? favoriteBonus(mine!, ht!) : 0;
         for (const id of targets) {
           if (cur.result || !fig(cur, ht!.hero)?.alive) break;
@@ -2023,7 +2029,7 @@ export function createRules(content: Content) {
           let value = af.value; let pierce = af.pierce; const conds: string[] = [...af.conditions]; let hit = 0; let xpGain = 0;
           for (const e of af.extras ?? []) { const n = extraCount(cur, fig(cur, ht!.hero)!, fig(cur, id)!, e, here); if (n) { value += e.attack * n; xpGain += e.xp * n; conds.push(...e.conditions); hit++; } }
           standing.push({ id, hex: { ...fig(cur, id)!.hex } });
-          value += thrownBonus;
+          if (id === throwAt) value += thrownBonus;
           if (typeof af.map?.favorite === 'object' && token?.at === 'figure' && token.id === id) { value += af.map.favorite.attack; xpGain += af.map.favorite.xp; }
           const bothHere = Boolean(af.bothAdvantage) && hit > 0 && hit === (af.extras ?? []).length;
           if (bothHere) xpGain += 1;
@@ -2055,8 +2061,8 @@ export function createRules(content: Content) {
         const keeper = ownerOf(cur, ht!.hero);
         if (keeper && keeper.id === ht!.hero && token) {
           if (throwIt) {
-            const tid = targets[0];
-            keeper.favorite = fig(cur, tid)?.alive ? { card: token.card, at: 'figure', id: tid } : { card: token.card, at: 'hex', hex: standing[0]?.hex ?? fig(cur, tid)!.hex };
+            const tid = throwAt!;
+            keeper.favorite = fig(cur, tid)?.alive ? { card: token.card, at: 'figure', id: tid } : { card: token.card, at: 'hex', hex: standing.find(x => x.id === tid)?.hex ?? fig(cur, tid)!.hex };
             text += ` ${owner.member.name}'s token goes to ${label(cur, tid)}${fig(cur, tid)?.alive ? '' : ' and lies where it fell'}.`;
           } else if (af.map?.favorite === 'return' && token.at === 'figure' && targets.includes(token.id)) {
             keeper.favorite = { card: token.card, at: 'card' };

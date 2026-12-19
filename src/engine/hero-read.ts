@@ -27,6 +27,7 @@ export type HeroAct =
     /** "Attack +X" granted to a summon: the value is added to the acting figure's own attack (and its range is the figure's). */ plus?: boolean;
     /** "Targeting the target of the poison": only the figure the half's previous action named. */ onlyLast?: boolean;
     /** What the attack does to the map: obstacles where targets stood, obstacles smashed by a push. */ map?: AttackMap;
+    /** A melee attack on all adjacent enemies that a consumed element widens to all enemies up to this many hexes away. */ reach?: number;
   }
   | { kind: 'force'; how: 'push' | 'pull'; amount: number; range: number; targets: number | 'all' }
   | { kind: 'heal'; value: number; range: number; targets: number | 'all'; self: boolean; ally: boolean }
@@ -69,7 +70,7 @@ export type Command = {
   text: string;
 };
 
-export type Bonus = { attack: number; range: number; target: number; move: number; heal: number; shield: number; pierce: number; push: number; pull: number; damage: number; conditions: string[]; xp: number; /** Damage the commanded figure suffers ("the controlled enemy suffers 2 damage"). */ hurt: number; /** Conditions the commanded figure gains once it has acted ("stun the acting enemy"). */ inflict: string[] };
+export type Bonus = { attack: number; range: number; target: number; move: number; heal: number; shield: number; pierce: number; push: number; pull: number; damage: number; conditions: string[]; xp: number; /** Damage the commanded figure suffers ("the controlled enemy suffers 2 damage"). */ hurt: number; /** Conditions the commanded figure gains once it has acted ("stun the acting enemy"). */ inflict: string[]; /** "All enemies up to N hexes away instead": a melee attack on all adjacent enemies reaches this far (still no disadvantage: the ability stays what the card printed). */ reach?: number };
 export const noBonus = (): Bonus => ({ attack: 0, range: 0, target: 0, move: 0, heal: 0, shield: 0, pierce: 0, push: 0, pull: 0, damage: 0, conditions: [], xp: 0, hurt: 0, inflict: [] });
 /** An element a half may consume for more: `elements` lists the ones that pay for it (several: any one of them; `any`: any element). */
 export type ConsumeOpt = { elements: string[]; any: boolean; bonus: Bonus; extra: HeroAct[]; /** Index of the action it improves (-1: none). */ at: number; text: string };
@@ -334,7 +335,7 @@ function ghsReach(a: GAction): { self: boolean; ally: boolean; enemy: boolean; t
   return { self, ally, enemy, targets, range };
 }
 
-function consumeBonus(a: GAction, base: HeroAct[]): { bonus: Bonus; extra: HeroAct[]; ok: boolean } {
+function consumeBonus(a: GAction, base: HeroAct[], rows: string[] = []): { bonus: Bonus; extra: HeroAct[]; ok: boolean } {
   const bonus = noBonus(); const extra: HeroAct[] = []; let ok = true;
   const walk = (nodes: GAction[]) => {
     for (const s of nodes) {
@@ -342,6 +343,12 @@ function consumeBonus(a: GAction, base: HeroAct[]): { bonus: Bonus; extra: HeroA
       if (wrappers.has(s.type)) { walk(s.subActions ?? []); continue; }
       if (s.type === 'card') { const m = String(s.value).match(/^experience:(\d+)/); if (m) bonus.xp += Number(m[1]); continue; }
       if (s.type === 'concatenationSpacer') continue;
+      // "Consume earth: all enemies up to two hexes away instead": the data keeps the sentence as a label, the half's rows keep its words.
+      if (s.type === 'target' && typeof s.value === 'string' && n === undefined) {
+        const m = rows.join(' ').match(/\ball enemies up to (\w+) hexes away instead\b/i);
+        const far = m ? ({ two: 2, three: 3, four: 4 } as Record<string, number>)[m[1].toLowerCase()] ?? Number(m[1]) : NaN;
+        if (Number.isFinite(far) && far >= 2) { bonus.reach = far; continue; }
+      }
       const hurt = s.type === 'custom' ? (s.text ?? '').match(/^The controlled (?:enemy|ally) suffers (\d+) damage$/i) : null;
       if (hurt) { bonus.hurt += Number(hurt[1]); continue; }
       const inflict = s.type === 'custom' ? (s.text ?? '').match(/^(\w+) the (?:acting|controlled) (?:enemy|ally)$/i) : null;
@@ -594,13 +601,13 @@ function readCommand(a: GAction, out: HeroAct[], ctx?: { consumes: ConsumeOpt[];
   return cmd;
 }
 
-type Info = { /** unused: reserved for shared state */ n?: number };
+type Info = { /** The half's printed lines: a consume whose gain the data keeps only as a label is read from them. */ rows?: string[] };
 function ghsConsume(a: GAction, ctx: { consumes: ConsumeOpt[]; info: Info } | undefined, at: number, acts: HeroAct[]) {
   if (!ctx) return;
   const parts = String(a.value).split(/[:|]/).map(low);
   const any = parts.includes('wild') || parts.includes('any');
   const els = any ? [] : parts;
-  const { bonus, extra, ok } = consumeBonus(a, acts);
+  const { bonus, extra, ok } = consumeBonus(a, acts, ctx.info.rows ?? []);
   if (!ok || (!any && !els.every(e => elementList.includes(e)))) {
     acts.push({ kind: 'manual', what: 'consume', text: a.text ?? `Consume ${parts.join(' or ')}` });
     return;
@@ -665,7 +672,7 @@ export function readGhsHalf(half: CardHalf): HalfRead {
   const marks = { xp: 0, lost: false, round: false, persistent: false, slots: [] as number[] };
   cardMarks(tree, marks);
   const moved = { ref: null as HeroAct | null };
-  const ctx = { consumes: r.consumes, info: {} };
+  const ctx = { consumes: r.consumes, info: { rows: half.rows ?? [] } as Info };
   for (const a of tree) readGhsAction(a, r.acts, moved, ctx);
   r.infuse = infuseOf(tree);
   r.xp = marks.xp || half.xp || 0;

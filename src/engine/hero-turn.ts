@@ -77,7 +77,7 @@ export type AreaChoice = {
 };
 export type Choice =
   | { kind: 'move'; mode: 'walk' | 'jump' | 'fly' | 'teleport'; value: number; hexes: MoveOpt[] }
-  | { kind: 'attack'; value: number; range: number; count: number | 'all'; targets: string[]; every: boolean; area?: AreaChoice; disadvantage: boolean; note?: string; /** The attack the character's token adds when moved to the target (a ranged attack on one target). */ favorite?: number }
+  | { kind: 'attack'; value: number; range: number; count: number | 'all'; targets: string[]; every: boolean; area?: AreaChoice; disadvantage: boolean; note?: string; /** The attack the character's token adds when moved to the target (a ranged attack; with several targets the player says which takes it). */ favorite?: number }
   | { kind: 'targets'; what: 'heal' | 'defence' | 'condition' | 'force' | 'command'; count: number | 'all'; targets: string[]; /** For a command: why nobody is on offer. */ note?: string }
   | { kind: 'force'; target: string; how: 'push' | 'pull'; amount: number; hexes: { hex: Hex; path: Hex[]; notes: string[] }[] }
   | { kind: 'summon'; hexes: Hex[] }
@@ -212,10 +212,10 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
         const area = disarmed ? { pattern: a.area.hexes, melee: Boolean(a.area.melee), anchors: [] } : areaChoice(board, sight, ht.hero, a);
         return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets: [], every: true, area, disadvantage, note };
       }
-      const reachable = disarmed ? [] : inReach(board, sight, ht.hero, a.melee ? 1 : Math.max(1, a.range), 'enemy', a.melee);
+      const reachable = disarmed ? [] : inReach(board, sight, ht.hero, a.melee ? a.reach ?? 1 : Math.max(1, a.range), 'enemy', a.melee && !a.reach);
       const targets = a.onlyLast ? reachable.filter(id => (ht.by?.last ?? ht.last ?? []).includes(id)) : reachable;
       const keeper = s.heroes.find(x => x.id === ht.hero);
-      const favorite = keeper && keeper.favorite?.at === 'card' && ranged(a) && !a.area ? heldRules(content, keeper, { card: ht.card, half: ht.half }).map(x => x.rule).find((r): r is Extract<TextRule, { kind: 'favorite' }> => r.kind === 'favorite')?.attack : undefined;
+      const favorite = keeper && keeper.favorite?.at === 'card' && ranged(a) ? heldRules(content, keeper, { card: ht.card, half: ht.half }).map(x => x.rule).find((r): r is Extract<TextRule, { kind: 'favorite' }> => r.kind === 'favorite')?.attack : undefined;
       return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets, every: a.targets === 'all', disadvantage, note, ...(favorite ? { favorite } : {}) };
     }
     case 'force': return { kind: 'targets', what: 'force', count: a.targets, targets: inReach(board, los(), ht.hero, Math.max(1, a.range), 'enemy') };
@@ -267,6 +267,7 @@ export function applyBoost(acts: HeroAct[], b: Bonus): void {
     attack.value += b.attack; attack.pierce += b.pierce; attack.push += b.push; attack.pull += b.pull;
     if (b.range && !attack.melee) attack.range += b.range;
     if (b.target && attack.targets !== 'all') attack.targets += b.target;
+    if (b.reach && attack.melee) attack.reach = Math.max(attack.reach ?? 1, b.reach);
     for (const c of b.conditions) { if (c === 'curse') attack.curse = true; else if (!isPositive(c) && !attack.conditions.includes(c)) attack.conditions.push(c); }
   }
   if (move) move.value += b.move;
@@ -367,6 +368,7 @@ export function summonDef(content: Content, classId: string, a: { name: string; 
 export function bonusText(b: Bonus): string {
   const parts: string[] = [];
   for (const k of ['attack', 'range', 'target', 'move', 'heal', 'shield', 'pierce', 'push', 'pull', 'damage'] as const) if (b[k]) parts.push(`+${b[k]} ${k}`);
+  if (b.reach) parts.push(`all enemies up to ${b.reach} hexes away`);
   parts.push(...b.conditions);
   if (b.xp) parts.push(`${b.xp} XP`);
   return parts.join(', ');

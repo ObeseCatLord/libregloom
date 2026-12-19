@@ -56,10 +56,19 @@ export function splitsMap(board: Board, hexes: Hex[]): boolean {
   return components(board, new Set(hexes.map(hexKey))) > components(board, new Set());
 }
 
-/** A hex of the floor where a tile may be placed: revealed, no overlay tile, no door, nobody standing there. Doors and treasure sit on the borders and corridors of the map, which no ability may change. */
+/**
+ * Whether an overlay tile in this hex covers a border hex of a map tile (p. 31: "figures cannot manipulate any overlay tile that is
+ * covering a border hex"). The border hexes are the ring of wall along each map tile's edge; the only floor that sits on one is a door
+ * or corridor laid over it, so a door hex is what this finds. Nothing may be created in such a hex, and nothing in it destroyed.
+ */
+export function coversBorder(board: Board, hex: Hex): boolean {
+  return Boolean(tileMap(board).get(hexKey(hex))?.door);
+}
+
+/** A hex of the floor where a tile may be placed: revealed, no overlay tile, not on a border hex, nobody standing there. */
 function floorFree(board: Board, s: PlayState, hex: Hex): boolean {
   const tile = tileMap(board).get(hexKey(hex));
-  if (!tile || !board.revealed.includes(tile.room) || tile.door) return false;
+  if (!tile || !board.revealed.includes(tile.room) || coversBorder(board, hex)) return false;
   return !overlayAt(s, hex) && !occupantAt(s, hex);
 }
 
@@ -91,6 +100,7 @@ export function destroyHexes(content: Content, s: PlayState, hero: string, a: Ti
   for (const p of live(s)) {
     if (p.kind !== kind) continue;
     for (const h of hexesOf(p)) {
+      if (coversBorder(board, h)) continue;
       const d = distance(me.hex, h);
       if (a.entered ? !trail.some(x => hexKey(x) === hexKey(h)) : d < 1 || d > a.range) continue;
       if (sees && !sees(me.hex, h)) continue;
