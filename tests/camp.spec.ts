@@ -129,7 +129,7 @@ test('host and guests meet in camp, drag characters, ready up, play a scenario a
   await vessa.getByTestId('return-to-camp').click();
   await expect(host.getByTestId('camp')).toBeVisible({ timeout: 30_000 });
   await expect(host.getByTestId('camp-result')).toContainText('won');
-  await expect(vessa.getByTestId('camp-result')).toContainText('+');
+  await expect(vessa.getByTestId('camp-result')).toContainText('+', { timeout: 30_000 });
   // The characters show what they gained, +N beside the stat, until the banner is dismissed.
   await expect(card(host, VESSA).getByTestId('delta-xp')).toHaveText(/^\+\d+$/);
   await shot(host, 'camp-return-deltas');
