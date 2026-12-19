@@ -8,6 +8,7 @@ import firstFlight from '../../flights/first-flight.json' with { type: 'json' };
 import secondFlight from '../../flights/second-flight.json' with { type: 'json' };
 import campFlight from '../../flights/camp-flight.json' with { type: 'json' };
 import thirdFlight from '../../flights/third-flight.json' with { type: 'json' };
+import fourthFlight from '../../flights/fourth-flight.json' with { type: 'json' };
 
 /** The manifest format. */
 export const FLIGHT_SCHEMA = 1;
@@ -196,7 +197,7 @@ export function unfinishedRun(flightId: string, store: Store): FlightResults | n
   return null;
 }
 
-export const bundledFlights: Flight[] = [validateFlight(firstFlight), validateFlight(secondFlight), validateFlight(thirdFlight), validateFlight(campFlight)];
+export const bundledFlights: Flight[] = [validateFlight(firstFlight), validateFlight(secondFlight), validateFlight(thirdFlight), validateFlight(fourthFlight), validateFlight(campFlight)];
 export const flightHref = (id: string) => `./bench.html#flight=${encodeURIComponent(id)}`;
 
 export function savedFlights(store: Store = localStorage): Flight[] {

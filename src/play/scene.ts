@@ -287,6 +287,15 @@ export class PlayScene {
   revealMs = 750;
   onPick: (pick: Pick) => void = () => {};
   onDrag: (figure: string, hex: Hex) => void = () => {};
+  /** Whether this figure may be picked up and dragged (GM mode), and whether a hex is a place it may be dropped. */
+  canDrag: (figure: string) => boolean = () => false;
+  canDrop: (figure: string, hex: Hex) => boolean = () => true;
+  /** A figure dropped off the board (GM mode removes it). */
+  onDragOff: (figure: string) => void = () => {};
+  /** The drag in progress, for the page's note beside the pointer: where it would land (null off the board). */
+  onDragState: (state: { figure: string; hex: Hex | null; ok: boolean; x: number; y: number } | null) => void = () => {};
+  private readonly dropMark = new T.Mesh(hintGeometry, new T.MeshBasicMaterial({ color: '#6fd6a4', transparent: true, opacity: .55, depthWrite: false }));
+  private dragging: { id: string; group: T.Group } | null = null;
   /** The pointer moved over the board: what is under it (null off the board or over something that is not pickable). */
   onHover: (pick: Pick | null) => void = () => {};
   /** Called after each drawn frame (the page keeps popups beside the figures they are about). */
@@ -310,6 +319,8 @@ export class PlayScene {
     this.moon.shadow.mapSize.set(2048, 2048);
     this.moon.shadow.bias = -.0015;
     scene.add(this.moon, this.moon.target, this.board, this.pieces, this.hints, this.planMarks, this.emphasis, this.ghosts, this.torches.group);
+    this.dropMark.rotation.x = -Math.PI / 2; this.dropMark.rotation.z = Math.PI / 6; this.dropMark.visible = false;
+    scene.add(this.dropMark);
     for (const m of [this.actor, this.target, this.active]) { m.rotation.x = -Math.PI / 2; m.position.y = .13; m.visible = false; scene.add(m); }
     const clock = new T.Clock();
     renderer.setAnimationLoop(() => {
@@ -810,6 +821,35 @@ export class PlayScene {
     return tile ? { hex: tile.hex } : null;
   }
 
+  /** The floor hex under a screen point, or null off the board. Only tiles count: a figure or prop in the way does not. */
+  hexUnder(clientX: number, clientY: number): Hex | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+    this.raycaster.setFromCamera(new T.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1), this.camera);
+    const tiles = this.pickables.filter(p => p.kind === 'tile' && p.object instanceof T.Mesh && p.object.geometry === tileGeometry);
+    const hit = this.raycaster.intersectObjects(tiles.map(p => p.object), true)[0];
+    if (!hit) return null;
+    return tiles.find(p => { let o: T.Object3D | null = hit.object; while (o) { if (o === p.object) return true; o = o.parent; } return false; })?.hex ?? null;
+  }
+  /** The point on the table plane under a screen point. */
+  private groundAt(clientX: number, clientY: number) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.raycaster.setFromCamera(new T.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1), this.camera);
+    return this.raycaster.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -.05), new T.Vector3());
+  }
+  /** Lights a hex as a drop target (green when the piece may land there, red when it may not); null clears it. */
+  showDrop(hex: Hex | null, ok: boolean) {
+    this.dropMark.visible = Boolean(hex);
+    if (!hex) return;
+    (this.dropMark.material as T.MeshBasicMaterial).color.set(ok ? '#6fd6a4' : '#e0605a');
+    const { x, z } = hexToWorld(hex);
+    this.dropMark.position.set(x, FLOOR_TOP + .03, z);
+  }
+  /** Test hook: the figures still playing out an exit. */
+  leaving() { return [...this.leavers.keys()]; }
+  /** Test hook: whether a drag is under way, and the hex lit for it. */
+  dragState() { return { dragging: this.dragging?.id ?? null, drop: this.dropMark.visible ? { x: this.dropMark.position.x, z: this.dropMark.position.z } : null, lift: this.dragging?.group.position.y ?? 0 }; }
+
   private listen() {
     const canvas = this.renderer.domElement;
     let down: { x: number; y: number; figure?: string } | null = null;
@@ -818,6 +858,24 @@ export class PlayScene {
       down = { x: event.clientX, y: event.clientY, figure: pick?.figure };
       // Dragging a figure moves it instead of orbiting the camera.
       if (pick?.figure) this.orbit.enabled = false;
+    });
+    // A figure that may be dragged lifts off the table and follows the pointer; the hex it would land on lights, and the page says what a drop does.
+    window.addEventListener('pointermove', event => {
+      if (!down?.figure || !this.canDrag(down.figure)) return;
+      if (!this.dragging) {
+        if (Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 6) return;
+        const entry = this.figures.get(down.figure);
+        if (!entry) return;
+        this.walks.delete(down.figure);
+        this.dragging = { id: down.figure, group: entry.group };
+        entry.group.scale.setScalar(1.12);
+      }
+      const ground = this.groundAt(event.clientX, event.clientY);
+      if (ground) this.dragging.group.position.set(ground.x, .6, ground.z);
+      const hex = this.hexUnder(event.clientX, event.clientY);
+      const ok = hex ? this.canDrop(this.dragging.id, hex) : true;
+      this.showDrop(hex, ok);
+      this.onDragState({ figure: this.dragging.id, hex, ok, x: event.clientX, y: event.clientY });
     });
     let hovering = false;
     canvas.addEventListener('pointermove', event => {
@@ -832,6 +890,21 @@ export class PlayScene {
       this.orbit.enabled = true;
       if (!start || event.target !== canvas) return;
       const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6;
+      if (this.dragging) {
+        const { id, group } = this.dragging;
+        this.dragging = null;
+        const hex = this.hexUnder(event.clientX, event.clientY);
+        this.showDrop(null, true);
+        this.onDragState(null);
+        // Back on its own hex (or the glide to the new one starts from here).
+        const entry = this.figures.get(id);
+        group.scale.setScalar(1);
+        const [q, r] = entry?.hex ? entry.hex.split(',').map(Number) : [NaN, NaN];
+        if (entry && Number.isFinite(q)) { const w = hexToWorld({ q, r }); group.position.set(w.x, 0, w.z); } else group.position.y = 0;
+        if (!hex) this.onDragOff(id);
+        else if (this.canDrop(id, hex)) this.onDrag(id, hex);
+        return;
+      }
       const pick = this.hit(event);
       if (moved && start.figure && pick?.hex) this.onDrag(start.figure, pick.hex);
       else if (!moved && pick) this.onPick(pick);

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "fourth-flight",
+  "title": "The fourth flight",
+  "intro": "Eight moments about the round-four changes: the official icons, the locked-in cards with their basic strips, tooltips for conditions, death and exhaustion animations, the monster tie confirm, and GM mode as one commit with drag feedback and a piece box.",
+  "entries": [
+    {
+      "state": "card-faces",
+      "question": "The card faces now use the official icons (the Gloomhaven creator pack). Do they read better than before, and are any still wrong or missing?"
+    },
+    {
+      "state": "committed-cards",
+      "question": "Both cards are locked in. Hover a half: the half you would play lights, the matching half on the other card lights too, and what it rules out dims. Each half also carries a small Basic Attack 2 or Move 2 strip you can pick instead. Is it clear what you are locking into?"
+    },
+    {
+      "state": "condition-tooltips",
+      "question": "Hover a status chip (poison, wound, stun), a card icon or an element: does the tooltip explain the mechanic well enough to settle poison versus wound?"
+    },
+    {
+      "state": "push-into-trap-death",
+      "question": "Play the push: choose the trap hex and confirm. The hound should be pushed to the trap, the trap flares, then it sinks away and drops a coin. Does the sequence read?"
+    },
+    {
+      "state": "monster-tie",
+      "question": "Click a tie option on the board: it should show the ghost and path first, then wait for Confirm in the bar, then play. Is that the same rhythm as your own moves?"
+    },
+    {
+      "state": "gm-drag",
+      "question": "In GM mode drag a figure: it should lift, follow the pointer and light the hex it would land on; off the board removes it. Pull a monster out of the piece box. Then press Commit changes: the log should show one moment, with old to new values."
+    },
+    {
+      "state": "exhausted-animation",
+      "question": "A hero has just fallen. Does the tipping over and the marker make it clear what happened, without getting in the way?"
+    },
+    {
+      "state": "expired-invite",
+      "question": "Press Host your own game, then Reset this moment. Reset should bring the expired invitation back."
+    }
+  ]
+}

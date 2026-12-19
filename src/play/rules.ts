@@ -209,6 +209,8 @@ export type GmEdit =
   | { kind: 'terrain'; hex: Hex; terrain: 'obstacle' | 'trap' | 'hazardous' | 'difficult' | null }
   | { kind: 'door'; hex: Hex; open: boolean }
   | { kind: 'coins'; hex: Hex; coins: number }
+  /** A treasure chest set on a floor hex. */
+  | { kind: 'chest'; hex: Hex }
   | { kind: 'uses'; hero: string; card: number; uses: number }
   | { kind: 'counter'; id: string; progress: number }
   | { kind: 'round'; round: number }
@@ -1208,6 +1210,12 @@ export function createRules(content: Content) {
         for (const p of s.props) if (!p.gone && p.kind === 'loot' && hexKey(p.hex) === hexKey(edit.hex)) p.gone = true;
         if (edit.coins) s.props.push({ id: `c${s.props.length}`, kind: 'loot', prefab: 'Coin', hex: { ...edit.hex }, hexes: [{ ...edit.hex }], room: roomsAt(edit.hex)[0], rotation: 0, gone: false, open: false, value: edit.coins });
         return `${edit.coins} coin${edit.coins === 1 ? '' : 's'} at ${at(edit.hex)}.`;
+      }
+      case 'chest': {
+        need(hexOk(edit.hex) && roomsAt(edit.hex).length, 'That hex is not floor.');
+        need(!blocking(s, edit.hex) && !occupant(s, edit.hex), 'Something is already there.');
+        s.props.push({ id: `k${s.props.length}`, kind: 'chest', prefab: 'Treasure chest', hex: { ...edit.hex }, hexes: [{ ...edit.hex }], room: roomsAt(edit.hex)[0], rotation: 0, gone: false, open: false });
+        return `a treasure chest at ${at(edit.hex)}.`;
       }
       case 'uses': {
         const h = heroOf(s, edit.hero);

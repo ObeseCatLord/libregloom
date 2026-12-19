@@ -104,6 +104,19 @@ export const benchStates: BenchState[] = [
     steps: [solo, { choose: { rope: ['hook-and-haul', 'shoulder-check'] } }, { endTurnsUntil: 'rope' },
       { action: { type: 'condition', figure: 'rope', condition: 'poison', on: true, reason: 'bench' } }, { action: { type: 'condition', figure: 'rope', condition: 'wound', on: true, reason: 'bench' } }, { action: { type: 'condition', figure: 'hound-1', condition: 'stun', on: true, reason: 'bench' } }, { action: { type: 'condition', figure: 'hound-1', condition: 'muddle', on: true, reason: 'bench' } }],
   }),
+  table('push-into-trap-death', 'Your turn', 'A push that ends in a trap', 'The hound is hurt and Shove pushes it two hexes: one end hex is the trap, and the trap will finish it.', {
+    leadIn: 1, source: { fixture: 'zoo/hero-forces' }, monsters: 'run', ui: { actor: 'rope' },
+    steps: [solo, { choose: { rope: ['hero-shove', 'hero-hook'] } }, { endTurnsUntil: 'rope' }, { action: { type: 'hp', figure: 'hound-2', delta: -2, reason: 'bench' } },
+      { use: { card: 'hero-shove', half: 'top' } }, { hero: { kind: 'attack', targets: ['hound-2'] } }],
+  }),
+  table('exhausted-animation', 'Rest and exhaustion', 'A hero falls', 'The Ember Scribe has just been felled: watch the figure tip over and the marker, then the turn order close up.', {
+    leadIn: 1, source: { fixture: 'zoo/push-into-trap' }, monsters: 'off',
+    steps: [solo, { action: { type: 'hp', figure: 'scribe', delta: -99, reason: 'bench' } }],
+  }),
+  table('gm-drag', 'Monsters', 'GM mode: drag a piece, spawn from the piece box', 'GM mode is on: drag a figure or pull a piece from the box, then Commit changes for one log entry.', {
+    source: { fixture: 'zoo/push-into-trap' }, monsters: 'off', ui: { gm: true },
+    steps: [solo],
+  }),
   table('push-choice', 'Your turn', 'Where does the push end?', 'The attack hit; the hound may be pushed two hexes and the table picks where it lands.', {
     leadIn: 1, source: { fixture: 'zoo/hero-forces' }, monsters: 'run', ui: { actor: 'rope' },
     steps: [solo, { choose: { rope: ['hero-shove', 'hero-hook'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-shove', half: 'top' } },
