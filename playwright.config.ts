@@ -4,7 +4,8 @@ import { defineConfig } from '@playwright/test';
 const port = process.env.LIBREGLOOM_TEST_PORT ?? '4187';
 // LIBREGLOOM_TEST_GPU=1 renders WebGL on the GPU (ANGLE over Vulkan) instead of in software; run it through the host's GPU wrapper.
 const gpu = !!process.env.LIBREGLOOM_TEST_GPU;
-const glArgs = gpu ? ['--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--enable-gpu'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+// LIBREGLOOM_TEST_GPU=egl uses ANGLE over EGL (Mesa iris) instead of Vulkan.
+const glArgs = gpu ? ['--use-gl=angle', `--use-angle=${process.env.LIBREGLOOM_TEST_GPU === 'egl' ? 'gl-egl' : 'vulkan'}`, '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--enable-gpu'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 const url = `http://127.0.0.1:${port}`;
 // The functional suite never draws: its pages get a stand-in renderer (VITE_TEST_DRAW=0, src/gl.ts), so there is no WebGL
 // context and no software rasterizing at all. Tests tagged @visual (pixels, motion, recordings) run in the `visual` project

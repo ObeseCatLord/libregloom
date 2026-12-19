@@ -1,12 +1,13 @@
 #!/bin/bash
 # Run the Playwright suite on the cluster with cc-job (needs nix on this host: natto or sayu).
-#   tools/cluster-test [--shards N] [--cpu N] [--workers N] [--net none|world] [--private DIR] [-- playwright args or spec files]
+#   tools/cluster-test [--shards N] [--cpu N] [--workers N] [--visual-workers N] [--gpu intel] [--net none|world] [--private DIR] [-- playwright args or spec files]
 # Private game imports (never committed) come from --private, $LIBREGLOOM_CACHE or ~/.cache/libregloom and are
 # sent to the job with cc-job --extra; if none are found, the specs that need them skip.
-# Swiftshader uses every core it gets, so more workers than CPU/4 starve each other into timeouts: the default is one worker on 8 CPU.
+# The functional suite does not draw (see src/gl.ts), so it takes one worker per CPU by default; the @visual tier uses software WebGL,
+# which uses every core it gets, so it runs after it with --visual-workers (default 2).
 # Results land in .cc-job/<job>/out/ (report/index.html, junit.xml, run.log); exit code is nonzero if any shard failed.
 set -u
-shards=1 cpu=8 priv="${LIBREGLOOM_CACHE:-$HOME/.cache/libregloom}" timeout=40m workers=1 net=none
+shards=1 cpu=8 priv="${LIBREGLOOM_CACHE:-$HOME/.cache/libregloom}" timeout=40m gpu= workers=0 vworkers=2 net=none
 while [ $# -gt 0 ]; do
   case $1 in
     --shards) shards=$2; shift 2 ;;
@@ -14,13 +15,17 @@ while [ $# -gt 0 ]; do
     --private) priv=$2; shift 2 ;;
     --timeout) timeout=$2; shift 2 ;;
     --workers) workers=$2; shift 2 ;;
+    --gpu) gpu=$2; shift 2 ;;
+    --visual-workers) vworkers=$2; shift 2 ;;
     --net) net=$2; shift 2 ;;
     --) shift; break ;;
     *) break ;;
   esac
 done
 cd "$(dirname "$0")/.."
+[ "$workers" = 0 ] && workers=$cpu
 ccjob=${CC_JOB:-cc-job}
+gpuargs=(); [ -n "$gpu" ] && gpuargs=(--gpu "$gpu" --env "CC_GPU=${CC_GPU_API:-1}")
 extra=()
 for e in digital gh gh2e jotl fh; do
   [ -f "$priv/$e/manifest.json" ] && extra+=(--extra "$priv/$e:private/$e")
@@ -31,8 +36,8 @@ names=()
 for i in $(seq 1 "$shards"); do
   sh=()
   [ "$shards" -gt 1 ] && sh=(--shard "$i/$shards")
-  n=$("$ccjob" run --flake . --cpu "$cpu" --cpu-limit "$cpu" --mem 12Gi --disk 4Gi --net "$net" --timeout "$timeout" --name "pw$i" \
-        --detach "${extra[@]}" --env "CC_TEST_WORKERS=$workers" -- tools/cc-test.sh "${sh[@]}" "$@") || { echo "cluster-test: submit $i failed; removing the jobs already started" >&2; for x in "${names[@]}"; do "$ccjob" rm "$x" >/dev/null; done; exit 1; }
+  n=$("$ccjob" run --flake . --cpu "$cpu" --cpu-limit "$cpu" --mem 12Gi --disk 4Gi --net "$net" --timeout "$timeout" "${gpuargs[@]}" --name "pw$i" \
+        --detach "${extra[@]}" --env "CC_TEST_WORKERS=$workers" --env "CC_VISUAL_WORKERS=$vworkers" -- tools/cc-test.sh "${sh[@]}" "$@") || { echo "cluster-test: submit $i failed; removing the jobs already started" >&2; for x in "${names[@]}"; do "$ccjob" rm "$x" >/dev/null; done; exit 1; }
   names+=("$(echo "$n" | tail -1)")
 done
 rc=0

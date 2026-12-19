@@ -37,6 +37,8 @@ run_phase() { # name workers args...
   PLAYWRIGHT_HTML_OUTPUT_DIR="$PWD/out/report$suffix" PLAYWRIGHT_JUNIT_OUTPUT_FILE="$PWD/out/junit$suffix.xml" \
     npx playwright test --project="$name" --workers "$workers" --pass-with-no-tests --reporter=list,html,junit --output "out/test-results$suffix" "$@" 2>&1
 }
+# With a GPU slot (cluster-test --gpu intel) the @visual phase renders on it: CC_GPU=1 is ANGLE over Vulkan, CC_GPU=egl is ANGLE over EGL.
+if [ -n "${CC_GPU:-}" ]; then export LIBREGLOOM_TEST_GPU="$CC_GPU"; mkdir -p /tmp/xdg && chmod 700 /tmp/xdg && export XDG_RUNTIME_DIR=/tmp/xdg; fi
 set +e
 {
   run_phase functional "${CC_TEST_WORKERS:-${CC_JOB_CPU:-1}}" "$@"; rc1=$?

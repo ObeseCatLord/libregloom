@@ -20,3 +20,17 @@ test('the table really draws, and turning the camera changes the picture', { tag
   await expect.poll(() => canvasData(page), { timeout: 15_000 }).not.toBe(before);
   expect(errors).toEqual([]);
 });
+
+// With LIBREGLOOM_TEST_GPU set the visual tier is meant to render on a GPU: say which renderer the page really got.
+test('the visual tier renders on the renderer it was asked for', { tag: '@visual' }, async ({ page }) => {
+  await page.goto('/zoo.html');
+  const renderer = await page.evaluate(() => {
+    const gl = document.createElement('canvas').getContext('webgl')!;
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : 'unknown';
+  });
+  test.info().annotations.push({ type: 'renderer', description: renderer });
+  console.log(`webgl renderer: ${renderer}`);
+  if (process.env.LIBREGLOOM_TEST_GPU) expect(renderer).not.toMatch(/swiftshader|llvmpipe/i);
+  else expect(renderer).toMatch(/swiftshader|llvmpipe|software/i);
+});
