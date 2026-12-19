@@ -5,7 +5,6 @@
 // pointing at.
 import type { CampaignAction } from '../campaign/state';
 import { cardEl } from '../play/card-view';
-import '../play/layout.css';
 import { deckDelta, deckRows, isEmptyDelta, type DeckDelta, type DeckGroup } from './deck';
 import { btn, crest, h } from './dom';
 import { turntable, type Turntable } from './figure';

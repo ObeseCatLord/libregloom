@@ -123,11 +123,6 @@ test('host and guests meet in camp, drag characters, ready up, play a scenario a
   const before = await host.evaluate(() => (window as unknown as CampWindow).campHost.campaign().members.find(m => m.id === 'lantern-vessa-thornwick')!.xp);
   await host.locator('[data-drawer="table-panel"]').click();
   await host.getByRole('button', { name: 'Scenario won' }).click();
-  // GM mode stages the ruling; leaving it opens the summary, and Commit makes it one journal entry.
-  if ((await host.locator('#gm-toggle').getAttribute('aria-pressed')) === 'true') {
-    await host.locator('#gm-toggle').click();
-    await host.getByRole('button', { name: 'Commit changes' }).click();
-  }
   await expect(vessa.getByTestId('return-to-camp')).toBeVisible();
   await expect(host.getByTestId('return-to-camp')).toBeVisible();
   await shot(host, 'table-won');
