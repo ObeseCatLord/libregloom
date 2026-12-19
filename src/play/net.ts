@@ -529,6 +529,8 @@ export interface JoinOptions<V, C> {
   name?: string;
   /** The host gave this spectator a seat (`seat` is its number; `invite` is the link that returns to it), or put the seat back to watching (SPECTATOR). */
   onSeated?: (seat: number, invite?: string) => void;
+  /** After every snapshot: this person's seat (SPECTATOR while watching) and the seats a spectator could sit in. */
+  onSeats?: (info: { seat: number; openSeats: OpenSeat[]; spectators: SpectatorInfo[] }) => void;
 }
 
 export function joinSession<A, V extends { revision: number }, C = never>(invite: string, options: JoinOptions<V, C>) {
@@ -603,6 +605,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
         const reconnect = !linked;
         lost = false; lostAt = null; linked = true; everSeen = true; tries = { count: 0, at: 0 };
         view = next.view ?? null;
+        options.onSeats?.({ seat, openSeats: next.openSeats ?? [], spectators: next.spectators ?? [] });
         if (pending?.type === 'command' && next.ack === pending.id) pending = undefined;
         if (next.ack) campPending.delete(next.ack);
         if (reconnect) { if (pending) link.send(pending); for (const p of campPending.values()) link.send(p); }

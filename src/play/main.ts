@@ -4,7 +4,11 @@
 import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
 import { ago } from './clock';
-import { heartbeat, LOST, hostTable, joinTable, playKey, roomOf, seatInvite, tableCode } from './net';
+import { heartbeat, joinSession, LOST, hostTable, isOnline, playKey, roomOf, seatInvite, spectatorInvite, SPECTATOR, tableCode, type OpenSeat } from './net';
+import { readScenarioFile, scenarioFile, scenarioFileName } from './scenario-file';
+import { leaveButton, peoplePanel, watchBanner, type PeopleInfo, type PeopleIO } from '../camp/people';
+import { askName } from '../camp/ui';
+import { download, openLoadDialog, openSaveDialog, type FilesIO } from '../camp/files-ui';
 import { conditionNames, createRules, elementNames, type Action, type CardFace, type Condition, type Draw, type FigureView, type Journal, type PlayView, type Rules, type SeatMember, type Zone } from './rules';
 import { nextMonsterAction } from '../engine/monster-turn';
 import { placeArea } from '../engine/hero-turn';
@@ -93,6 +97,12 @@ let hostCode = '';
 let hostEdition = edition;
 let hostIdentity = '';
 let awaySeats: number[] = [];
+/** A spectator's or seated guest's seat state, and the host's list of spectators, for the seats drawer. */
+let watching: { spectating: boolean; openSeats: OpenSeat[]; sit?(seat: number): boolean; leave?(): boolean } = { spectating: false, openSeats: [] };
+let peopleInfo: PeopleInfo | null = null;
+let peopleIO: PeopleIO | null = null;
+/** The party's files (camp hosts only): saving and loading characters and the campaign. */
+let partyFiles: FilesIO | null = null;
 // Local, per-seat interface state; never shared.
 const ui = {
   /** Card choices per character (a seat may play several), and the character whose hand and panel show. */
@@ -285,6 +295,9 @@ let campBack: (() => void) | null = null;
 const campHooks: PageHooks = {
   render: (v, message, ended) => render(v, message, ended),
   back(go) { inCamp = true; campBack = go; },
+  people(info, io) { peopleInfo = info; peopleIO = io; if (view) showSeats(view); },
+  files(f) { partyFiles = f; },
+  seats(seat, openSeats, guest) { guestSeats(seat, openSeats, guest); },
   host(handle) {
     isHost = true; inCamp = true;
     if (!handle || !handle.table) { hostSubmit = null; hosted = null; return; }
@@ -300,7 +313,7 @@ const campHooks: PageHooks = {
   },
   guest(link) {
     guestLink = link;
-    submit = action => { if (!link.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
+    submit = action => { if (watching.spectating) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else if (!link.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
   },
   identity(identity) { hostIdentity = identity; if (view) show(view); },
   presence(away) {
@@ -503,6 +516,9 @@ async function bootHost(code: string) {
       for (const seat of away) if (!awaySince.has(seat)) awaySince.set(seat, Date.now() - heartbeat.lostMs);
       for (const seat of [...awaySince.keys()]) if (!away.includes(seat)) awaySince.delete(seat);
       awaySeats = away; if (view) show(view);
+    }, {
+      seatHeld: seat => Boolean(hosted?.history.at(-1)?.heroes.some(x => x.seat === seat)),
+      onSpectators: info => { peopleInfo = info; peopleIO = peopleFor(code, table); if (view) showSeats(view); },
     });
   commitSubmit = action => { table.submit(action); };
   submit = gmGate(action => { table.submit(action); });
@@ -513,16 +529,33 @@ async function bootHost(code: string) {
 }
 
 function bootGuest(invite: string) {
-  try {
-    const guest = joinTable<Action, PlayView>(invite, render);
-    guestLink = guest;
-    submit = action => { if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
-    $('#message').textContent = 'Connecting to the host…';
-  } catch (error) {
-    endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link, or start a game of your own.`, inviteExits());
-  }
+  void (async () => {
+    try {
+      const parsed = parseInviteLoose(invite);
+      let name = '';
+      if (parsed) {
+        const key = `libregloom-name:${parsed.room}:${parsed.seat}`;
+        name = localStorage.getItem(key) ?? '';
+        if (!name && parsed.seat === SPECTATOR) { name = await askName({ title: 'Watch the table', button: 'Watch', note: 'Your friends see this name. You can sit in an open seat once you are in.' }); localStorage.setItem(key, name); }
+      }
+      const guest = joinSession<Action, PlayView>(invite, { render, name,
+        onSeated: (seat, next) => { if (next) location.replace(`${location.pathname}${location.search}#seat=${next}`); void seat; },
+        onSeats: info => guestSeats(info.seat, info.openSeats, guest) });
+      guestLink = guest;
+      guestSeats(guest.seat, [], guest);
+      submit = action => { if (guest.spectating()) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; };
+      $('#message').textContent = 'Connecting to the host…';
+    } catch (error) {
+      endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link, or start a game of your own.`, inviteExits());
+    }
+  })();
 }
-
+/** A guest's seat state, for the seats drawer: whether they only watch, which seats are open, and how to sit or get up. */
+function guestSeats(seat: number, openSeats: OpenSeat[], guest: { askSeat(seat?: number): boolean; leaveSeat(): boolean }) {
+  watching = { spectating: seat === SPECTATOR, openSeats, sit: s => guest.askSeat(s), leave: () => guest.leaveSeat() };
+  if (view) showSeats(view);
+}
+function parseInviteLoose(invite: string) { const [room, seat] = invite.split('.'); return room ? { room, seat: seat === 'w' ? SPECTATOR : Number(seat) } : null; }
 function render(next: PlayView | null, message?: string, ended?: boolean) {
   if (ended) { flowEnded(message ?? ''); return; }
   connText = message ?? (next ? '' : LOST);
@@ -588,7 +621,7 @@ const figureById = (v: PlayView, id?: string) => v.figures.find(f => f.id === id
 const sideOf = (f: FigureView) => (f.kind === 'monster' || (f.kind === 'objective' && !f.ally) ? 'monster' : 'party');
 const myTurn = (v: PlayView) => v.current?.kind === 'hero' && v.controls.includes((v.current as { id: string }).id);
 function canControl(v: PlayView, f: FigureView) {
-  return v.seat === 0 || f.kind === 'monster' || f.controller === v.seat;
+  return v.seat === 0 || (v.seat > 0 && (f.kind === 'monster' || f.controller === v.seat));
 }
 function onTurn(v: PlayView, f: FigureView) {
   const c = v.current;
@@ -955,13 +988,67 @@ function offerSeats(v: PlayView) {
   else if (!isHost && !needs && seatsAuto && openDrawer === 'table-panel') { seatsAuto = false; setDrawer(null); }
 }
 
+/** The people section for a host: spectators to seat or remove, the watch link, and the scenario and party files. */
+function peopleParts(v: PlayView): Child[] {
+  const parts: Child[] = [];
+  if (peopleInfo && peopleIO) parts.push(peoplePanel(peopleInfo, peopleIO));
+  const row: Child[] = [button('Save scenario', () => saveScenario(v), { title: 'Download the exact state of this scenario, with its undo history' }),
+    button('Load scenario…', () => pickScenarioFile(v), { title: 'Replace this table with a saved scenario' })];
+  if (partyFiles) row.push(button('Save party…', () => openSaveDialog(partyFiles!), { title: 'Save the campaign or characters to a file' }), button('Load party…', () => openLoadDialog(partyFiles!), { title: 'Characters and campaign load in camp', disabled: true }));
+  parts.push(h('div', { className: 'seat-tools' }, h('div', { className: 'insp-eyebrow', textContent: 'Files' }), h('div', { className: 'row' }, ...row)));
+  return parts;
+}
+function saveScenario(v: PlayView) {
+  const raw = localStorage.getItem(playKey(roomOf(hostCode)));
+  if (!raw) { $('#message').textContent = 'There is no table to save.'; return; }
+  const journal = JSON.parse(raw) as Journal;
+  const file = scenarioFile(journal, v.title, journal.commands.length);
+  download({ name: scenarioFileName(v.title, v.revision), bytes: new TextEncoder().encode(JSON.stringify(file)), type: 'application/json' });
+  $('#message').textContent = `Saved revision ${v.revision} of ${v.title}.`;
+}
+function pickScenarioFile(v: PlayView) {
+  const input = h('input', { type: 'file', accept: '.json,application/json' }) as HTMLInputElement;
+  input.onchange = async () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    try {
+      const saved = readScenarioFile(await f.text());
+      const get2 = browserFetch(importBase(saved.journal.setup.edition ?? edition));
+      const content = saved.journal.setup.fixture ? fixtureContent(saved.journal.setup.fixture, zooDeck) : await loadContent(get2, saved.journal.setup.scenario);
+      const history = createRules(content).replay(saved.journal);
+      if (history[0].scenarioId !== v.scenarioId) throw Error(`That file is a different scenario (${history[0].title ?? history[0].scenarioId}); this table is ${v.title}.`);
+      endFlow(`Load ${v.title}?`, `This replaces the current table with revision ${history.length - 1} from the file (${saved.savedAt.slice(0, 16).replace('T', ' ') || 'undated'}). The current game is lost unless you saved it. Friends reconnect by themselves.`, [
+        { label: 'Keep the current table', run: () => document.querySelector('#flow-end')?.remove() },
+        { label: 'Load it', primary: true, run: () => { localStorage.setItem(playKey(roomOf(hostCode)), JSON.stringify(saved.journal)); location.reload(); } }]);
+    } catch (error) { $('#message').textContent = `Could not load: ${(error as Error).message}`; }
+  };
+  input.click();
+}
+/** Builds the host's controls for spectators and seats from the live session. */
+function peopleFor(code: string, net: { seatSpectator(id: string, seat: number): string | null; unseat(seat: number): string | null; kick(who: { spectator: string } | { seat: number }): void; note(text: string): void }): PeopleIO {
+  return {
+    give: (id, seat) => { const why = net.seatSpectator(id, seat); if (why) net.note(why); },
+    unseat: seat => { const why = net.unseat(seat); if (why) net.note(why); },
+    kick: who => net.kick(who),
+    watchLink: () => { const online = isOnline(code); const invite = online && !hostIdentity ? null : spectatorInvite(code, online ? hostIdentity : undefined); return invite ? `${location.origin}${location.pathname}?edition=${currentEdition()}#seat=${invite}${inCamp ? '&camp=1' : ''}` : null; },
+    copy: text => { void navigator.clipboard?.writeText(text).catch(() => {}); net.note('Watch link copied.'); },
+  };
+}
+
 function showSeats(v: PlayView) {
   offerSeats(v);
   const panel = $('#seats');
   const parts: Child[] = [];
+  if (!isHost && v.seat < 0) {
+    // Someone with the link and no seat: they see the table, and may sit in an open seat.
+    panel.replaceChildren(...[watchBanner({ openSeats: watching.openSeats, note: watching.openSeats.length ? ' Sit in an open seat to play.' : undefined }, seat => { watching.sit?.(seat); })]);
+    return;
+  }
+  if (!isHost && v.seat > 0 && watching.leave) parts.push(h('div', { className: 'seat-tools' }, h('p', { textContent: `You are in seat ${v.seat + 1}.` }), leaveButton(() => watching.leave?.())));
+  if (isHost) parts.push(...peopleParts(v));
   if (isHost && v.heroes.length > 1) {
     const links = v.heroes.map((_, i) => i).filter(i => i > 0).map(i => {
-      const online = hostCode.split('.').length > 4;
+      const online = isOnline(hostCode);
       const invite = seatInvite(hostCode, i, online ? hostIdentity : undefined);
       const ready = !online || hostIdentity;
       const href = `${location.pathname}?edition=${currentEdition()}#seat=${invite}${inCamp ? '&camp=1' : ''}`;

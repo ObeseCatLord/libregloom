@@ -9,6 +9,7 @@ import { btn, crest, h } from './dom';
 import { figureStill } from './figure';
 import { createCharacterModal } from './modal';
 import { createShop } from './shop-ui';
+import { openLoadDialog, openSaveDialog, type FilesIO } from './files-ui';
 import { leaveButton, peoplePanel, watchBanner, type PeopleIO } from './people';
 import { startCheck, type CampAction } from './state';
 import type { CampView, MemberView } from './view';
@@ -22,6 +23,8 @@ export interface CampIO {
   invites?: () => { seat: number; url: string | null }[];
   /** Host only: what the host can do with spectators and seats. */
   people?: PeopleIO;
+  /** Host only: saving and loading the party as files. */
+  files?: FilesIO;
   /** A spectator asks the host for a seat. */
   askSeat?(seat?: number): boolean;
   /** A seated guest gives up their seat. */
@@ -188,6 +191,7 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
         h('div', { class: 'cc-stats' }, h('span', { title: 'Gold' }, `${m.gold} gold`, plus(gain?.gold, 'gold')), h('span', { title: 'Hit points' }, `${m.maxHp} HP`),
           m.checks || gain?.checks ? h('span', { title: 'Battle goal checkmarks' }, `${m.checks} ✓`, plus(gain?.checks, 'checks')) : null,
           gain?.items ? h('span', { title: 'Items and treasure from the scenario' }, `${m.items.length} items`, plus(gain.items, 'items')) : null,
+          m.levelUp?.ok ? h('span', { class: 'tag good', title: `Enough XP for level ${m.levelUp.newLevel}`, 'data-testid': 'card-level-up' }, 'Level up!') : null,
           m.perkPoints ? h('span', { class: 'tag good', title: 'Perks to spend' }, `${m.perkPoints} perk${m.perkPoints > 1 ? 's' : ''}`) : null,
           m.problems.length ? h('span', { class: 'tag warn', title: m.problems.join(' ') }, '!') : null)),
       figureImg(m.classId)),
@@ -326,6 +330,8 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
       h('div', { class: 'camp-head' },
         h('h1', {}, `${info.players.find(p => p.host)?.name ?? 'Host'}’s camp`), h('span', { class: 'muted' }, `${v.campaign} · ${live.length} character${live.length === 1 ? '' : 's'}`),
         h('span', { class: 'pa-spacer' }), copyNote,
+        io.files ? btn('Save…', () => openSaveDialog(io.files!), 'btn', { 'data-testid': 'open-save', title: 'Save the campaign or characters to a file' }) : null,
+        io.files ? btn('Load…', () => openLoadDialog(io.files!), 'btn', { 'data-testid': 'open-load', disabled: s.phase !== 'camp', title: s.phase === 'camp' ? 'Load characters or the campaign from a file' : 'The party is at a table' }) : null,
         v.shop ? btn('Shop', () => shop.open(), 'btn', { 'data-testid': 'open-shop', disabled: s.phase !== 'camp', title: s.phase === 'camp' ? 'Buy and sell items' : 'The party is at a table' }) : null),
       banner, watching() ? watchBanner({ openSeats: info.openSeats, note: info.openSeats.length ? ' You see the camp. Sit in an open seat to play, or start a character on the bench.' : undefined }, seat => { io.askSeat?.(seat); }) : null, resultBanner(v),
       h('div', { class: 'camp-cols' },
@@ -363,7 +369,7 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
     const seat = owned(m);
     cm.fill(modal, m, {
       shop: v.shop && v.session.phase === 'camp' ? () => { modal!.close(); shop.open(m.id); } : undefined,
-      edit: mayEdit(m), holder: seat === null ? 'On the bench' : `Played by ${nameOf(seat)}`, close: () => modal!.close(),
+      edit: mayEdit(m), rename: mayEdit(m), gm: isHost() && v.session.phase === 'camp' ? v.gm ?? null : null, holder: seat === null ? 'On the bench' : `Played by ${nameOf(seat)}`, close: () => modal!.close(),
       note: mayEdit(m) ? null : v.session.phase !== 'camp' ? 'The party is at a table. Characters can be changed in camp.' : `Only ${seat === null ? 'the host' : `${nameOf(seat)} or the host`} can change ${m.name}.`,
     });
   }

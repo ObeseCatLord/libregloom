@@ -6,7 +6,7 @@ import { loadJournal, saveJournal } from '../campaign/store';
 import { seedFromImport, type CampaignJournal } from '../campaign/state';
 import { browserFetch, loadContent } from '../play/content';
 import { importBase } from '../edition';
-import { hostSession, isOnline, joinSession, parseInvite, roomOf, seatInvite, spectatorInvite, type Render, type SessionInfo } from '../play/net';
+import { type OpenSeat, hostSession, isOnline, joinSession, parseInvite, roomOf, seatInvite, spectatorInvite, type Render, type SessionInfo } from '../play/net';
 import { createRules, type Action, type Journal, type PlayState, type PlayView } from '../play/rules';
 import { bundledJournal, bundledReopen, bundledRules, bundledTable } from './bundled';
 import { openCamp, type Table } from './host';
@@ -15,6 +15,8 @@ import { campKey, chatKey, nameKey, readSave, type CampAction, type CampSave } f
 import { importedJournal, seatMembers } from './table';
 import { newCampaignKind, newCampaignState } from './new-campaign';
 import { askName, createCamp, type CampIO } from './ui';
+import type { FilesIO } from './files-ui';
+import type { PeopleInfo, PeopleIO } from './people';
 import type { CampView } from './view';
 
 /** What the camp needs from the table page. */
@@ -29,6 +31,12 @@ export interface PageHooks {
   identity(identity: string): void;
   presence(away: number[]): void;
   edition(edition: string): void;
+  /** The host's spectators and open seats changed (and how to act on them), so the table's seats drawer can show them. */
+  people?(info: PeopleInfo, io: PeopleIO): void;
+  /** The host's party files, for the table's drawer. */
+  files?(files: FilesIO): void;
+  /** A guest's seat state after each snapshot, and how to sit or give the seat up. */
+  seats?(seat: number, openSeats: OpenSeat[], guest: { askSeat(seat?: number): boolean; leaveSeat(): boolean }): void;
 }
 export interface HostHandle { code: string; submit(action: Action): boolean; error(): string; table: Table | null }
 
@@ -137,6 +145,7 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
       const url = online && !identity ? null : absolute(seatInvite(code, seat, online ? identity : undefined), edition);
       return { seat, url };
     }),
+    files: { state: () => camp.campaign, rules, apply: action => { void net!.submitCamp({ type: 'edit', action }); } },
     people: {
       give: (id, seat) => { const why = net!.seatSpectator(id, seat); if (why) net!.note(why); },
       unseat: seat => { const why = net!.unseat(seat); if (why) net!.note(why); },
@@ -146,6 +155,7 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
     },
   };
   const ui = opts.headless ? noScreen() : createCamp(io);
+  hooks.files?.(io.files!);
   hooks.back(() => io.send({ type: 'return' }));
   const resumed = await camp.resume();
   current = resumed ?? null;
@@ -155,7 +165,7 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
     // A seat that holds characters is not handed to whoever asks first: only the host gives it away.
     seatHeld: seat => Object.values(camp.session.assign).includes(seat),
     render: (v, message, ended) => { hooks.render(v, message, ended); if (v) settle(v); },
-    onInfo: info => { ui.update(info as SessionInfo<CampView>); if (info.phase === 'camp') settle(null); else if (current) settle(current.game.view(current.history, 0)); },
+    onInfo: info => { ui.update(info as SessionInfo<CampView>); hooks.people?.(info, io.people!); if (info.phase === 'camp') settle(null); else if (current) settle(current.game.view(current.history, 0)); },
     onChat: (lines, replace) => ui.chatLines(lines, replace),
     chatStore: {
       load: () => { try { return JSON.parse(localStorage.getItem(chatKey(room)) ?? '[]'); } catch { return []; } },
@@ -199,6 +209,7 @@ export async function joinCamp(invite: string, hooks: PageHooks) {
     render: (v, message, ended) => { hooks.render(v, message, ended); if (v) { atTable = true; ui.phase('table', { result: v.result, title: v.title }); } },
     onInfo: (info, message) => {
       ui.update(info as SessionInfo<CampView> | null, message);
+      if (info && guest) hooks.seats?.(info.you, info.openSeats, guest);
       // Back in camp after a table: load again so the table's scene and interface start clean for the next one.
       if (info?.phase === 'camp') { if (atTable) { location.reload(); return; } ui.phase('camp'); }
     },

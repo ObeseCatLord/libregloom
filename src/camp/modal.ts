@@ -11,7 +11,8 @@ import { turntable, type Turntable } from './figure';
 import { moveCard } from './hand';
 import { canApply, canRemove, tiles } from './perks';
 import { autoTarget, canEquip, doll, kindLabel, type SlotItem, type Target } from './slots';
-import type { CardLine, ItemLine, MemberView, PerkLine } from './view';
+import { checkTrack, gmPanel, levelUpPanel } from './level-gm-ui';
+import type { CardLine, GmView, ItemLine, MemberView, PerkLine } from './view';
 
 export interface ModalIO { edit(action: CampaignAction): void }
 export interface ModalOptions {
@@ -23,6 +24,9 @@ export interface ModalOptions {
   close(): void;
   /** Opens the shop for this character, when the camp has one. */
   shop?: () => void;
+  /** The owner or the host may rename; the host's own data for GM mode (absent for everyone else). */
+  rename?: boolean;
+  gm?: GmView | null;
 }
 
 type Drag =
@@ -47,6 +51,11 @@ export function createCharacterModal(io: ModalIO, repaint: () => void) {
   let figure: { classId: string; view: Turntable } | null = null;
   let peek: HTMLElement | null = null;
   let settleIn = 0;
+  /** The modal's mode: the character as usual, the level-up choice, or (host only) GM mode. */
+  let mode: 'sheet' | 'level' | 'gm' = 'sheet';
+  let renaming = false;
+  /** What the last fill drew, so a snapshot that changed nothing about this character does not wipe a draft being typed. */
+  let lastKey = '';
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
 
   const sayEl = () => document.querySelector<HTMLElement>('.char-modal .cm-status');
@@ -229,7 +238,8 @@ export function createCharacterModal(io: ModalIO, repaint: () => void) {
         d => { if (d.kind === 'perk' && d.applied) untick(byId.get(d.id)!); });
     }
     return h('div', { class: 'perks-panel' },
-      h('div', { class: 'deck-head' }, h('h3', {}, 'Perks'), h('span', { class: 'muted', 'data-testid': 'perk-points' }, `${m.perkPoints} to spend · ${m.checks} of 3 checkmarks`)),
+      h('div', { class: 'deck-head' }, h('h3', {}, 'Perks'), h('span', { class: 'muted', 'data-testid': 'perk-points' }, `${m.perkPoints} perk mark${m.perkPoints === 1 ? '' : 's'} to spend`)),
+      checkTrack(m),
       shelf, list);
   }
 
@@ -304,7 +314,7 @@ export function createCharacterModal(io: ModalIO, repaint: () => void) {
   return {
     /** The hand is being dragged or a drop is in flight: the screen should wait. */
     busy(): boolean { if (drag) { deferred = true; return true; } return false; },
-    reset() { clearTimeout(settleTimer); member = ''; hand = null; deck = null; flash = null; status = { text: '', warn: false }; figure?.view.dispose(); figure = null; hidePeek(); drag = null; },
+    reset() { clearTimeout(settleTimer); member = ''; mode = 'sheet'; renaming = false; lastKey = ''; hand = null; deck = null; flash = null; status = { text: '', warn: false }; figure?.view.dispose(); figure = null; hidePeek(); drag = null; },
     /** The pips of a perk change fade by themselves; this says when the last one is done (for a repaint). */
     flashLeft: () => (flash ? Math.max(0, FLASH_MS - (Date.now() - flash.at)) : 0),
     fill(dialog: HTMLElement, m: MemberView, o: ModalOptions) {
@@ -314,18 +324,36 @@ export function createCharacterModal(io: ModalIO, repaint: () => void) {
       // A saved hand that changed under us (another seat) wins over a draft that was never edited.
       const cur = hand.filter(id => m.cards.some(c => c.id === id));
       hidePeek();
+      const key = JSON.stringify([m, o.edit, Boolean(o.gm), mode, renaming]);
+      if (key === lastKey && dialog.firstChild && (mode !== 'sheet' || renaming)) return;
+      lastKey = key;
+      if (mode === 'level' && !(m.levelUp?.ok && o.edit)) mode = 'sheet';
+      if (mode === 'gm' && !o.gm) mode = 'sheet';
+      const back = () => { mode = 'sheet'; lastKey = ''; repaint(); };
+      const modeIO = { edit: (a: CampaignAction) => io.edit(a), done: back, say };
+      const nameInput = h('input', { type: 'text', maxLength: 40, value: m.name, 'aria-label': 'Name', 'data-testid': 'rename-input' });
+      const doRename = () => { const v = nameInput.value.replace(/\s+/g, ' ').trim(); renaming = false; if (v && v !== m.name) io.edit({ type: 'rename', member: m.id, name: v }); else repaint(); };
+      nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doRename(); } else if (e.key === 'Escape') { e.stopPropagation(); renaming = false; repaint(); } });
+      const title = renaming && o.rename
+        ? h('div', { class: 'rename-row' }, nameInput, btn('Save', doRename, 'btn tiny primary', { 'data-testid': 'rename-save' }), btn('Cancel', () => { renaming = false; repaint(); }, 'btn tiny'))
+        : h('div', { class: 'rename-row' }, h('h2', {}, m.name), o.rename ? btn('Rename', () => { renaming = true; repaint(); queueMicrotask(() => document.querySelector<HTMLInputElement>('[data-testid="rename-input"]')?.focus()); }, 'btn tiny', { 'data-testid': 'rename', 'aria-label': `Rename ${m.name}` }) : null);
+      const lu = m.levelUp;
+      const body = mode === 'level' ? levelUpPanel(m, modeIO, o.edit)
+        : mode === 'gm' && o.gm ? gmPanel(m, o.gm, modeIO)
+          : h('div', { class: 'cm-body' }, cards(m, o, cur), h('section', { class: 'cm-col mid' }, deckPanel(m), perksPanel(m, o)), itemsPanel(m, o));
       dialog.replaceChildren(h('div', { class: 'cm' },
         h('div', { class: 'cm-head' }, crest(m.classId),
-          h('div', { class: 'cc-id' }, h('h2', {}, m.name), h('span', { class: 'cc-class' }, `${m.className} · level ${m.level} · ${m.xp}${m.nextXp ? ` / ${m.nextXp}` : ''} XP · ${m.gold} gold · ${m.maxHp} HP`)),
-          h('span', { class: 'tag' }, o.holder), h('span', { class: 'pa-spacer' }),
+          h('div', { class: 'cc-id' }, title, h('span', { class: 'cc-class' }, `${m.className} · level ${m.level} · ${m.xp}${m.nextXp ? ` / ${m.nextXp}` : ''} XP · ${m.gold} gold · ${m.maxHp} HP`)),
+          h('span', { class: 'tag' }, o.holder),
+          lu?.ok && o.edit ? btn(`Level up to ${lu.newLevel}`, () => { mode = mode === 'level' ? 'sheet' : 'level'; repaint(); }, `btn small${mode === 'level' ? '' : ' primary'} level-up`, { 'data-testid': 'level-up' }) : null,
+          lu && !lu.ok && lu.reason ? h('span', { class: 'tag', title: lu.reason, 'data-testid': 'level-need' }, m.nextXp ? `${Math.max(0, m.nextXp - m.xp)} XP to level ${m.level + 1}` : '') : null,
+          h('span', { class: 'pa-spacer' }),
+          o.gm ? btn('GM mode', () => { mode = mode === 'gm' ? 'sheet' : 'gm'; repaint(); }, `btn small${mode === 'gm' ? ' on' : ''}`, { 'data-testid': 'gm-mode', 'aria-pressed': String(mode === 'gm') }) : null,
           btn('Close', o.close, 'btn', { 'data-testid': 'modal-close' })),
         o.note ? h('p', { class: 'cm-note' }, o.note) : null,
         m.known ? null : h('p', { class: 'cm-note warn' }, `The class ${m.classId} is not in the host's import, so this card shows ids only.`),
         m.problems.length ? h('p', { class: 'cm-note warn' }, m.problems.join(' ')) : null,
-        h('div', { class: 'cm-body' },
-          cards(m, o, cur),
-          h('section', { class: 'cm-col mid' }, deckPanel(m), perksPanel(m, o)),
-          itemsPanel(m, o)),
+        body,
         h('p', { class: `cm-status${status.warn ? ' warn' : ''}`, role: 'status' }, status.text || (o.edit ? 'Drag cards, perks and items, or click them.' : ''))));
       clearTimeout(settleTimer);
       if (settleIn > 0) {
