@@ -995,7 +995,7 @@ function show(v: PlayView) {
   if (engineRuns && chosen && !chosen.moved && v.monsters.turn?.figure) scene.hintPath(v.monsters.turn.figure, chosen.path);
   const snap = snapNext;
   snapNext = false;
-  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: snap || (!replay.active() && isRestoreView(v)), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : ui.draw ? drawnPlan(ui.draw) : planMarks(v, ui.tiePick), batch: ui.gm ? stagedGhosts() : [] })
+  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: snap || (!replay.active() && isRestoreView(v)), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : ui.draw ? drawnPlan(ui.draw) : planMarks(v, ui.tiePick), batch: stagedNow() ? stagedGhosts() : [], batchLines: stagedNow() ? stagedGhosts().flatMap(g => { const f = figureById(v, g.figure); return f ? [{ path: [g.hex, f.hex], arrow: true }] : []; }) : [] })
     .then(() => {
       if (view !== v) return;
       // The figure whose turn it is must not sit behind a panel: pan once when the acting figure changes.
