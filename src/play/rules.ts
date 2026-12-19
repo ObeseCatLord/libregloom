@@ -187,7 +187,12 @@ export type Action =
   | { type: 'section'; section: string; reason?: string }
   | { type: 'gm'; edit: GmEdit; reason?: string }
   /** Closes a GM batch: the host's hand edits since revision `from`, kept as one ruling (undo takes them all back). Changes nothing itself. */
-  | { type: 'gm-batch'; from: number; summary: string[]; note?: string };
+  | { type: 'gm-batch'; from: number; summary: string[]; note?: string }
+  /**
+   * The host's GM-mode session as ONE journal entry: the edits (moves, HP, conditions, spawns, removals...) it made while the table stayed
+   * as it was, applied in order and logged as a single moment with their plain-words summary. Undo takes them all back at once.
+   */
+  | { type: 'gm-commit'; actions: Action[]; summary: string[]; note?: string };
 
 /**
  * Game-master edits: anything the table may need to set by hand. Each is a
@@ -204,6 +209,8 @@ export type GmEdit =
   | { kind: 'terrain'; hex: Hex; terrain: 'obstacle' | 'trap' | 'hazardous' | 'difficult' | null }
   | { kind: 'door'; hex: Hex; open: boolean }
   | { kind: 'coins'; hex: Hex; coins: number }
+  /** A treasure chest set on a floor hex. */
+  | { kind: 'chest'; hex: Hex }
   | { kind: 'uses'; hero: string; card: number; uses: number }
   | { kind: 'counter'; id: string; progress: number }
   | { kind: 'round'; round: number }
@@ -1203,6 +1210,12 @@ export function createRules(content: Content) {
         for (const p of s.props) if (!p.gone && p.kind === 'loot' && hexKey(p.hex) === hexKey(edit.hex)) p.gone = true;
         if (edit.coins) s.props.push({ id: `c${s.props.length}`, kind: 'loot', prefab: 'Coin', hex: { ...edit.hex }, hexes: [{ ...edit.hex }], room: roomsAt(edit.hex)[0], rotation: 0, gone: false, open: false, value: edit.coins });
         return `${edit.coins} coin${edit.coins === 1 ? '' : 's'} at ${at(edit.hex)}.`;
+      }
+      case 'chest': {
+        need(hexOk(edit.hex) && roomsAt(edit.hex).length, 'That hex is not floor.');
+        need(!blocking(s, edit.hex) && !occupant(s, edit.hex), 'Something is already there.');
+        s.props.push({ id: `k${s.props.length}`, kind: 'chest', prefab: 'Treasure chest', hex: { ...edit.hex }, hexes: [{ ...edit.hex }], room: roomsAt(edit.hex)[0], rotation: 0, gone: false, open: false });
+        return `a treasure chest at ${at(edit.hex)}.`;
       }
       case 'uses': {
         const h = heroOf(s, edit.hero);
@@ -2257,6 +2270,22 @@ export function createRules(content: Content) {
       return { ...state, proposal: { seat, to: action.to, text: action.text }, parentRevision: revision,
         event: `Seat ${seat + 1} proposes going back to revision ${action.to}${action.text ? `: ${action.text}` : ''}.` };
     }
+    if (action.type === 'gm-commit') {
+      if (seat !== 0) throw Error('Only the host can commit GM changes.');
+      if (command.revision !== revision) throw Error('The table has advanced. Try again.');
+      if (!Array.isArray(action.actions) || action.actions.length < 1 || action.actions.length > 400) throw Error('A GM commit carries between 1 and 400 edits.');
+      if (!Array.isArray(action.summary) || action.summary.length > 200 || !action.summary.every(l => typeof l === 'string' && l.length < 300)) throw Error('Summarise the changes in short lines.');
+      if (action.note !== undefined && (typeof action.note !== 'string' || action.note.length >= 300)) throw Error('Keep the note short.');
+      // The edits run one after another on a scratch history; only the last state, under one revision, joins the real one.
+      const scratch = [...history];
+      for (const edit of action.actions) {
+        if (!edit || typeof edit !== 'object' || ['rollback', 'propose', 'gm-batch', 'gm-commit'].includes(edit.type)) throw Error('That cannot be part of a GM commit.');
+        scratch.push(apply(scratch, { id: command.id, revision: scratch.length - 1, seat, action: edit }));
+      }
+      const note = action.note?.trim();
+      return { ...scratch[scratch.length - 1], parentRevision: revision, batchFrom: revision,
+        event: `GM commit, ${action.summary.length} change${action.summary.length === 1 ? '' : 's'}${note ? ` (${note})` : ''}:\n${action.summary.map(l => `· ${l}`).join('\n')}` };
+    }
     // Card choices are private and simultaneous, so they may answer an older
     // revision of the same selection phase. Everything else must be current.
     const concurrent = action.type === 'plan' || action.type === 'claim' || action.type === 'claim-all' || action.type === 'short-rest';
@@ -2352,6 +2381,14 @@ export function createRules(content: Content) {
           : sm ? { move: sm.move, attack: sm.attack, range: sm.range, shield: 0, retaliate: 0, pierce: 0, conditions: [] as string[] } : null,
         controller: f.kind === 'monster' ? null : (heroOf(s, f.kind === 'hero' ? f.id : f.owner ?? '')?.seat ?? null) };
     });
+    // Who left the table in this very revision (killed, exhausted, removed by hand), so the board can play it out before the figure is gone.
+    const before = revision > 0 ? history[s.parentRevision ?? revision - 1] : undefined;
+    const fallen = before && before !== s ? s.figures.filter(f => !f.alive && before.figures.some(p => p.id === f.id && p.alive)).map(f => ({
+      id: f.id, kind: f.kind, hex: f.hex, removed: Boolean(f.removed),
+      /** A trap that fired on this hex in this revision. */
+      trap: before.props.some(p => p.kind === 'trap' && !p.gone && hexKey(p.hex) === hexKey(f.hex)) && s.props.some(p => p.kind === 'trap' && p.gone && hexKey(p.hex) === hexKey(f.hex)),
+      /** A coin it left behind. */
+      loot: s.props.some(p => p.kind === 'loot' && !p.gone && hexKey(p.hex) === hexKey(f.hex) && !before.props.some(q => q.id === p.id)) })) : [];
     const monsterClasses = Object.entries(s.monsterDecks)
       .filter(([classId]) => s.figures.some(f => f.kind === 'monster' && f.classId === classId && visible(s, f)))
       .map(([classId, deck]) => {
@@ -2411,7 +2448,7 @@ export function createRules(content: Content) {
         props: s.props.filter(p => !p.gone && (shown(s, p.room) || p.kind === 'door' || roomsAt(p.hex).some(r => shown(s, r)))),
         starts: s.round === 1 && s.phase === 'select' ? scenario.starts.slice(0, s.players) : [],
       },
-      figures, heroes, monsterClasses, hiddenMonsters,
+      figures, fallen, heroes, monsterClasses, hiddenMonsters,
       order: s.order.map((e, i) => ({ ...e, name: name(e), current: s.phase === 'turns' && i === s.turn, done: s.phase === 'turns' && i < s.turn })),
       current: entry ? { ...entry, name: name(entry) } : null,
       elements: s.elements,

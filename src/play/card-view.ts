@@ -3,6 +3,8 @@
 // the element crossed out), a burn mark on halves that are lost, a persistent mark on halves that stay, and XP pips.
 // `list` is the compact row of the hand list; `full` is the card itself (hover, the committed cards, the monster's card).
 import { consumeHtml, iconHtml } from '../ui/icons';
+import '../ui/icons/pack';
+import { glossOf } from '../ui/glossary';
 import { readRows, type Line, type Part } from '../ui/card-text';
 import { h, svgBox, type Child } from './dom';
 import type { CardFace } from './rules';
@@ -15,24 +17,24 @@ const icon = (name: string) => svgBox(iconHtml(name) ?? '', 'gc-ic');
 function partEl(p: Part): Child {
   if (p.kind === 'icon') {
     const ic = iconHtml(p.icon);
-    return ic ? h('span', { className: `gc-part ${p.value !== undefined ? 'valued' : ''}`, title: `${p.icon}${p.value ? ` ${p.value}` : ''}` }, svgBox(ic, 'gc-ic'), p.value !== undefined ? h('span', { className: 'gc-val', textContent: p.value }) : null)
+    return ic ? h('span', { className: `gc-part ${p.value !== undefined ? 'valued' : ''}`, ...(glossOf(p.icon) ? { data: { tip: p.icon } } : { title: p.icon }), aria: { label: `${glossOf(p.icon)?.name ?? p.icon}${p.value ? ` ${p.value}` : ''}` } }, svgBox(ic, 'gc-ic'), p.value !== undefined ? h('span', { className: 'gc-val', textContent: p.value }) : null)
       : h('span', { className: 'gc-text', textContent: `${p.icon}${p.value ? ` ${p.value}` : ''}` });
   }
-  if (p.kind === 'consume') return h('span', { className: 'gc-part consume', title: `Consume ${p.elements.join(' or ')}` }, ...p.elements.map((e, i) => [i ? h('span', { className: 'gc-or', textContent: '/' }) : null, svgBox(consumeHtml(e), 'gc-ic')]).flat(), h('span', { className: 'gc-colon', textContent: ':' }));
-  if (p.kind === 'infuse') return h('span', { className: 'gc-part infuse', title: `Infuse ${p.element}` }, svgBox(iconHtml(p.element) ?? '', 'gc-ic'), h('span', { className: 'gc-plus', textContent: '+' }));
+  if (p.kind === 'consume') return h('span', { className: 'gc-part consume', data: { tip: 'consume' }, aria: { label: `Consume ${p.elements.join(' or ')}` } }, ...p.elements.map((e, i) => [i ? h('span', { className: 'gc-or', textContent: '/' }) : null, svgBox(consumeHtml(e), 'gc-ic')]).flat(), h('span', { className: 'gc-colon', textContent: ':' }));
+  if (p.kind === 'infuse') return h('span', { className: 'gc-part infuse', data: { tip: 'infuse' }, aria: { label: `Infuse ${p.element}` } }, svgBox(iconHtml(p.element) ?? '', 'gc-ic'), h('span', { className: 'gc-plus', textContent: '+' }));
   return h('span', { className: 'gc-text', textContent: p.text });
 }
 export const lineEl = (line: Line) => h('div', { className: 'gc-line' }, ...line.parts.map(partEl));
 
-function halfEl(which: 'top' | 'bottom', half: Half, extra: Child) {
+function halfEl(which: 'top' | 'bottom', half: Half, extra: Child, state: string | null = null, basic: Child = null) {
   const lines = readRows(half.rows);
-  return h('section', { className: `gc-half ${which}${half.lost ? ' lost' : ''}${half.active ? ' persists' : ''}`, aria: { label: `${which === 'top' ? 'Top' : 'Bottom'} action: ${half.rows.join(' ')}` } },
+  return h('section', { className: `gc-half ${which}${half.lost ? ' lost' : ''}${half.active ? ' persists' : ''}${state === 'ready' ? ' playable' : ''}`, aria: { label: `${which === 'top' ? 'Top' : 'Bottom'} action: ${half.rows.join(' ')}` } },
     h('div', { className: 'gc-marks' },
-      half.xp ? h('span', { className: 'gc-pips', title: `${half.xp} XP`, aria: { label: `${half.xp} XP` } }, ...Array.from({ length: half.xp }, () => h('i', { className: 'gc-pip' }))) : null,
-      half.active ? h('span', { className: 'gc-mark persist', title: `Stays in play: ${half.active}` }, icon('persistent'), /^persistent$/i.test(half.active) ? null : h('b', { textContent: half.active.toLowerCase() })) : null,
-      half.lost ? h('span', { className: 'gc-mark burn', title: 'Lost when played' }, icon('lost')) : null),
+      half.xp ? h('span', { className: 'gc-pips', data: { tip: 'xp' }, aria: { label: `${half.xp} XP` } }, ...Array.from({ length: half.xp }, () => h('i', { className: 'gc-pip' }))) : null,
+      half.active ? h('span', { className: 'gc-mark persist', data: { tip: 'persistent' }, aria: { label: `Stays in play: ${half.active}` } }, icon('persistent'), /^persistent$/i.test(half.active) ? null : h('b', { textContent: half.active.toLowerCase() })) : null,
+      half.lost ? h('span', { className: 'gc-mark burn', data: { tip: 'lost' }, aria: { label: 'Lost when played' } }, icon('lost')) : null),
     h('div', { className: 'gc-lines' }, ...(lines.length ? lines.map(lineEl) : [h('div', { className: 'gc-line empty', textContent: '—' })])),
-    extra);
+    basic, extra);
 }
 
 export interface CardOptions {
@@ -42,6 +44,8 @@ export interface CardOptions {
   pick?: () => void;
   /** A half is a button (playing it): its state, and what clicking does. */
   half?: (which: 'top' | 'bottom') => { state: 'ready' | 'played' | 'blocked'; use?: () => void } | null;
+  /** The table's basic action in place of this half (Attack 2 for a top, Move 2 for a bottom): a strip on the half you can pick. */
+  basic?: (which: 'top' | 'bottom') => { state: 'ready' | 'played' | 'blocked'; use?: () => void } | null;
   /** Marks the card as the one being previewed larger. */
   extra?: string;
 }
@@ -67,10 +71,20 @@ export function cardEl(card: CardFace, o: CardOptions): HTMLElement {
         h('span', { textContent: st.state === 'played' ? 'played' : `play ${which}` }));
       return btn;
     };
+    const strip = (which: 'top' | 'bottom') => {
+      const st = o.basic?.(which);
+      if (!st) return null;
+      const label = which === 'top' ? 'Attack 2' : 'Move 2';
+      return h('button', { type: 'button', className: `gc-basic ${st.state}`, disabled: st.state !== 'ready', title: `Play a basic ${label} instead of the ${which} of any card`, aria: { label: `Basic ${label} instead of the ${which}` },
+        onclick: (e: Event) => { e.stopPropagation(); st.use?.(); } } as Partial<HTMLButtonElement>,
+        h('span', { className: 'gc-basic-tag', textContent: 'basic' }), svgBox(iconHtml(which === 'top' ? 'attack' : 'move') ?? '', 'gc-ic'), h('span', { className: 'gc-val', textContent: '2' }));
+    };
     el = h('article', { className: classes, aria: o.pick ? { label: `Select ${card.name}`, pressed: String(Boolean(o.picked)) } : {} },
       h('header', { className: 'gc-head' }, h('h3', { className: 'gc-title', textContent: card.name })),
-      halfEl('top', card.top, use('top')), badge, halfEl('bottom', card.bottom, use('bottom')), mark);
+      halfEl('top', card.top, use('top'), o.half?.('top')?.state ?? null, strip('top')), badge, halfEl('bottom', card.bottom, use('bottom'), o.half?.('bottom')?.state ?? null, strip('bottom')), mark);
   }
+  // A playable half is itself a button: clicking anywhere on it plays it (the Use button is the same click, for the keyboard).
+  if (o.half && o.size === 'full') el.addEventListener('click', e => (e.target as Element).closest<HTMLElement>('.gc-half.playable')?.querySelector<HTMLButtonElement>('.gc-use.ready')?.click());
   if (o.pick) {
     const pick = o.pick;
     el.onclick = pick;
@@ -88,4 +102,33 @@ export function monsterCardEl(title: string, card: { initiative: number; lines: 
     h('header', { className: 'gc-head' }, h('h3', { className: 'gc-title', textContent: title })),
     h('section', { className: 'gc-half top monster-lines' }, h('div', { className: 'gc-lines' }, ...(lines.length ? lines.map(lineEl) : [h('div', { className: 'gc-line empty', textContent: '—' })]))),
     h('span', { className: 'gc-badge', title: `Initiative ${card.initiative}`, aria: { label: `Initiative ${card.initiative}` } }, h('span', { textContent: String(card.initiative) })));
+}
+
+/**
+ * With the cards locked in, hovering a half you can play shows what you would be locking into: the half under the pointer
+ * lights, the same half of the other card (and the other half of this card) dims, and the opposite half of the other card lights,
+ * since that is the one that goes with it. The basic strip does the same for its slot (it takes the place of a top or a bottom).
+ */
+export function linkHalves(root: HTMLElement) {
+  const classes = ['hl-self', 'hl-lit', 'hl-dim'];
+  const clear = () => root.querySelectorAll('.gc-half, .gc-basic').forEach(n => n.classList.remove(...classes));
+  root.addEventListener('mouseout', e => { if (!(e.relatedTarget instanceof Node) || !root.contains(e.relatedTarget)) clear(); });
+  root.addEventListener('mouseover', e => {
+    const target = e.target as Element;
+    const basic = target.closest<HTMLElement>('.gc-basic:not(:disabled)');
+    const half = target.closest<HTMLElement>('.gc-half.playable');
+    const which = basic ? (basic.closest('.gc-half')?.classList.contains('top') ? 'top' : 'bottom') : half?.classList.contains('top') ? 'top' : half ? 'bottom' : null;
+    clear();
+    if (!which || !(basic || half)) return;
+    const mine = (basic ?? half)!.closest<HTMLElement>('.gcard');
+    const other = which === 'top' ? 'bottom' : 'top';
+    root.querySelectorAll<HTMLElement>('.gcard.full').forEach(card => {
+      const here = card === mine;
+      const same = card.querySelector<HTMLElement>(`.gc-half.${which}`);
+      const opposite = card.querySelector<HTMLElement>(`.gc-half.${other}`);
+      if (basic) { same?.classList.add('hl-dim'); if (!here) opposite?.classList.add('hl-lit'); else opposite?.classList.add('hl-lit'); return; }
+      if (here) { same?.classList.add('hl-self'); opposite?.classList.add('hl-dim'); } else { same?.classList.add('hl-dim'); opposite?.classList.add('hl-lit'); }
+    });
+    if (basic) basic.classList.add('hl-self');
+  });
 }

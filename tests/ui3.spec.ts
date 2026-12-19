@@ -50,7 +50,7 @@ test.describe('the second flight fixes', () => {
     await page.goto('/play.html#bench=expired-invite');
     const dialog = page.locator('dialog#flow-end');
     await expect(dialog).toBeVisible({ timeout: 15_000 });
-    await expect(dialog.getByRole('button')).toHaveText(['Back to the main menu', 'Host your own game']);
+    await expect(dialog.getByRole('button')).toHaveText(['Back to the main menu', 'Host your own game', 'Reset this moment']);
     await shot(page, '8-expired-invite');
     await dialog.getByRole('button', { name: 'Host your own game' }).click();
     // A game of one's own is a camp: the pitch page.
@@ -103,7 +103,7 @@ test.describe('GM batch', () => {
     const committed = (await viewOf(page))!;
     expect(committed.log.at(-1)!.batchFrom).toBe(start.revision);
     await page.locator('[data-drawer="history-panel"]').click();
-    await expect(page.locator('#game-log li.batch')).toContainText('GM batch, 1 change (moved by hand)');
+    await expect(page.locator('#game-log li.batch')).toContainText('GM commit, 1 change (moved by hand)');
     await page.getByRole('button', { name: 'Undo last' }).click();
     const undone = (await viewOf(page))!;
     expect(undone.figures.find(f => f.id === hound.id)!.hex).toEqual(hound.hex);

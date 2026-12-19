@@ -1,5 +1,7 @@
-// The table's own icon set for card faces and the decision bar: simple shapes drawn here (not the printed game's artwork),
-// in one stroke weight on a 24 grid, tinted by the CSS `color`. An icon the set lacks has no entry: callers fall back to text.
+// The table's icon set for card faces and the decision bar. The artwork is the Gloomhaven creator icon pack
+// (src/ui/icons/gloomhaven/, CC BY-NC-SA 4.0, see its LICENSE.md), registered by ./icons/pack.ts. The simple shapes below
+// are the fallback for anything the pack lacks (lost, discard, a few conditions) and also give the full list of names, so
+// pure code (card text parsing) can ask "is there an icon" without the SVG files. An icon neither has falls back to text.
 
 const svg = (body: string, extra = '') => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"${extra}>${body}</svg>`;
 
@@ -75,6 +77,11 @@ const MARKS = {
   cross: svg('<path d="M4 4l16 16M20 4 4 20" stroke-width="2.6"/>'),
 } as const;
 
+/** The official artwork by icon name, filled in by ./icons/pack.ts in the browser (inline SVG, so `currentColor` works). */
+let PACK: Record<string, string> = {};
+export const setIconPack = (pack: Record<string, string>) => { PACK = pack; };
+export const hasOfficialIcon = (name: string) => name in PACK;
+
 export type ActionIcon = keyof typeof ACTIONS;
 export type ConditionIcon = keyof typeof CONDITIONS;
 export type ElementIcon = keyof typeof ELEMENTS;
@@ -88,11 +95,11 @@ export const hasIcon = (name: string) => name in ICONS;
 
 /** The markup of one icon, wrapped so CSS can colour it by family; undefined when the set has none (callers write the word). */
 export function iconHtml(name: string): string | undefined {
-  const body = ICONS[name];
+  const body = PACK[name] ?? ICONS[name];
   if (!body) return undefined;
   const family = isAction(name) ? 'action' : isCondition(name) ? 'condition' : isElement(name) ? 'element' : 'mark';
-  return `<span class="icon ${family} i-${name}" data-icon="${name}">${body}</span>`;
+  return `<span class="icon ${family} i-${name}${name in PACK ? ' official' : ''}" data-icon="${name}">${body}</span>`;
 }
 
 /** An element spent (consumed): its icon with a cross over it. */
-export const consumeHtml = (element: string) => `<span class="icon element consume i-${element}" data-icon="consume-${element}" title="Consume ${element}">${ELEMENTS[element as ElementIcon] ?? ''}${MARKS.cross}</span>`;
+export const consumeHtml = (element: string) => `<span class="icon element consume i-${element}" data-icon="consume-${element}" title="Consume ${element}">${PACK[element] ?? ELEMENTS[element as ElementIcon] ?? ''}${PACK.consume ?? MARKS.cross}</span>`;

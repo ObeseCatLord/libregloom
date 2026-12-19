@@ -29,7 +29,8 @@ async function toMonsters(page: Page, name: string) {
     await page.waitForFunction(n => (window as unknown as { playView(): PlayView }).playView().revision > n, v.revision);
   }
 }
-const choose = async (page: Page) => { await page.locator('.monster-choice button').first().click(); };
+// A tie option is shown first (ghost and path), then confirmed in the bar.
+const choose = async (page: Page) => { await page.locator('.monster-choice button').first().click(); await page.locator('[data-testid="confirm-tie"]').click(); };
 const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
 test('the engine plays a monster round: elite first, ties chosen by a click, then the next round', async ({ page }) => {
@@ -73,6 +74,10 @@ test('a tie waits for the table: click a gold hex, mid-turn the route and target
   const hex = pending.options[0].hex as Hex;
   const at = await page.evaluate(h => (window as unknown as { playScene: { screenOf(h: Hex): { x: number; y: number } } }).playScene.screenOf(h), hex);
   await page.mouse.click(at.x, at.y);
+  // The first click only shows it: nothing is chosen until Confirm in the decision bar.
+  await expect(page.locator('[data-testid="confirm-tie"]')).toBeVisible();
+  expect((await viewOf(page))!.monsters.turn!.pending).not.toBeNull();
+  await page.locator('[data-testid="confirm-tie"]').click();
   await expect(page.locator('.monster-feed')).toContainText(/chooses where Gravel Hound 1 moves/);
   // The plan is settled and the engine pauses before it moves: the route and target are marked.
   await expect(page.locator('.monster-plan')).toContainText('Gravel Hound 1');

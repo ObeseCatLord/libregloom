@@ -11,7 +11,7 @@ export const MAX_PARTY = 4;
 /** What a finished table leaves for the banner in camp. */
 export interface CampResult {
   scenario: string; title: string; success: boolean; level: number;
-  members: { id: string; name: string; xp: number; gold: number; treasures: string[]; resources?: Record<string, number> }[];
+  members: { id: string; name: string; xp: number; gold: number; treasures: string[]; resources?: Record<string, number>; checks?: number }[];
 }
 
 export interface CampSession {

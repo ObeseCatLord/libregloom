@@ -27,7 +27,10 @@ import type { PlayState } from './rules';
 import { $, button, h, nodes, svgBox, type Child } from './dom';
 import { paintDecision, type Decision, type DecisionButton } from './decision';
 import { batchChanges, batchGhosts, undoTarget } from './gm-batch';
-import { cardEl, monsterCardEl } from './card-view';
+import { cardEl, linkHalves, monsterCardEl } from './card-view';
+import { glossOf } from '../ui/glossary';
+import { iconHtml } from '../ui/icons';
+import { installTooltips } from '../ui/tooltip';
 import '../style.css';
 import './play.css';
 import './layout.css';
@@ -99,8 +102,10 @@ const ui = {
   framed: '',
   /** GM mode: place figures anywhere and edit the table by hand. Off in normal play; on by default on a rules-zoo fixture. */
   gm: false, gmInit: false,
-  /** The revision GM mode was entered at: the batch's checkpoint. Null outside GM mode. */
-  gmBase: null as number | null, gmReview: false, gmNote: '',
+  /** Leaving GM mode with edits pending opens the summary first (`gmReview`); `gmNote` is the log note for the next commit. */
+  gmReview: false, gmNote: '',
+  /** A monster tie option picked (by button or on the board) and waiting for Confirm, and the tie it belongs to. */
+  tiePick: null as string | null, tieKey: '',
   /** Whether the goal panel is open (it starts open). */
   goalOpen: true,
 };
@@ -109,16 +114,101 @@ const gmToggle = $<HTMLButtonElement>('#gm-toggle');
 /** Turns GM mode on or off (the toolbar button, or the one-click offer on a hand-resolved line). */
 function setGm(on: boolean, redraw = true) {
   if (on === ui.gm) return;
-  // Leaving GM mode after hand edits opens the summary first; the batch is committed or discarded from the bar.
-  if (!on && isHost && view && ui.gmBase !== null && view.revision > ui.gmBase && !ui.gmReview) { ui.gmReview = true; if (redraw) show(view); return; }
+  // Leaving GM mode with edits pending opens the summary first; the batch is committed or discarded from the bar.
+  if (!on && isHost && gmStage?.actions.length && !ui.gmReview) { ui.gmReview = true; if (redraw) show(view!); return; }
+  if (!on) dropStage();
   ui.gm = on;
-  ui.gmBase = on && view ? view.revision : null;
   ui.gmReview = false;
   ui.gmNote = '';
   gmToggle.setAttribute('aria-pressed', String(on));
   document.body.classList.toggle('gm-mode', on);
   if (redraw && view) show(view);
 }
+
+// ---- GM staging: edits made in GM mode wait here, off the journal, until Commit ---------------------------------------
+/**
+ * The host's GM-mode session. Each edit is run against a private copy of the table (nothing is journaled, guests see nothing),
+ * so the host sees the result at once, with ghosts of where figures were and the old values beside the new. Commit sends the
+ * whole list as ONE `gm-commit` journal entry; Discard throws it away.
+ */
+interface GmStage { actions: Action[]; /** The table after the edits: the live history, then one state per edit. */ history: PlayState[]; base: number }
+let gmStage: GmStage | null = null;
+/** The table as the guests and the journal have it; the page shows `view`, which is this with the staged edits on top. */
+let liveView: PlayView | null = null;
+let snapNext = false;
+/** Play-flow actions go straight to the journal even in GM mode (fixtures open in GM mode); only hand edits wait for Commit. */
+const NOT_STAGED = new Set(['rollback', 'propose', 'dismiss', 'gm-commit', 'gm-batch', 'claim', 'claim-all', 'plan', 'short-rest', 'swap-order', 'use', 'unuse', 'monster', 'monster-mode', 'end-turn', 'result', 'note', 'long-rest', 'hero', 'item', 'section', 'modifier-card', 'attack']);
+
+/** Runs the staged edits on top of the live history again (the table moved on, or an edit was undone). False if one no longer applies. */
+function restage(actions: Action[]): boolean {
+  if (!hosted) return false;
+  const history = [...hosted.history];
+  try {
+    for (const action of actions) history.push(hosted.rules.apply(history, { id: `gm${history.length}`, revision: history.length - 1, seat: 0, action }));
+  } catch (error) { $('#message').textContent = `GM edit refused: ${(error as Error).message}`; return false; }
+  gmStage = actions.length ? { actions, history, base: hosted.history.length - 1 } : null;
+  return true;
+}
+function stageEdit(action: Action) {
+  if (!hosted) return;
+  const before = gmStage?.actions ?? [];
+  if (!restage([...before, action])) { if (liveView) { view = overlay(liveView); show(view); } return; }
+  $('#message').textContent = '';
+  view = overlay(liveView!);
+  show(view);
+  applyBenchUi(view);
+}
+function dropStage() { gmStage = null; snapNext = true; }
+/** The live view with the staged edits on top: the same table the host will have once the edits are committed. */
+function overlay(live: PlayView): PlayView {
+  if (!gmStage || !isHost || !hosted) return live;
+  if (hosted.history.length - 1 !== gmStage.base && !restage(gmStage.actions)) { gmStage = null; return live; }
+  const staged = hosted.rules.view(gmStage!.history, 0);
+  // The log shows the table as it is, and one line for the edits waiting to be committed (never the parts).
+  const log = staged.log.slice(0, gmStage!.base + 1);
+  log.push({ revision: staged.revision, text: `GM changes waiting to be committed (${gmStage!.actions.length} edit${gmStage!.actions.length === 1 ? '' : 's'})`, active: true, pending: true } as typeof log[number]);
+  return { ...staged, log };
+}
+/** The one-line summary of what the staged edits changed, with old and new values. */
+const stagedChanges = () => gmStage && hosted ? batchChanges(hosted.history[gmStage.base], gmStage.history.at(-1)!, id => hosted!.content.cards.get(id)?.name ?? `card ${id}`) : [];
+/** Figures drawn at their old place while edits are pending, and the checkpoint state to compare values with. */
+const stagedGhosts = () => gmStage && hosted ? batchGhosts(hosted.history[gmStage.base], gmStage.history.at(-1)!) : [];
+const wasFigure = (id: string) => gmStage && hosted ? hosted.history[gmStage.base]?.figures.find(f => f.id === id) : undefined;
+/** Wraps the host's own submit: in GM mode every edit is staged, not sent. */
+const gmGate = (send: (action: Action) => void) => (action: Action) => {
+  if (action.type === 'rollback') dropStage();
+  if (isHost && ui.gm && hosted && !NOT_STAGED.has(action.type)) stageEdit(action); else send(action);
+};
+function commitStage() {
+  const stage = gmStage;
+  if (!stage || !hosted) return;
+  const summary = stagedChanges();
+  const note = ui.gmNote.trim();
+  const moved = stagedGhosts();
+  // The table goes back to how it was, then the commit plays out: figures glide to their new hexes, new ones appear, removed ones fade.
+  for (const g of moved) { const f = view && figureById(view, g.figure); if (f) scene.hintPath(g.figure, [g.hex, f.hex]); }
+  gmStage = null;
+  ui.gmNote = '';
+  snapNext = true;
+  if (liveView) { view = liveView; show(view); }
+  snapNext = false;
+  commitSubmit?.({ type: 'gm-commit', actions: stage.actions, summary, ...(note ? { note } : {}) });
+  if (ui.gmReview) { ui.gmReview = false; setGm(false); }
+}
+function discardStage() {
+  dropStage();
+  ui.gmNote = '';
+  if (liveView) { view = liveView; show(view); }
+  if (ui.gmReview) { ui.gmReview = false; setGm(false); }
+}
+/** Takes back the last staged edit. */
+function undoStaged() {
+  if (!gmStage) return;
+  const rest = gmStage.actions.slice(0, -1);
+  if (!rest.length) { discardStage(); return; }
+  if (restage(rest) && liveView) { view = overlay(liveView); show(view); }
+}
+let commitSubmit: ((action: Action) => void) | null = null;
 gmToggle.onclick = () => setGm(!ui.gm);
 
 // ---- flows that end, and the clocks of a lost connection ------------------------------------------------------
@@ -145,6 +235,8 @@ const leaveAction = () => bench
 const inviteExits = () => [
   { label: 'Back to the main menu', run: () => { location.href = './index.html'; } },
   { label: 'Host your own game', run: () => { location.href = `./camp.html${location.search}`; }, primary: true },
+  // The bench toolbar sits behind the modal, so a bench state offers its own way back to the start.
+  ...(bench && !/flight=1/.test(location.hash) ? [{ label: 'Reset this moment', run: () => location.reload() }] : []),
 ];
 /** When a guest's connection went down (epoch ms), while the banner says so. */
 let connLost: number | null = null;
@@ -165,6 +257,7 @@ setInterval(() => {
 }, 1000);
 
 // ---- boot ---------------------------------------------------------------------
+installTooltips();
 
 /** The host's own table, for saving it as a fixture. */
 let hosted: { content: Content; history: PlayState[]; rules: Rules } | null = null;
@@ -185,7 +278,8 @@ const campHooks: PageHooks = {
     const table = handle.table;
     hosted = { content: table.content, history: table.history, rules: table.rules };
     hostSubmit = action => handle.submit(action);
-    submit = action => { handle.submit(action); };
+    commitSubmit = action => { handle.submit(action); };
+    submit = gmGate(action => { handle.submit(action); });
     hostError = handle.error;
     mountMomentTools();
     Object.assign(window, { playHost: { journal: () => table.journal } });
@@ -396,7 +490,8 @@ async function bootHost(code: string) {
       for (const seat of [...awaySince.keys()]) if (!away.includes(seat)) awaySince.delete(seat);
       awaySeats = away; if (view) show(view);
     });
-  submit = action => { table.submit(action); };
+  commitSubmit = action => { table.submit(action); };
+  submit = gmGate(action => { table.submit(action); });
   hostSubmit = action => table.submit(action);
   hostError = table.error;
   mountMomentTools();
@@ -420,9 +515,10 @@ function render(next: PlayView | null, message?: string, ended?: boolean) {
   connLost = /^(Lost the host|Reconnecting)/.test(connText) ? (connLost ?? guestLink?.lostSince() ?? Date.now()) : null;
   paintBanner();
   if (!next) return;
-  view = next;
-  show(next);
-  applyBenchUi(next);
+  liveView = next;
+  view = overlay(next);
+  show(view);
+  applyBenchUi(view);
   tickMonsters();
 }
 
@@ -440,7 +536,7 @@ function flowEnded(message: string) {
  */
 function tickMonsters() {
   clearTimeout(monsterTimer);
-  if (!isHost || !hosted || !hostSubmit || leadActive) return;
+  if (!isHost || !hosted || !hostSubmit || leadActive || gmStage?.actions.length) return;
   const { content, rules, history } = hosted;
   const state = history.at(-1)!;
   let next: Action | null = null;
@@ -672,6 +768,9 @@ function show(v: PlayView) {
   if (v.monsters.turn?.figure && (v.monsters.mode ?? 'off') !== 'off') ui.actor = v.monsters.turn.figure;
   if (v.phase === 'select') ui.zones = {};
   const stepKey = v.hero ? JSON.stringify([v.hero.source, v.hero.steps.map(s => s.state), v.hero.choice?.kind, v.hero.forces, v.hero.left]) : '';
+  const pendingTie = v.monsters.turn?.pending;
+  const tieKey = pendingTie ? `${v.revision}|${pendingTie.kind}|${pendingTie.options.map(o => o.value).join(',')}` : '';
+  if (tieKey !== ui.tieKey) { ui.tieKey = tieKey; ui.tiePick = null; }
   if (stepKey !== ui.heroKey) { ui.heroKey = stepKey; ui.heroPick = []; ui.heroHex = null; ui.area = null; ui.skipReason = ''; }
   // A push or pull with one place to end shows its arrow at once; the table only has to confirm.
   const lone = v.hero?.choice;
@@ -708,6 +807,7 @@ function show(v: PlayView) {
   showDecision(v);
   showLog(v);
   showFixture(v);
+  showPieceBox(v);
 
   const actor = figureById(v, ui.actor);
   const budget = actor && onTurn(v, actor) ? moveBudget(v, actor) : 0;
@@ -719,7 +819,9 @@ function show(v: PlayView) {
   // The engine's route for the figure that is about to move, so its walk follows the path the table showed.
   const chosen = v.monsters.turn?.chosen;
   if (engineRuns && chosen && !chosen.moved && v.monsters.turn?.figure) scene.hintPath(v.monsters.turn.figure, chosen.path);
-  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: /^Host restored revision/.test(v.log.at(-1)?.text ?? ''), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v), batch: ui.gm && ui.gmBase !== null && hosted && hosted.history[ui.gmBase] ? batchGhosts(hosted.history[ui.gmBase], hosted.history.at(-1)!) : [] })
+  const snap = snapNext;
+  snapNext = false;
+  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: snap || /^Host restored revision/.test(v.log.at(-1)?.text ?? ''), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v, ui.tiePick), batch: ui.gm ? stagedGhosts() : [] })
     .then(() => {
       if (view !== v) return;
       // The figure whose turn it is must not sit behind a panel: pan once when the acting figure changes.
@@ -757,8 +859,8 @@ function showElements(v: PlayView) {
     const btn = h('button', {
       type: 'button',
       className: `element ${e} ${state}`,
-      title: `${e}: ${state}. Click to ${level ? 'consume' : 'infuse'}.`,
-      aria: { label: `${e}: ${state}` },
+      data: { tip: e },
+      aria: { label: `${e}: ${state}. Click to ${level ? 'consume' : 'infuse'}.` },
       onclick: () => submit({ type: 'element', element: e, level: level ? 0 : 2 }),
     },
       svgBox(ELEMENT_SVG[e] ?? '', 'el-orb'),
@@ -866,13 +968,28 @@ function showSeats(v: PlayView) {
 }
 
 function conditionChips(f: FigureView) {
-  return f.conditions.length ? h('span', { className: 'conditions' }, ...f.conditions.map(c => h('span', { className: `cond ${c}`, textContent: c }))) : null;
+  return f.conditions.length ? h('span', { className: 'conditions' }, ...f.conditions.map(c => h('span', { className: `cond ${c}`, ...(glossOf(c) ? { data: { tip: c }, tabIndex: 0 } : {}) },
+    svgBox(iconHtml(c) ?? '', 'cond-ic'), h('span', { textContent: c })))) : null;
 }
 function fill(percent: number) {
   const el = h('span', { className: 'fill' });
   el.style.width = `${percent}%`;
   return el;
 }
+/** While GM edits are pending: the figure's old values beside the new ("HP 5 → 2"), for popups and the inspector. */
+function pendingDiff(f: FigureView) {
+  const was = wasFigure(f.id);
+  if (!was) return gmStage && ui.gm ? h('span', { className: 'was-note', textContent: 'new on the table' }) : null;
+  const notes: string[] = [];
+  if (was.hp !== f.hp) notes.push(`HP ${was.hp} → ${f.hp}`);
+  if (was.maxHp !== f.maxHp) notes.push(`max HP ${was.maxHp} → ${f.maxHp}`);
+  if (was.hex.q !== f.hex.q || was.hex.r !== f.hex.r) notes.push(`(${was.hex.q}, ${was.hex.r}) → (${f.hex.q}, ${f.hex.r})`);
+  const gained = f.conditions.filter(c => !was.conditions.includes(c)), lost = was.conditions.filter(c => !f.conditions.includes(c));
+  if (gained.length) notes.push(`+ ${gained.join(', ')}`);
+  if (lost.length) notes.push(`− ${lost.join(', ')}`);
+  return notes.length ? h('span', { className: 'was-note', textContent: notes.join(' · ') }) : null;
+}
+
 function hpBar(f: { hp: number; maxHp: number }) {
   return h('span', { className: 'hp', aria: { label: `${f.hp} of ${f.maxHp} hit points` } },
     fill(Math.round(100 * f.hp / Math.max(1, f.maxHp))), h('span', { className: 'num', textContent: `${f.hp}/${f.maxHp}` }));
@@ -964,10 +1081,22 @@ function tieDecision(v: PlayView): Decision | null {
   if (!mt || !pending) return null;
   const label = mt.figureLabel;
   const prompt = pending.kind === 'focus' ? `Tie: who is ${label}'s focus?` : pending.kind === 'destination' ? `Tie: where does ${label} move?` : pending.kind === 'effect' ? `Tie: ${pending.what ?? 'what the card does'}` : `Tie: whom does ${label} attack?`;
-  return { prompt, detail: `${label}${mt.text ? ` · ${mt.text}` : ''}${mt.focus ? ` · focus ${mt.focus.picked ?? mt.focus.ids.join(' or ')}` : ''}`, tie: true,
-    buttons: pending.options.map(o => ({ label: o.label, primary: true, aria: `Choose ${o.label}`, option: o.value,
-      run: () => { scene.emphasize([]); submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: o.value } }); },
-      hover: (on: boolean) => scene.emphasize(on ? optionHexes(v, o) : []) })) };
+  const picked = pending.options.find(o => o.value === ui.tiePick);
+  const confirm = (o: typeof pending.options[number]) => {
+    scene.emphasize([]);
+    const plan = o.hex ? mt.options.find(x => x.destination.q === o.hex!.q && x.destination.r === o.hex!.r) : undefined;
+    if (plan && mt.figure) scene.hintPath(mt.figure, plan.path);
+    ui.tiePick = null;
+    submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: o.value } });
+  };
+  // Choosing an option shows it first (the ghost and the path, or the targets); the bar then asks to confirm, as for a player's move.
+  const choose = (o: typeof pending.options[number]) => { ui.tiePick = o.value; show(v); };
+  return { prompt: picked ? `${prompt} · ${picked.label}` : prompt, detail: picked ? 'Shown on the board. Confirm to play it, or pick another option.' : `${label}${mt.text ? ` · ${mt.text}` : ''}${mt.focus ? ` · focus ${mt.focus.picked ?? mt.focus.ids.join(' or ')}` : ''}`, tie: true,
+    buttons: [
+      ...pending.options.map(o => ({ label: o.label, primary: !picked, className: picked?.value === o.value ? 'selected' : undefined, aria: `Choose ${o.label}`, option: o.value,
+        run: () => choose(o), hover: (on: boolean) => scene.emphasize(on ? optionHexes(v, o) : []) })),
+      ...(picked ? [{ label: `Confirm: ${picked.label}`, primary: true, testid: 'confirm-tie', run: () => confirm(picked) }] : []),
+    ] };
 }
 /** The hexes an option stands for on the board: its destination, or the hexes of the figures it names. */
 function optionHexes(v: PlayView, o: { hex?: Hex; ids?: string[] }): Hex[] {
@@ -1145,31 +1274,27 @@ function stagedAttack(v: PlayView): Decision | undefined {
   return { prompt: `${actor.label} attacks ${f.label}`, buttons: [{ label: `Attack ${f.label}`, primary: true, run: () => fireAttack(v, actor, f) }] };
 }
 
-/** Leaving GM mode with hand edits made: what changed in plain words, an optional note, then commit them as one ruling or discard them. */
-function gmReviewDecision(v: PlayView): Decision | null {
-  if (!ui.gmReview || ui.gmBase === null || !hosted) return null;
-  const base = ui.gmBase;
-  const before = hosted.history[base], after = hosted.history.at(-1)!;
-  if (!before) return null;
-  const changes = batchChanges(before, after, id => hosted!.content.cards.get(id)?.name ?? `card ${id}`);
-  const note = h('input', { placeholder: 'Note for the log (optional)', value: ui.gmNote, aria: { label: 'Note for the GM batch' }, oninput: () => { ui.gmNote = note.value; } } as Partial<HTMLInputElement>);
-  const done = () => { ui.gmReview = false; ui.gmBase = null; setGm(false); };
+/** GM edits are pending: what changed in plain words (old → new), an optional note, then commit them as one ruling or discard them. */
+function gmPendingDecision(v: PlayView): Decision | null {
+  if (!isHost || !gmStage?.actions.length || !hosted) return null;
+  const changes = stagedChanges();
+  const note = h('input', { placeholder: 'Note for the log (optional)', value: ui.gmNote, aria: { label: 'Note for the GM commit' }, oninput: () => { ui.gmNote = note.value; } } as Partial<HTMLInputElement>);
   return {
     prompt: `GM changes: ${changes.length || 'none'}`,
-    detail: 'Commit keeps them as one ruling in the log (undo takes them all back at once). Discard puts the table back as it was when GM mode opened.',
+    detail: 'Nothing is in the log or on the guests\' tables yet. Commit records them as one moment (undo takes them all back at once); you can commit more than once. Discard puts the table back.',
     notes: [h('ul', { className: 'batch-summary', aria: { label: 'What changed' } }, ...(changes.length ? changes : ['Nothing visible changed.']).map(l => h('li', { textContent: l })))],
     extras: [h('span', { className: 'd-reason' }, note)],
     buttons: [
-      { label: 'Commit changes', primary: true, run: () => { submit({ type: 'gm-batch', from: base, summary: changes, ...(ui.gmNote.trim() ? { note: ui.gmNote.trim() } : {}) }); done(); } },
-      { label: 'Discard', run: () => { submit({ type: 'rollback', to: base }); done(); } },
-      { label: 'Keep editing', run: () => { ui.gmReview = false; show(v); } },
+      { label: 'Commit changes', primary: true, run: commitStage },
+      { label: 'Discard', run: discardStage },
+      ...(ui.gmReview ? [{ label: 'Keep editing', run: () => { ui.gmReview = false; show(v); } }] : []),
     ],
   };
 }
 
 function mainDecision(v: PlayView): Decision | null {
-  const review = gmReviewDecision(v);
-  if (review) return review;
+  const pending = gmPendingDecision(v);
+  if (pending) return pending;
   if (v.result) {
     const buttons: DecisionButton[] = [];
     if (campBack) buttons.push({ label: 'Return to camp', primary: true, testid: 'return-to-camp', run: campBack });
@@ -1284,6 +1409,7 @@ function showTip(pick: Pick | null) {
   tip.replaceChildren(...nodes(
     h('div', { className: 'tip-head' }, h('strong', { textContent: f.elite ? `${f.label} ★` : f.label }), h('span', { className: 'tip-kind', textContent: f.kind === 'monster' ? `${f.elite ? 'Elite' : 'Normal'} monster` : f.kind })),
     hpBar(f),
+    pendingDiff(f),
     conditionChips(f),
     h('div', { className: 'tip-stats' },
       h('span', { textContent: `Shield ${(f.base?.shield ?? 0) + f.shield}` }), h('span', { textContent: `Retaliate ${(f.base?.retaliate ?? 0) + f.retaliate}` }),
@@ -1407,7 +1533,7 @@ function showInspect(v: PlayView) {
     h('div', {},
       h('div', { className: 'section-micro-label', textContent: 'Conditions' }),
       h('div', { className: 'conds' }, ...conditionNames.map(c => button(c, () => submit({ type: 'condition', figure: f.id, condition: c, on: !f.conditions.includes(c), reason: 'set by hand' }), {
-        className: `cond-toggle ${c}`, title: c, aria: { pressed: String(f.conditions.includes(c)), label: `${c} on ${f.label}` } }))),
+        className: `cond-toggle ${c}`, ...(glossOf(c) ? { data: { tip: c } } : { title: c }), aria: { pressed: String(f.conditions.includes(c)), label: `${c} on ${f.label}` } }))),
       h('div', { className: 'conds' },
         button('Bless', () => submit({ type: 'modifier-card', figure: f.id, card: 'bless' }), { className: 'cond-toggle bless', aria: { label: `Bless ${f.label}` } }),
         button('Curse', () => submit({ type: 'modifier-card', figure: f.id, card: 'curse' }), { className: 'cond-toggle curse', aria: { label: `Curse ${f.label}` } })),
@@ -1517,6 +1643,7 @@ function showParty(v: PlayView) {
     return h('div', { className: 'party-row' },
       h('strong', { textContent: `${x.name}` }), ` ${x.className === x.name ? '' : `${x.className} `}${x.level} · seat ${x.seat === null ? '—' : x.seat + 1}${x.exhausted ? ' · exhausted' : ''}`,
       f ? h('div', { className: 'row' }, hpBar(f), conditionChips(f)) : null,
+      f ? pendingDiff(f) : null,
       h('div', { className: 'help', textContent: `hand ${x.counts.hand} · discard ${x.counts.discard} · lost ${x.counts.lost} · active ${x.counts.active} · ${x.xp} XP · ${x.coins} gold${x.resources && Object.keys(x.resources).length ? ` · ${Object.entries(x.resources).map(([k, n]) => `${n} ${k}`).join(', ')}` : ''}${x.modifiers.bless ? ` · ${x.modifiers.bless} bless` : ''}${x.modifiers.curse ? ` · ${x.modifiers.curse} curse` : ''}${v.phase === 'select' && !x.exhausted ? (x.ready ? ' · ready' : ' · choosing') : ''}` }));
   }));
 }
@@ -1617,13 +1744,16 @@ function showTray(v: PlayView) {
     const blocked = used.some(u => u.half === half) || used.some(u => u.card === card.id) || used.length >= 2;
     return { state: blocked ? 'blocked' as const : 'ready' as const, use: () => submit({ type: 'use', card: card.id, half, consume: ui.consume }) };
   };
-  const basics = mine && used.length < 2 ? h('div', { className: 'basics' },
-    button('Basic Attack 2 (top)', () => submit({ type: 'use', card: 'basic', half: 'top' }), { disabled: used.some(u => u.half === 'top') }),
-    button('Basic Move 2 (bottom)', () => submit({ type: 'use', card: 'basic', half: 'bottom' }), { disabled: used.some(u => u.half === 'bottom') })) : null;
+  const basicState = (which: 'top' | 'bottom') => {
+    if (used.find(u => u.card === 'basic' && u.half === which)) return { state: 'played' as const };
+    if (!mine) return null;
+    return { state: used.some(u => u.half === which) || used.length >= 2 ? 'blocked' as const : 'ready' as const, use: () => submit({ type: 'use', card: 'basic', half: which }) };
+  };
   const consume = h('input', { type: 'checkbox', checked: ui.consume, onchange: () => { ui.consume = consume.checked; } } as Partial<HTMLInputElement>);
+  const committed = h('div', { className: 'committed-cards', aria: { label: 'The cards in play this round' } }, ...plan.cards.map(c => cardEl(c, { size: 'full', lead: c.id === plan.lead, half: halfState(c), basic: basicState })));
+  linkHalves(committed);
   tray.replaceChildren(...nodes(tabs,
-    h('div', { className: 'committed-cards', aria: { label: 'The cards in play this round' } }, ...plan.cards.map(c => cardEl(c, { size: 'full', lead: c.id === plan.lead, half: halfState(c) }))),
-    basics,
+    committed,
     mine ? h('label', { className: 'check consume-check', title: 'Spend elements the half can consume' }, consume, ' consume elements') : null));
 }
 
@@ -1639,6 +1769,7 @@ function showLog(v: PlayView) {
   if (follow) list.scrollTop = list.scrollHeight;
   const back = undoTarget(v.log, v.revision);
   const previous = back === null ? undefined : { revision: back };
+  if (isHost && gmStage?.actions.length) { $('#log-tools').replaceChildren(button('Undo last', undoStaged, { title: 'Take back the last GM edit that is waiting to be committed' })); return; }
   $('#log-tools').replaceChildren(previous ? (isHost
     ? button('Undo last', () => submit({ type: 'rollback', to: previous.revision }), { title: `Restore revision ${previous.revision}` })
     : button('Ask to undo last', () => submit({ type: 'propose', to: previous.revision, text: 'undo the last action' }))) : '');
@@ -1747,7 +1878,11 @@ scene.onPick = (pick: Pick) => {
   const pending = v.monsters.turn?.pending;
   if (pending) {
     const hits = pending.options.filter(o => (pick.hex && o.hex && hexKey(o.hex) === hexKey(pick.hex)) || (pick.figure && o.ids?.includes(pick.figure)));
-    if (hits.length === 1) { submit({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: hits[0].value } }); return; }
+    if (hits.length === 1) {
+      // The first click shows the option (ghost, path); clicking it again confirms, like a player's move.
+      if (ui.tiePick === hits[0].value) { document.querySelector<HTMLButtonElement>('#decision [data-testid="confirm-tie"]')?.click(); return; }
+      ui.tiePick = hits[0].value; show(v); return;
+    }
   }
   if (heroPicked(v, pick)) return;
   if (pick.figure) {
@@ -1778,6 +1913,93 @@ scene.onDrag = (figure, hex) => {
   const f = figureById(view, figure);
   if (f && canControl(view, f) && ui.gm) submit({ type: 'move', figure, hex });
 };
+// ---- GM drag: the piece lifts and follows the pointer, the hex it would land on lights, off the board removes it ----
+scene.canDrag = id => Boolean(ui.gm && view && figureById(view, id) && canControl(view, figureById(view, id)!));
+/** Whether a hex is free for a piece: floor, no obstacle, nobody else standing there. */
+function hexFree(v: PlayView, hex: Hex, except?: string) {
+  const k = hexKey(hex);
+  if (v.figures.some(f => f.id !== except && f.alive && hexKey(f.hex) === k)) return false;
+  return !v.board.props.some(p => !p.gone && p.kind === 'obstacle' && p.hexes.some(x => hexKey(x) === k));
+}
+scene.canDrop = (id, hex) => Boolean(view && hexFree(view, hex, id));
+const dragNote = h('div', { id: 'drag-note', className: 'drag-note', hidden: true, role: 'status' });
+document.body.append(dragNote);
+function showDragNote(text: string, x: number, y: number, tone: 'ok' | 'bad' | 'off') {
+  dragNote.hidden = false; dragNote.textContent = text; dragNote.dataset.tone = tone;
+  dragNote.style.left = `${Math.min(x + 18, innerWidth - 220)}px`; dragNote.style.top = `${Math.max(y - 40, 8)}px`;
+  stage.classList.toggle('drag-off', tone === 'off');
+}
+function clearDragNote() { dragNote.hidden = true; stage.classList.remove('drag-off'); }
+scene.onDragState = state => {
+  if (!state || !view) { clearDragNote(); return; }
+  showTip(null);
+  const f = figureById(view, state.figure);
+  if (!state.hex) showDragNote(f?.kind === 'hero' ? 'Off the board: a character cannot be removed' : 'Off the board: release to remove', state.x, state.y, 'off');
+  else showDragNote(state.ok ? `Move to (${state.hex.q}, ${state.hex.r})` : 'Not here: the hex is taken', state.x, state.y, state.ok ? 'ok' : 'bad');
+};
+scene.onDragOff = figure => {
+  const f = view && figureById(view, figure);
+  if (f && f.kind !== 'hero' && ui.gm) submit({ type: 'gm', edit: { kind: 'remove', figure } });
+};
+
+// ---- the piece box: monsters of the scenario (normal and elite), obstacles, traps, coins and treasure, dragged onto the board ----
+interface Piece { key: string; label: string; icon?: string; elite?: boolean; spawn: (hex: Hex) => Action }
+function pieces(v: PlayView): Piece[] {
+  const list: Piece[] = [];
+  for (const m of v.monsterClasses) {
+    list.push({ key: `monster:${m.classId}:n`, label: m.name, spawn: hex => ({ type: 'gm', edit: { kind: 'place', figure: { kind: 'monster', classId: m.classId, hex, elite: false } } }) });
+    list.push({ key: `monster:${m.classId}:e`, label: m.name, elite: true, spawn: hex => ({ type: 'gm', edit: { kind: 'place', figure: { kind: 'monster', classId: m.classId, hex, elite: true } } }) });
+  }
+  list.push(
+    { key: 'obstacle', label: 'Obstacle', spawn: hex => ({ type: 'gm', edit: { kind: 'terrain', hex, terrain: 'obstacle' } }) },
+    { key: 'trap', label: 'Trap', icon: 'trap', spawn: hex => ({ type: 'gm', edit: { kind: 'terrain', hex, terrain: 'trap' } }) },
+    { key: 'coin', label: 'Coin', icon: 'loot', spawn: hex => ({ type: 'gm', edit: { kind: 'coins', hex, coins: 1 } }) },
+    { key: 'treasure', label: 'Treasure', spawn: hex => ({ type: 'gm', edit: { kind: 'chest', hex } }) });
+  return list;
+}
+const pieceBox = h('aside', { id: 'piece-box', className: 'piece-box hud-panel', hidden: true, aria: { label: 'Piece box' } });
+document.body.append(pieceBox);
+let pieceKey = '';
+function showPieceBox(v: PlayView) {
+  pieceBox.hidden = !(ui.gm && isHost);
+  if (pieceBox.hidden) { pieceKey = ''; return; }
+  const list = pieces(v);
+  const key = list.map(p => p.key).join('|');
+  if (key === pieceKey) return;
+  pieceKey = key;
+  pieceBox.replaceChildren(
+    h('div', { className: 'section-micro-label', textContent: 'Piece box · drag onto the board' }),
+    h('div', { className: 'piece-grid' }, ...list.map(p => {
+      const chip = h('div', { className: `piece${p.elite ? ' elite' : ''}`, tabIndex: 0, role: 'button', data: { piece: p.key }, aria: { label: `${p.elite ? 'Elite ' : ''}${p.label}: drag onto the board` } },
+        h('span', { className: 'piece-name', textContent: p.label }), h('span', { className: 'piece-kind', textContent: p.elite ? 'elite' : p.key.startsWith('monster') ? 'normal' : '' }));
+      chip.addEventListener('pointerdown', event => startPieceDrag(event, p, chip));
+      return chip;
+    })));
+}
+/** Dragging a piece out of the box: a card follows the pointer, the hex under it lights, and letting go on a free hex spawns it. */
+function startPieceDrag(event: PointerEvent, piece: Piece, chip: HTMLElement) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const card = h('div', { className: `piece-drag${piece.elite ? ' elite' : ''}`, textContent: `${piece.elite ? '★ ' : ''}${piece.label}` });
+  document.body.append(card);
+  const move = (e: PointerEvent) => {
+    card.style.left = `${e.clientX + 10}px`; card.style.top = `${e.clientY + 10}px`;
+    const hex = scene.hexUnder(e.clientX, e.clientY);
+    const ok = Boolean(hex && view && hexFree(view, hex));
+    scene.showDrop(hex, ok);
+    if (hex) showDragNote(ok ? `Place at (${hex.q}, ${hex.r})` : 'Not here: the hex is taken', e.clientX, e.clientY, ok ? 'ok' : 'bad');
+    else clearDragNote();
+  };
+  const end = (e: PointerEvent) => {
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+    card.remove(); scene.showDrop(null, true); clearDragNote();
+    const hex = e.type === 'pointerup' ? scene.hexUnder(e.clientX, e.clientY) : null;
+    if (hex && view && hexFree(view, hex)) submit(piece.spawn(hex));
+  };
+  move(event);
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+  chip.blur();
+}
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && view) {
     if (openDrawer) { setDrawer(null); return; }

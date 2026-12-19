@@ -77,12 +77,19 @@ character they control. Journals from before this replay unchanged.
 `camp.html` (the "Camp" link on the front page) pitches a camp: your name, the game, and optionally the bundled demo party (invented characters, no import needed). The camp is the home of a session. The host opens it, each guest gives a name and lands in it, and everyone sees the whole party, benched and retired characters included.
 
 - Drag a character card onto a player's area (or use the card's menu) to say who plays it. A player can hold several; guests take unclaimed characters, the host can move anything.
-- Click a card to open it full size: ability cards and the hand, the modifier deck after perks, perks and items. The owner or host edits perks, equipped items (slot rules) and the hand. The bench has a "New character" card.
+- Each card carries a small still of the class's figure (one shared renderer; `src/camp/figure.ts` takes a recipe per class, so better models swap in with `registerClassModel`).
+- Click a card to open it full size, in a fixed frame so nothing moves when you change something. The owner or host edits:
+  - **Items** as an inventory: a paper doll (head, body, legs, two hands, small slots by level) around a turntable figure you can drag to turn, and the inventory under it. Drag an item into a slot and out again; a wrong or full slot says why. Click or Enter does the same.
+  - **Perks** as a shelf: each checkmark box is a small tile showing the cards it takes out of the deck and puts in. Drag one onto the shelf to tick it, off to take it back.
+  - The **modifier deck** as a pip per card, ordered null, -2, -1, +0, +1, +2, x2, then elements, conditions and rolling cards. What the last change added or removed glows for a moment.
+  - The **hand** and the cards you own, drawn like the table's cards: drag cards into the hand and back, rearrange the hand (arrow keys too), within the hand size. Save hand writes it.
+- After a scenario the character cards show +N beside the XP, gold, checkmarks and items they gained, until the next scenario starts or the banner is dismissed.
+- The bench has a "New character" card.
 - Each player marks ready. The host picks the scenario from the list; Start lights up when every player with a character is ready and reads "Start anyway" otherwise. Starting seats players by the assignments.
 - Chat sits in the camp and becomes a collapsible panel at the table. It is kept for the session and is not part of the table journal.
 - After a win or loss, "Return to camp" brings the party back with the results (XP, gold, resources, numbered treasures) already on the characters. Battle-goal checkmarks are not earned at the table yet.
 
-The camp has its own small journal (`libregloom-camp:<room>`) next to the table's; it outlives any one table, so a reload lands in camp or at the running table. The network protocol is in `src/play/net.ts` (`hostSession`/`joinSession`; the old `hostTable`/`joinTable` still work). Snapshots without a phase are tables, so old invite links and saved sessions load as before. Camp bench states and a camp flight are in the state bench (`flights/camp-flight.json`).
+The camp has its own small journal (`libregloom-camp:<room>`) next to the table's; it outlives any one table, so a reload lands in camp or at the running table. The network protocol is in `src/play/net.ts` (`hostSession`/`joinSession`; the old `hostTable`/`joinTable` still work). Snapshots without a phase are tables, so old invite links and saved sessions load as before. Camp bench states and two camp flights are in the state bench (`flights/camp-flight.json`, and `flights/camp-flight-2.json` for the character screen).
 
 What the Digital import gives the camp: the roster (party and bench) with ticked perks, perk points, equipped and bound items, owned cards and the chosen hand. Retired characters are recorded by name and class only, so one appears only if the party page recorded it; unknown perks and items show as ids.
 
@@ -384,7 +391,12 @@ scenario page shows. Solo scenarios have no maps for GH2E.
 
 Libregloom's code is released into the public domain under the
 [Unlicense](UNLICENSE). The bundled sample models are CC0 (see
-`public/models/audition/CREDITS.md`). The repository contains no content
-from Gloomhaven or Gloomhaven Digital. The optional importer reads a copy you
+`public/models/audition/CREDITS.md`). One folder is the exception:
+`src/ui/icons/gloomhaven/` holds the card, status and element icons, taken
+from the Gloomhaven creator files that the publisher shared under
+CC BY-NC-SA 4.0 (attribution and source in its `LICENSE.md`); those files are
+not Unlicense and are non-commercial only. Everything else stays Unlicense.
+Apart from those icons the repository contains no content from Gloomhaven or
+Gloomhaven Digital. The optional importer reads a copy you
 own from your own install into a private local cache. Never commit or
 share that cache.

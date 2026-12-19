@@ -45,6 +45,10 @@ const moments: Record<string, (s: PlayState, v: ReturnType<ReturnType<typeof fix
   'committed-cards': (_s, v) => { assert.equal(v.current?.kind, 'hero'); assert.ok(v.heroes.find(h => h.id === 'rope')!.plan && 'cards' in v.heroes.find(h => h.id === 'rope')!.plan!); assert.equal(v.hero?.choice ?? null, null); },
   'card-faces': (_s, v) => { assert.equal(v.current?.kind, 'hero'); assert.equal(v.heroes.find(h => h.id === 'rope')!.used.length, 0); },
   'aoe-placement': (_s, v) => { const c = v.hero?.choice; assert.equal(c?.kind, 'attack'); assert.ok(c.kind === 'attack' && c.area); },
+  'condition-tooltips': s => { assert.deepEqual(s.figures.find(f => f.id === 'rope')!.conditions.sort(), ['poison', 'wound']); assert.ok(s.figures.find(f => f.id === 'hound-1')!.conditions.includes('stun')); },
+  'push-into-trap-death': (s, v) => { assert.equal(v.hero?.choice?.kind, 'force'); const hound = s.figures.find(f => f.id === 'hound-2')!; assert.ok(hound.alive && hound.hp <= 4, `hound hp ${hound.hp}`); },
+  'exhausted-animation': s => assert.equal(s.heroes.find(h => h.id === 'scribe')!.exhausted, true),
+  'gm-drag': s => assert.ok(s.figures.some(f => f.kind === 'monster' && f.alive)),
   'push-choice': (_s, v) => assert.equal(v.hero?.choice?.kind, 'force'),
   'monster-tie': (_s, v) => { assert.equal(v.current?.kind, 'monster'); assert.equal(v.monsters.turn?.pending?.kind, 'destination'); },
   'monster-mid-turn': (s, v) => { assert.equal(s.monsterMode, 'step'); assert.ok(v.monsters.turn?.figure); },
@@ -370,7 +374,7 @@ test('a version 1 results file still reads (with empty resets and annotations) a
 
 test('a lead-in holds back the last commands, and playing them again reaches exactly the same table', () => {
   const lead = tables.filter(s => s.leadIn);
-  assert.deepEqual(lead.map(s => s.id).sort(), ['door-reveal', 'half-played-move', 'monster-mid-turn', 'monster-tie', 'push-choice', 'resolve-by-hand']);
+  assert.deepEqual(lead.map(s => s.id).sort(), ['door-reveal', 'exhausted-animation', 'half-played-move', 'monster-mid-turn', 'monster-tie', 'push-choice', 'push-into-trap-death', 'resolve-by-hand']);
   for (const state of lead) {
     const full = journalOf(state);
     const { journal, lead: actions } = splitLeadIn(full, state.leadIn);
@@ -441,7 +445,7 @@ test('the camp states are scripts the camp reducer accepts, and the camp flight 
   const { bundledState } = await import('../../src/camp/bundled');
   const members = bundledState().members.map(m => m.id);
   const camps = benchStates.filter((s): s is Extract<typeof s, { kind: 'session' }> => s.kind === 'session' && s.scenario === 'camp');
-  assert.equal(camps.length, 10);
+  assert.equal(camps.length, 12);
   for (const state of camps) {
     const plan = state.camp!;
     let session = newSession('Hiral');
@@ -455,7 +459,9 @@ test('the camp states are scripts the camp reducer accepts, and the camp flight 
       else assert.ok(members.includes(step.open), `${state.id}: ${step.open} is a bundled character`);
     }
   }
-  const flight = bundledFlights.find(f => f.id === 'camp-flight')!;
-  assert.ok(flight.entries.length >= 6 && flight.entries.length <= 10);
-  for (const e of flight.entries) assert.ok(camps.some(s => s.id === e.state), `${e.state} is a camp state`);
+  for (const id of ['camp-flight', 'camp-flight-2']) {
+    const flight = bundledFlights.find(f => f.id === id)!;
+    assert.ok(flight.entries.length >= 6 && flight.entries.length <= 10, id);
+    for (const e of flight.entries) assert.ok(camps.some(s => s.id === e.state), `${e.state} is a camp state`);
+  }
 });

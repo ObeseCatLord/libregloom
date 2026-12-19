@@ -38,7 +38,7 @@ const gathering: CampStep[] = [
 ];
 const win: CampResult = {
   scenario: SALT, title: 'The Salt Vault', success: true, level: 1,
-  members: [{ id: V, name: 'Vessa Thornwick', xp: 12, gold: 9, treasures: [] }, { id: O, name: 'Orrin Ashgrove', xp: 10, gold: 4, treasures: [] }, { id: M, name: 'Mirelle Dunmore', xp: 11, gold: 6, treasures: [] }],
+  members: [{ id: V, name: 'Vessa Thornwick', xp: 12, gold: 9, treasures: ['14'], checks: 1 }, { id: O, name: 'Orrin Ashgrove', xp: 10, gold: 4, treasures: [] }, { id: M, name: 'Mirelle Dunmore', xp: 11, gold: 6, treasures: [] }],
 };
 const camp = (id: string, title: string, label: string, plan: CampPlan, mode: NetEvent[] = []): BenchSession =>
   session(id, 'Camp', title, label, { scenario: 'camp', camp: plan, net: { mode: 'normal', script: mode } });
@@ -60,6 +60,12 @@ export const benchStates: BenchState[] = [
   }),
   camp('camp-edit-perks-items', 'Editing perks and items', 'The lantern bearer has a perk point to spend; the host and the owner can change perks, items and the hand.', {
     view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, open: V }],
+  }),
+  camp('camp-modal-items', 'Items as an inventory', 'Orrin’s card: the paper doll with a two-handed maul, the inventory under it. Drag an item into a slot and out again.', {
+    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, open: O }],
+  }),
+  camp('camp-modal-hand', 'The hand as cards you drag', 'Orrin’s hand and the cards he owns: drag a card in or out, and rearrange the hand.', {
+    view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, open: O }],
   }),
   camp('camp-everyone-ready', 'Everyone is ready', 'A scenario is chosen and every seat with a character is ready: Start is lit.', {
     view: 'host', peers: ['Wren', 'Bram', 'Sorrel'], steps: [...gathering, { at: 3000, who: 0, act: { type: 'scenario', id: SALT } }, ready(3300, 1), ready(3500, 2), ready(3700, 3), ready(3900, 0)],
@@ -97,6 +103,25 @@ export const benchStates: BenchState[] = [
   table('aoe-placement', 'Your turn', 'Placing an area attack', 'Burst is played: choose where it lands and which way it faces.', {
     source: { fixture: 'zoo/hero-areas' }, monsters: 'run', ui: { actor: 'rope' },
     steps: [solo, { choose: { rope: ['hero-burst', 'hero-cleave'] } }, { endTurnsUntil: 'rope' }, { use: { card: 'hero-burst', half: 'top' } }],
+  }),
+  // ---- round 4 ---------------------------------------------------------------------------------------------------
+  table('condition-tooltips', 'Your turn', 'Conditions on figures and cards', 'Poison and wound on the Ropewright, stun and muddle on a hound: hover a chip, a card icon or an element for what it does.', {
+    source: { fixture: 'zoo/push-into-trap' }, monsters: 'run', ui: { actor: 'rope', inspect: 'rope' },
+    steps: [solo, { choose: { rope: ['hook-and-haul', 'shoulder-check'] } }, { endTurnsUntil: 'rope' },
+      { action: { type: 'condition', figure: 'rope', condition: 'poison', on: true, reason: 'bench' } }, { action: { type: 'condition', figure: 'rope', condition: 'wound', on: true, reason: 'bench' } }, { action: { type: 'condition', figure: 'hound-1', condition: 'stun', on: true, reason: 'bench' } }, { action: { type: 'condition', figure: 'hound-1', condition: 'muddle', on: true, reason: 'bench' } }],
+  }),
+  table('push-into-trap-death', 'Your turn', 'A push that ends in a trap', 'The hound is hurt and Shove pushes it two hexes: one end hex is the trap, and the trap will finish it.', {
+    leadIn: 1, source: { fixture: 'zoo/hero-forces' }, monsters: 'run', ui: { actor: 'rope' },
+    steps: [solo, { choose: { rope: ['hero-shove', 'hero-hook'] } }, { endTurnsUntil: 'rope' }, { action: { type: 'hp', figure: 'hound-2', delta: -2, reason: 'bench' } },
+      { use: { card: 'hero-shove', half: 'top' } }, { hero: { kind: 'attack', targets: ['hound-2'] } }],
+  }),
+  table('exhausted-animation', 'Rest and exhaustion', 'A hero falls', 'The Ember Scribe has just been felled: watch the figure tip over and the marker, then the turn order close up.', {
+    leadIn: 1, source: { fixture: 'zoo/push-into-trap' }, monsters: 'off',
+    steps: [solo, { action: { type: 'hp', figure: 'scribe', delta: -99, reason: 'bench' } }],
+  }),
+  table('gm-drag', 'Monsters', 'GM mode: drag a piece, spawn from the piece box', 'GM mode is on: drag a figure or pull a piece from the box, then Commit changes for one log entry.', {
+    source: { fixture: 'zoo/push-into-trap' }, monsters: 'off', ui: { gm: true },
+    steps: [solo],
   }),
   table('push-choice', 'Your turn', 'Where does the push end?', 'The attack hit; the hound may be pushed two hexes and the table picks where it lands.', {
     leadIn: 1, source: { fixture: 'zoo/hero-forces' }, monsters: 'run', ui: { actor: 'rope' },

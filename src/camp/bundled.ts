@@ -78,7 +78,8 @@ function member(name: string, classId: string, level: number, o: Partial<Member>
 
 /** The bundled party: three on the road, two on the bench, one retired. */
 export function bundledState(): CampaignState {
-  const vessa = member('Vessa Thornwick', 'lantern', 3, { perks: perkIds('lantern', { p1: 1, p2: 1 }), perkPoints: 1, items: ['it-cap', 'it-coat', 'it-axe', 'it-salve'] });
+  const vessa = member('Vessa Thornwick', 'lantern', 3, { perks: perkIds('lantern', { p1: 1, p2: 1 }), perkPoints: 1,
+    items: ['it-cap', 'it-coat', 'it-axe', 'it-salve', 'it-boots', 'it-flint'], equipped: ['it-cap', 'it-axe', 'it-salve'] });
   const orrin = member('Orrin Ashgrove', 'grave', 2, { perks: perkIds('grave', { p1: 1 }), items: ['it-mail', 'it-maul', 'it-flint'] });
   const mirelle = member('Mirelle Dunmore', 'tide', 4, { perks: perkIds('tide', { p3: 1, p4: 1, p2: 1 }), checks: 2, items: ['it-helm', 'it-boots', 'it-hook', 'it-salve', 'it-whistle'], equipped: ['it-helm', 'it-boots', 'it-hook'] });
   const tallow = member('Tallow', 'ember', 1, { active: false });
