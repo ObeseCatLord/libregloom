@@ -680,10 +680,21 @@ export class PlayScene {
     if (on === this.holdingArt) return;
     this.holdingArt = on;
     this.stage.dataset.art = on ? 'loading' : 'ready';
-    this.loadingEl ??= Object.assign(document.createElement('div'), { className: 'art-loading', textContent: 'Setting the table…' });
+    if (!this.loadingEl) {
+      this.loadingEl = Object.assign(document.createElement('div'), { className: 'art-loading' });
+      this.loadingEl.append(Object.assign(document.createElement('span'), { textContent: 'Setting the table…' }), Object.assign(document.createElement('small'), { className: 'art-loading-sub' }));
+    }
     this.loadingEl.setAttribute('role', 'status');
-    if (on) this.stage.append(this.loadingEl); else this.loadingEl.remove();
+    this.unwatchTransfer?.(); this.unwatchTransfer = undefined;
+    if (on) {
+      // Art coming from the host over the session link: say how far it has got.
+      const sub = this.loadingEl.querySelector('small')!;
+      const paint = () => { const t = transferStatus.get(); sub.textContent = t.state === 'receiving' && t.bytesTotal ? `Receiving the host's art, ${Math.round(100 * t.bytesDone / t.bytesTotal)}%` : ''; };
+      paint(); this.unwatchTransfer = transferStatus.subscribe(paint);
+      this.stage.append(this.loadingEl);
+    } else this.loadingEl.remove();
   }
+  private unwatchTransfer?: () => void;
   private loadingEl: HTMLElement | null = null;
   /** Test hook: whether the stage is holding for art. */
   waitingForArt() { return this.holdingArt; }

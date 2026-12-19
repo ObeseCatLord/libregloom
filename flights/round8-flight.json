@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "round8-flight",
+  "title": "The round 8 flight",
+  "intro": "Round 8 in flight mode, one lane's entries per section (the merge adds the other lanes'). This section is game files: where the host keeps them, how a friend receives them while the table is already usable, and what happens when the link drops. All the files in these states are invented.",
+  "entries": [
+    {
+      "state": "assets-panel",
+      "question": "The host's Game files panel: two invented packs, one marked shared with guests (the board art) and one that stays in this browser (the game data). Is it clear which is which, and that nothing can be exported? Press Delete once: is asking twice enough, or too fussy? Would you rather choose a folder, or drop files on the panel?"
+    },
+    {
+      "state": "assets-receive",
+      "question": "A friend joins with an empty browser over a slow link. The table is usable at once; the small chip bottom left counts up as the host's art arrives and is kept for next time. Is the chip noticeable without being in the way? Does 'Receiving the host's game files' say enough, or should it say what it is for?"
+    },
+    {
+      "state": "assets-resume",
+      "question": "The same transfer, but the host is gone from 4 s to 15 s. Does the chip say it is waiting rather than failed, and does it carry on without a click once the host is back?"
+    }
+  ]
+}
