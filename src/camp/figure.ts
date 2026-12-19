@@ -101,8 +101,8 @@ function draw(fig: Figure, w: number, h: number, yaw: number, into?: CanvasRende
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   const top = heightOf(fig);
-  // Back off until the widest reach (a weapon, a shield) turns inside the frame.
-  const across = Math.min(top * 3.4, reachOf(fig) / (Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * camera.aspect * 0.94));
+  // Back off (a little) so the widest reach, a weapon or a shield, mostly turns inside the frame.
+  const across = Math.min(top * 2.9, reachOf(fig) / (Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * camera.aspect));
   camera.position.set(0, top * 0.58, Math.max(top * 2.45, across));
   camera.lookAt(0, top * 0.5, 0);
   camera.updateProjectionMatrix();
