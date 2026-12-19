@@ -35,10 +35,12 @@ test.describe('piles', () => {
     await expect(page.locator('.pile.discard')).toBeVisible();
     await expect(page.locator('.pile.lost')).toBeVisible();
     const all = await names(hand(page));
-    // Without "move cards by hand" a drop on a pile does nothing.
+    // Outside GM mode a drop on a pile does nothing.
     await drag(page, hand(page).first(), page.locator('.pile.discard'));
     expect((await viewOf(page))!.heroes[0].counts.discard).toBe(0);
-    await page.getByLabel('move cards by hand').check();
+    // Cards move between piles by hand only in GM mode, where the move is staged until it is committed.
+    await page.locator('#gm-toggle').click();
+    await expect(page.locator('#gm-toggle')).toHaveAttribute('aria-pressed', 'true');
     await drag(page, hand(page).first(), page.locator('.pile.discard'));
     await expect.poll(async () => (await viewOf(page))!.heroes[0].counts.discard).toBe(1);
     await drag(page, hand(page).first(), page.locator('.pile.discard'));
@@ -74,9 +76,13 @@ test.describe('piles', () => {
 
 test.describe('rests ask first', () => {
   async function twoInDiscard(page: Page) {
-    await page.getByLabel('move cards by hand').check();
+    // Two cards into the discard, by hand: GM mode, then one commit, then back to play.
+    await page.locator('#gm-toggle').click();
     await drag(page, hand(page).first(), page.locator('.pile.discard'));
     await drag(page, hand(page).first(), page.locator('.pile.discard'));
+    await page.getByRole('button', { name: 'Commit changes' }).click();
+    await page.locator('#gm-toggle').click();
+    await expect(page.locator('#gm-toggle')).toHaveAttribute('aria-pressed', 'false');
     await expect.poll(async () => (await viewOf(page))!.heroes[0].counts.discard).toBe(2);
   }
   test('a short rest shows the card it lost at random and offers one change for 1 damage; Accept comes first', async ({ page }) => {
@@ -352,7 +358,7 @@ test.describe('surfaces with the board @visual', () => {
     await page.waitForTimeout(1500);
     await drag(page, hand(page).nth(2), page.locator('.pick-zone.primary'));
     await drag(page, hand(page).nth(0), page.locator('.pick-zone.secondary'));
-    await page.getByLabel('move cards by hand').check();
+    await page.locator('#gm-toggle').click();
     await drag(page, hand(page).nth(0), page.locator('.pile.discard'));
     await drag(page, hand(page).nth(0), page.locator('.pile.lost'));
     await page.mouse.move(900, 300);

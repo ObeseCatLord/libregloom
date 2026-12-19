@@ -26,6 +26,12 @@ export interface BenchUi {
   fixturePanel?: 'open';
   /** GM mode on or off at the start (off unless the state says so, even on a rules-zoo fixture). */
   gm?: boolean;
+  /** GM mode edits already staged when the state opens (the host's batch, before Commit). */
+  stage?: Action[];
+  /** The draw picker variant to show first (the flight lets the player switch). */
+  draw?: 'fan' | 'deck' | 'ghost';
+  /** A character whose short-rest confirmation is open. */
+  shortRest?: string;
 }
 
 /** A table built from the private import on the machine that opens it: a new campaign of the edition with these classes seated. */
@@ -101,7 +107,9 @@ export interface NetEvent { at: number; mode: NetMode }
 export type SessionScenario =
   | 'host-invite' | 'guest-joins' | 'wrong-code' | 'expired-invite' | 'host-drops' | 'host-silent' | 'seat-reopened'
   | 'saved-table' | 'old-save' | 'unreplayable-save' | 'missing-import'
-  | 'camp';
+  | 'camp'
+  /** A guest at a table whose host enters GM mode and stages edits (the host's own script is `gm`). */
+  | 'gm-paused';
 
 /** One beat of a camp script, `at` ms after the state opens. `who` 0 is the host, k the k-th scripted peer. */
 export type CampStep = { at: number; who: number } & (
@@ -124,9 +132,13 @@ export interface CampPlan {
   last?: CampResult;
   steps: CampStep[];
 }
+/** One beat of a host's GM-mode script, `at` ms after the state opens: enter GM mode, stage edits, commit or discard them. */
+export type GmBeat = { at: number } & ({ enter: true } | { stage: Action[] } | { commit: string } | { discard: true } | { leave: true });
 export interface BenchSession extends BenchBase {
   kind: 'session';
   scenario: SessionScenario;
+  /** A host that adjusts the table while the visible guest watches (scenario 'gm-paused'). */
+  gm?: GmBeat[];
   /** The table the session plays on (a bundled fixture), with the commands reached before the moment. */
   table?: { source: BenchSource; steps: Step[]; seed?: number; monsters?: MonsterMode };
   net: { mode: NetMode; script?: NetEvent[] };

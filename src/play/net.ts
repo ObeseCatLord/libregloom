@@ -36,6 +36,31 @@ export type Phase = 'camp' | 'table';
 export interface PlayerInfo { seat: number; name: string; host: boolean; connected: boolean; away: boolean; silentMs: number }
 /** The seat number a person watching has: no seat, so nothing at the table answers to them. */
 export const SPECTATOR = -1;
+
+/** A ping on the board: who, and which hex. Never part of a journal. */
+export interface PingNote { from: string; hex: { q: number; r: number } }
+/**
+ * Signals that ride the session beside the table but are not in any journal: the host's pending GM batch and pings on the board.
+ * The page installs the handlers and calls the senders; the session of this page (host or guest) fills in the senders.
+ */
+export const signals: {
+  /** On a guest: the host's pending batch arrived with a snapshot (null when there is none). */
+  pending?(batch: unknown): void;
+  /** A ping from someone else. */
+  ping?(note: PingNote): void;
+  /** On the host: why a seat's command is refused right now, or null. Runs before the rules see it. */
+  gate?(seat: number, action: unknown): string | null;
+  /** On the host: what each seat is told about the pending batch (null: nothing pending). Sends it to every seat at once. */
+  setPending?(compute: ((seat: number) => unknown) | null): void;
+  /** Pings a hex: from the host to everyone, or from a guest through the host. False when there is no session to ping through. */
+  sendPing?(hex: { q: number; r: number }): boolean;
+} = {};
+/** The least time between two pings from one person. */
+export const PING_GAP_MS = 350;
+const pingHex = (raw: unknown) => {
+  const hex = raw as { q?: unknown; r?: unknown } | null;
+  return hex && Number.isInteger(hex.q) && Number.isInteger(hex.r) && Math.abs(hex.q as number) < 200 && Math.abs(hex.r as number) < 200 ? { q: hex.q as number, r: hex.r as number } : null;
+};
 /** Someone with the link and no seat. `asking` is true after they ask for a seat; `want` is the seat they named, if any. */
 export interface SpectatorInfo { id: string; name: string; connected: boolean; asking: boolean; want: number | null }
 /** A seat nobody is connected to: it can take a spectator. `holds` says it still has characters (a player who dropped out). */
@@ -73,9 +98,14 @@ type GuestPacket<A> =
   /** A player's mark ("something is wrong here", src/feedback): kept by the host, never part of a journal. */
   | { type: 'mark'; mark: unknown }
   /** A replay (src/play/replay.ts) asks for the table as it was at two revisions; the host answers with those views for this seat. */
-  | { type: 'replay'; id: string; from: number; to: number };
+  | { type: 'replay'; id: string; from: number; to: number }
+
+  /** A ping on the board (a hex); the host passes it on with the sender's name. */
+  | { type: 'point'; hex: { q: number; r: number } };
 type HostPacket<V, C> =
-  | { type: 'snapshot'; view: V | null; seat: number; ack?: string; error?: string; phase?: Phase; camp?: C; players?: PlayerInfo[]; spectators?: SpectatorInfo[]; openSeats?: OpenSeat[]; autoSeat?: boolean }
+  | { type: 'snapshot'; view: V | null; seat: number; ack?: string; error?: string; phase?: Phase; camp?: C; players?: PlayerInfo[]; spectators?: SpectatorInfo[]; openSeats?: OpenSeat[]; autoSeat?: boolean; /** The host's pending GM batch for this seat (see src/play/gm-stage.ts). */ pending?: unknown }
+  /** Someone pinged a hex. */
+  | { type: 'pointed'; from: string; hex: { q: number; r: number } }
   /** The host gave this spectator a seat (the invite is the link that returns to it), or took it back. */
   | { type: 'seated'; seat: number; invite?: string }
   | { type: 'chat'; lines: ChatLine[]; replace?: boolean }
@@ -171,6 +201,11 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
   const chat: ChatLine[] = options.chatStore?.load() ?? [];
   let chatN = chat.reduce((n, l) => Math.max(n, l.n), 0);
   let hostName = options.hostName ?? 'Host';
+  /** What each seat is told about the host's pending GM batch (see `signals.setPending`). */
+  let pendingFor: ((seat: number) => unknown) | null = null;
+  /** The names guests gave when they joined (a table with no camp keeps none), and when each person last pinged. */
+  const joinNames = new Map<number, string>();
+  const lastPing = new Map<string, number>();
   let stop = () => {};
   let release = () => {};
   let ready = false;
@@ -201,6 +236,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
     return { phase: phase(), camp: camp ? camp.view(seat) : null, players: players() ?? [], you: seat, ...(error ? { error } : {}),
       spectators: specList(), openSeats: seat === 0 ? openSeats() : [], autoSeat };
   }
+  const pendingOf = (seat: number) => (table && pendingFor ? pendingFor(seat) ?? undefined : undefined);
   const publish = (seat: number, ack?: string, error?: string) => {
     const view = table ? table.game.view(table.history, seat) : null;
     if (seat === 0) {
@@ -208,7 +244,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
       options.onInfo?.(infoFor(0, error));
       options.onSpectators?.({ spectators: specList(), openSeats: openSeats(), autoSeat });
     } else {
-      const packet: HostPacket<V, C> = { type: 'snapshot', view, seat, ack, error, spectators: specList() };
+      const packet: HostPacket<V, C> = { type: 'snapshot', view, seat, ack, error, spectators: specList(), pending: pendingOf(seat) };
       if (camp) { packet.phase = phase(); packet.camp = camp.view(seat); packet.players = players(); }
       guests.get(seat)?.send(packet);
     }
@@ -217,7 +253,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
   const publishSpec = (spec: Spec, ack?: string, error?: string) => {
     if (!spec.link) return;
     const view = table ? table.game.view(table.history, SPECTATOR) : null;
-    const packet: HostPacket<V, C> = { type: 'snapshot', view, seat: SPECTATOR, ack, error, spectators: specList(), openSeats: openSeats(), autoSeat };
+    const packet: HostPacket<V, C> = { type: 'snapshot', view, seat: SPECTATOR, ack, error, spectators: specList(), openSeats: openSeats(), autoSeat, pending: pendingOf(SPECTATOR) };
     if (camp) { packet.phase = phase(); packet.camp = camp.view(SPECTATOR); packet.players = players(); }
     spec.link.send(packet);
   };
@@ -247,7 +283,18 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
     options.onChat?.([line], false);
     for (const link of guests.values()) link.send({ type: 'chat', lines: [line] } satisfies HostPacket<V, C>);
   }
-  const nameOf = (seat: number) => (seat === 0 ? hostName : camp?.names()[seat] ?? `Player ${seat + 1}`);
+  const nameOf = (seat: number) => (seat === 0 ? hostName : camp?.names()[seat] ?? joinNames.get(seat) ?? `Player ${seat + 1}`);
+  /** A ping from `from` (a seat, or a spectator by id): rate-limited, then told to everyone else on the link. */
+  function point(who: string, from: string, raw: unknown, except?: { seat?: number; spec?: string }) {
+    const hex = pingHex(raw);
+    const now = Date.now();
+    if (!hex || now - (lastPing.get(who) ?? 0) < PING_GAP_MS) return;
+    lastPing.set(who, now);
+    const packet: HostPacket<V, C> = { type: 'pointed', from, hex };
+    for (const [seat, link] of guests) if (seat !== except?.seat) link.send(packet);
+    for (const spec of spectators.values()) if (spec.id !== except?.spec) spec.link?.send(packet);
+    if (except?.seat !== 0) signals.ping?.({ from, hex });
+  }
 
   let lastError = '';
   function accept(command: Command<A>): boolean {
@@ -255,6 +302,8 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
     if (table.journal.commands.some(e => e.seat === command.seat && e.id === command.id)) { publish(command.seat, command.id); return true; }
     try {
       if (typeof command.id !== 'string' || !Number.isSafeInteger(command.revision)) throw Error('Invalid command.');
+      const refused = signals.gate?.(command.seat, command.action);
+      if (refused) throw Error(refused);
       const next = table.game.apply(table.history, command);
       const updated = { ...table.journal, commands: [...table.journal.commands, command] };
       localStorage.setItem(key, JSON.stringify(updated));
@@ -376,6 +425,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
           if (owner !== undefined && owner !== input.instance) { retired.add(owner); if (previous) supersede(previous); }
           else previous?.close();
           const name = cleanName(input.name);
+          if (name) joinNames.set(seat, name);
           if (camp && name && camp.names()[seat] !== name) camp.joined(seat, name);
           if (camp && !announced.has(seat)) { announced.add(seat); say(`${nameOf(seat)} joined.`); }
           publish(seat);
@@ -398,6 +448,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
           }
           if (input?.type === 'ask-seat') asked(spec, Number.isInteger(input.seat) ? input.seat! : null);
           if (input?.type === 'replay') answerReplay(link, SPECTATOR, input);
+          if (input?.type === 'point') point(`w${spec.id}`, spec.name, input.hex, { spec: spec.id });
           if (input?.type === 'chat') {
             const text = typeof input.text === 'string' ? input.text.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
             if (text) say(text, SPECTATOR, `${spec.name} (watching)`);
@@ -406,6 +457,7 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
           if (input?.type === 'join') publish(seat);
           if (input?.type === 'leave-seat') { api.unseat(seat); return; }
           if (input?.type === 'replay') answerReplay(link, seat, input);
+          if (input?.type === 'point') point(`s${seat}`, nameOf(seat), input.hex, { seat });
           if (input?.type === 'command') {
             if (input.scope === 'camp') void acceptCamp(seat, input.id, input.action);
             else accept({ id: input.id, revision: input.revision, action: input.action, seat });
@@ -525,6 +577,9 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
       publishAll();
     },
   };
+  // Signals for this page: the pending batch the seats are told about, and the host's own pings.
+  signals.setPending = compute => { pendingFor = compute; if (ready) publishAll(); };
+  signals.sendPing = hex => { if (!ready) return false; point('s0', hostName, hex, { seat: 0 }); return true; };
   return api;
 }
 
@@ -561,6 +616,8 @@ export interface JoinOptions<V, C> {
   onSeats?: (info: { seat: number; openSeats: OpenSeat[]; spectators: SpectatorInfo[] }) => void;
   /** The host kept a mark this seat sent. */
   onMarkAck?: (id: string) => void;
+  /** A session that only stands in for a person (the bench's peers) does not take over the page's signals. */
+  quiet?: boolean;
 }
 
 export function joinSession<A, V extends { revision: number }, C = never>(invite: string, options: JoinOptions<V, C>) {
@@ -622,6 +679,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
         }
         if (next?.type === 'replay') { const done = replays.get(next.id); if (done) { replays.delete(next.id); done(next.before && next.after ? { before: next.before, after: next.after } : null); } return; }
         if (next?.type === 'mark-ack') { if (typeof next.id === 'string') options.onMarkAck?.(next.id); return; }
+        if (next?.type === 'pointed') { const hex = pingHex(next.hex); if (hex && !options.quiet) signals.ping?.({ from: cleanName(next.from) || 'Someone', hex }); return; }
         if (next?.type === 'superseded') {
           active = undefined; view = null; linked = false; pending = undefined; campPending.clear();
           clearInterval(joinRetry); clearTimeout(silence); stop();
@@ -649,6 +707,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
           options.onInfo?.({ phase, camp: next.camp ?? null, players: next.players ?? [], you: seat, ...(next.error ? { error: next.error } : {}),
             spectators: next.spectators ?? [], openSeats: next.openSeats ?? [], autoSeat: Boolean(next.autoSeat) });
         }
+        if (!options.quiet) signals.pending?.(phase === 'table' ? next.pending ?? null : null);
         if (phase === 'table') render(view, next.error);
         else render(null, '');
       },
@@ -668,6 +727,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
     ? transport.remote({ room, password, hostId, onError: message => { if (lostAt === null && !everSeen) render(view, message); } }, connect)
     : transport.local(room, false, connect);
   let stop = open();
+  if (!options.quiet) signals.sendPing = hex => { if (!linked || !active) return false; active.send({ type: 'point', hex } satisfies GuestPacket<A>); return true; };
   const retry = (reopen: boolean) => {
     tries = { count: tries.count + 1, at: Date.now() };
     if (reopen) { stop(); stop = open(); }

@@ -90,6 +90,8 @@ export type FixtureFigure = {
   move?: number; attack?: number; range?: number;
 };
 export type Fixture = {
+  /** Further ability cards for a monster group (by group name), as initiatives: the group draws one of these or its first card. */
+  spareAbilities?: Record<string, number[]>;
   schema: 1;
   id: string;
   title: string;

@@ -12,7 +12,7 @@ import { drawBoard, frameBoard, ring, standFigure, tileGeometry, type Pickable }
 import { ArtBoard, ART_LIFT, type ArtFigure } from '../art/skin/board';
 import { artFor, library, type ArtKey } from '../art/skin/library';
 import type { FigureView, PlayView } from './rules';
-import type { Ghost, PlanMarks } from './plan-marks';
+import type { Ghost, PathLine, PlanMarks } from './plan-marks';
 import { Plate, Plates } from './plates';
 import { propLook } from '../art/prop-look';
 
@@ -43,6 +43,7 @@ export type Marks = {
   /** The figure whose stats are inspected (thin outline). */ target?: string;
   reach?: Hex[]; plan?: PlanMarks;
   /** GM batch: translucent copies where figures stood at the checkpoint. */ batch?: { figure: string; hex: Hex }[];
+  /** GM batch: a line from where each moved figure stood to where it would stand. */ batchLines?: PathLine[];
   /** A rollback: figures jump to where they were, no tween. */ snap?: boolean;
 };
 /** Milliseconds a figure takes per hex when it walks. */
@@ -320,6 +321,7 @@ export class PlayScene {
     }
     const line = marks.plan?.line;
     if (line && line.path.length > 1) this.planMarks.add(this.ribbon(line.path, line.color ?? '#f0cf6e', line.arrow ? .2 : .13, Boolean(line.arrow)));
+    for (const l of marks.batchLines ?? []) if (l.path.length > 1) this.planMarks.add(this.ribbon(l.path, l.color ?? '#9fd0ff', .1, Boolean(l.arrow)));
     await Promise.all(loads);
   }
 
@@ -343,7 +345,6 @@ export class PlayScene {
   hexWorld(hex: Hex) { return hexToWorld(hex); }
   /** Whether any figure is walking or anything is rising in (for tests). */
   moving() { return this.walks.size > 0 || this.anims.size > 0; }
-
 
   /**
    * Plays out the figures that left the table in this revision. A forced move walks to where the figure fell (the push tween), a

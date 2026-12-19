@@ -141,6 +141,9 @@ test.describe('the selected figure', () => {
     await expect(panel.locator('.fp-chosen')).toBeVisible();
     await expect(panel.locator('.fp-conds')).toBeVisible();
     await expect(panel.locator('.fp-mods')).toBeVisible();
+    // Hit points are changed by hand only in GM mode.
+    await expect(panel.getByRole('button', { name: `Damage ${scribe.label} 1` })).toHaveCount(0);
+    await page.locator('#gm-toggle').click();
     await expect(panel.getByRole('button', { name: `Damage ${scribe.label} 1` })).toBeVisible();
   });
 });
@@ -174,11 +177,13 @@ test.describe('modifier decks and the attack by hand', () => {
     await expect(panel.locator('.attack-sec')).toBeVisible();
     await expect(panel.getByLabel('Attacker')).toHaveValue('rope');
     await expect(panel.getByLabel('Target')).toHaveValue(hound.id);
-    await panel.getByLabel('Modifier card').selectOption('+2');
+    await panel.locator('[data-draw="modifier0"] .draw-card[data-id="+2"]').click();
     await panel.getByLabel('Attack value').fill('3');
     await shot(page, '4-attack-by-hand');
     await panel.getByRole('button', { name: `Attack ${hound.label}` }).click();
+    // In GM mode the attack is staged: its draw is shown at once, and played out for everyone on commit.
     await expect.poll(async () => (await viewOf(page))!.lastDraw?.cards[0]).toBe('+2');
+    await page.getByRole('button', { name: 'Commit changes' }).click();
     v = (await viewOf(page))!;
     expect(v.lastDraw!.result).toBe(5);
     const popup = page.locator('.draw-pop');
@@ -194,10 +199,11 @@ test.describe('modifier decks and the attack by hand', () => {
     await page.mouse.move(700, 450);
     // With advantage: two draws, the kept one lit.
     await panel.getByLabel('Advantage').selectOption('advantage');
-    await panel.getByLabel('Modifier card', { exact: true }).selectOption('-1');
-    await panel.getByLabel('Second modifier card').selectOption('+1');
+    await panel.locator('[data-draw="modifier0"] .draw-card[data-id="-1"]').click();
+    await panel.locator('[data-draw="modifier1"] .draw-card[data-id="+1"]').click();
     await panel.getByRole('button', { name: `Attack ${hound.label}` }).click();
     await expect.poll(async () => (await viewOf(page))!.lastDraw?.cards.join('|')).toBe('-1|+1');
+    await page.getByRole('button', { name: 'Commit changes' }).click();
     const versus = page.locator('.draw-pop.versus');
     await expect(versus).toHaveCount(1);
     await expect(versus.locator('.draw-chain')).toHaveCount(2);
@@ -214,7 +220,7 @@ test.describe('modifier decks and the attack by hand', () => {
     const panel = page.locator('#inspect');
     // With the acting hero facing the hound the attack form is there, but not the card choice.
     await expect(panel.locator('.attack-sec')).toBeVisible();
-    await expect(panel.getByLabel('Modifier card')).toHaveCount(0);
+    await expect(panel.locator('[data-draw]')).toHaveCount(0);
   });
 
   test('a chain of rolling cards and a pair of draws read on the pop', async ({ page }) => {

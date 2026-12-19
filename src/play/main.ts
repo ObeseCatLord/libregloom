@@ -4,7 +4,7 @@
 import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
 import { ago } from './clock';
-import { heartbeat, joinSession, LOST, hostTable, isOnline, playKey, roomOf, seatInvite, spectatorInvite, SPECTATOR, tableCode, type OpenSeat } from './net';
+import { heartbeat, joinSession, LOST, hostTable, isOnline, playKey, roomOf, seatInvite, signals, spectatorInvite, SPECTATOR, tableCode, type OpenSeat } from './net';
 import { readScenarioFile, scenarioFile, scenarioFileName } from './scenario-file';
 import { leaveButton, peoplePanel, watchBanner, type PeopleInfo, type PeopleIO } from '../camp/people';
 import { askName } from '../camp/ui';
@@ -30,7 +30,9 @@ import type { Content } from './content';
 import type { PlayState } from './rules';
 import { $, button, h, nodes, svgBox, type Child } from './dom';
 import { paintDecision, type Decision, type DecisionButton } from './decision';
-import { batchChanges, batchGhosts, undoTarget } from './gm-batch';
+import { undoTarget } from './gm-batch';
+import { drawPicker, setDrawVariant, type DrawOption } from './draw-picker';
+import { attachStage, HAND_EDITS, overlayPending, pauseGate, paused, stageEdit, staged, type PendingBatch } from './gm-stage';
 import { drawKey, drawToPop, isRestoreView, moveHints, type StepPlan } from './animate';
 import { createReplay, type ReplayState, type ReplayStep } from './replay';
 import { roundSteps, undoneBy } from './replay-span';
@@ -40,13 +42,15 @@ import { itemColumn, peekable, pilesEl, selectParts, type HandCtx } from './hand
 import { emptyPick, isComplete, pickedIds, within, type Pick as CardPick } from './hand-pick';
 import { readRows } from '../ui/card-text';
 import { hpTicksBar } from './plates';
-import { deckPips, drawPopEl, installDeckHover, type DeckView } from './mod-deck';
+import { deckPips, drawPopEl, installDeckHover, modCardEl, type DeckView } from './mod-deck';
 import { glossOf } from '../ui/glossary';
 import { iconHtml } from '../ui/icons';
 import { installTooltips } from '../ui/tooltip';
 import '../style.css';
 import './play.css';
 import './layout.css';
+import './gm.css';
+import { installPing, pingAt } from './ping';
 import { feedback } from '../feedback';
 import type { Mark } from '../feedback/store';
 
@@ -135,12 +139,12 @@ const ui = {
   picks: {} as Record<string, CardPick>, focus: undefined as string | undefined,
   actor: undefined as string | undefined, inspect: undefined as string | undefined, prop: undefined as string | undefined,
   zones: {} as Record<string, Zone>, attack: { value: '', pierce: '0', mode: '', conditions: new Set<Condition>(), curse: false }, attackFor: '',
-  /** Cards drag between the hand and the piles outside GM mode (the player ruled a card moves: lose one to negate damage, recover one). */
-  pileEdit: false,
   /** A rest waiting on a confirm: the long or short rest declared here, and the short rests whose lost card was accepted (by character and round). */
   restConfirm: {} as Record<string, 'long' | 'short'>, restAccepted: new Set<string>(),
   /** The discard to lose on a long rest (by character), picked in the pile or the list. */
   restLose: {} as Record<string, number>,
+  /** The GM's short rest: the discard named to be lost (absent: drawn at random on commit), by character. */
+  restDraw: {} as Record<string, number>,
   /** A half waiting on the answer to "consume?" (a table that resolves halves by hand), and the halves the player declined to consume for (hero, round and source). */
   pendingUse: null as { hero: string; card: number; half: 'top' | 'bottom'; elements: string[]; text: string } | null, payAsked: new Set<string>(),
   /** The attack by hand: the pair the panel shows, what its selects changed, and the modifier cards a GM chose to draw. */
@@ -152,8 +156,8 @@ const ui = {
   framed: '',
   /** GM mode: place figures anywhere and edit the table by hand. Off in normal play; on by default on a rules-zoo fixture. */
   gm: false, gmInit: false,
-  /** Leaving GM mode with edits pending opens the summary first (`gmReview`); `gmNote` is the log note for the next commit. */
-  gmReview: false, gmNote: '',
+  /** Leaving GM mode with edits pending opens the summary first (`gmReview`). */
+  gmReview: false,
   /** A monster tie option picked (by button or on the board) and waiting for Confirm, and the tie it belongs to. */
   tiePick: null as string | null, tieKey: '',
   /** Whether the goal panel is open (it starts open). */
@@ -161,15 +165,23 @@ const ui = {
 };
 $<HTMLButtonElement>('#goal-toggle').onclick = () => { ui.goalOpen = !ui.goalOpen; if (view) showGoal(view); };
 const gmToggle = $<HTMLButtonElement>('#gm-toggle');
+// What rides the session beside the journal: the host's pending batch (guests draw it), what a seat may send while the table is paused, pings.
+signals.ping = note => pingAt(note.hex, note.from);
+installPing({ canvas: scene.renderer.domElement, hexUnder: (x, y) => scene.hexUnder(x, y), screenOf: hex => scene.screenOf(hex), send: hex => signals.sendPing?.(hex) ?? false });
+signals.pending = batch => { pendingBatch = batch as PendingBatch | null; };
+signals.gate = (seat, action) => pauseGate(seat, action as { type?: string }, { gm: ui.gm });
+/** Why a guest's own command is not sent: a hand edit is the host's, and a paused table takes no moves. */
+const guestRefusal = (action: Action) => pauseGate(1, action, { gm: tablePaused() });
 /** Turns GM mode on or off (the toolbar button, or the one-click offer on a hand-resolved line). */
 function setGm(on: boolean, redraw = true) {
-  if (on === ui.gm) return;
+  if (on === ui.gm || (on && !isHost)) return;
   // Leaving GM mode with edits pending opens the summary first; the batch is committed or discarded from the bar.
-  if (!on && isHost && gmStage?.actions.length && !ui.gmReview) { ui.gmReview = true; if (redraw) show(view!); return; }
+  if (!on && isHost && staged.active && !ui.gmReview) { ui.gmReview = true; if (redraw) show(view!); return; }
   if (!on) dropStage();
   ui.gm = on;
   ui.gmReview = false;
-  ui.gmNote = '';
+  staged.note = '';
+  if (isHost) publishPending();
   gmToggle.setAttribute('aria-pressed', String(on));
   document.body.classList.toggle('gm-mode', on);
   if (redraw && view) show(view);
@@ -177,88 +189,88 @@ function setGm(on: boolean, redraw = true) {
 
 // ---- GM staging: edits made in GM mode wait here, off the journal, until Commit ---------------------------------------
 /**
- * The host's GM-mode session. Each edit is run against a private copy of the table (nothing is journaled, guests see nothing),
- * so the host sees the result at once, with ghosts of where figures were and the old values beside the new. Commit sends the
- * whole list as ONE `gm-commit` journal entry; Discard throws it away.
+ * The host's GM-mode session (src/play/gm-stage.ts). Each edit is run against a private copy of the table, nothing is journaled,
+ * and every seat is told the pending batch so it draws the same ghosts, paths and changed values live. Commit sends the whole
+ * list as ONE `gm-commit` journal entry; Discard throws it away.
  */
-interface GmStage { actions: Action[]; /** The table after the edits: the live history, then one state per edit. */ history: PlayState[]; base: number }
-let gmStage: GmStage | null = null;
 /** The table as the guests and the journal have it; the page shows `view`, which is this with the staged edits on top. */
 let liveView: PlayView | null = null;
 let snapNext = false;
+/** On a guest: the host's pending batch (null when the host is not adjusting the table). On the host: the digest of what was last sent. */
+let pendingBatch: PendingBatch | null = null;
+let pendingSent = '';
+/** On a guest: the staged table being shown (its checkpoint revision and the ghosts), so a commit can be played out from it. */
+let stagedShown: { base: number; ghosts: { figure: string; hex: Hex }[] } | null = null;
 /** Play-flow actions go straight to the journal even in GM mode (fixtures open in GM mode); only hand edits wait for Commit. */
-const NOT_STAGED = new Set(['rollback', 'propose', 'dismiss', 'gm-commit', 'gm-batch', 'claim', 'claim-all', 'plan', 'short-rest', 'swap-order', 'use', 'unuse', 'monster', 'monster-mode', 'end-turn', 'result', 'note', 'long-rest', 'hero', 'item', 'section', 'modifier-card', 'attack']);
+const NOT_STAGED = new Set(['rollback', 'propose', 'dismiss', 'gm-commit', 'gm-batch', 'claim', 'claim-all', 'plan', 'short-rest', 'swap-order', 'use', 'unuse', 'monster', 'monster-mode', 'end-turn', 'result', 'note', 'long-rest', 'hero', 'item', 'section']);
 
-/** Runs the staged edits on top of the live history again (the table moved on, or an edit was undone). False if one no longer applies. */
-function restage(actions: Action[]): boolean {
-  if (!hosted) return false;
-  const history = [...hosted.history];
-  try {
-    for (const action of actions) history.push(hosted.rules.apply(history, { id: `gm${history.length}`, revision: history.length - 1, seat: 0, action }));
-  } catch (error) { $('#message').textContent = `GM edit refused: ${(error as Error).message}`; return false; }
-  gmStage = actions.length ? { actions, history, base: hosted.history.length - 1 } : null;
-  return true;
+function attachHostStage() {
+  attachStage(hosted ? {
+    table: () => (hosted ? { history: hosted.history, rules: hosted.rules, cardName: id => hosted!.content.cards.get(id)?.name ?? `card ${id}` } : null),
+    changed: () => { if (!liveView) return; $('#message').textContent = ''; view = overlay(liveView); show(view); applyBenchUi(view); publishPending(true); },
+    refused: message => { $('#message').textContent = message; },
+  } : null);
 }
-function stageEdit(action: Action) {
-  if (!hosted) return;
-  const before = gmStage?.actions ?? [];
-  if (!restage([...before, action])) { if (liveView) { view = overlay(liveView); show(view); } return; }
-  $('#message').textContent = '';
-  view = overlay(liveView!);
-  show(view);
-  applyBenchUi(view);
+/** Tells every seat what the host has pending: the table is paused while GM mode is on, and the staged edits are drawn as they come. */
+function publishPending(force = false) {
+  if (!isHost || !signals.setPending) return;
+  const digest = !ui.gm ? 'off' : `on|${staged.edits}|${staged.note}`;
+  if (digest === pendingSent && !force) return;
+  pendingSent = digest;
+  signals.setPending(ui.gm && hosted ? seat => (seat === 0 || !hosted ? null : staged.pendingFor(seat, hosted.rules.view(hosted.history, seat))) : null);
 }
-function dropStage() { gmStage = null; snapNext = true; }
-/** The live view with the staged edits on top: the same table the host will have once the edits are committed. */
+function dropStage() { staged.clear(); snapNext = true; }
+/** The live view with the staged edits on top: the same table the host will have once the edits are committed. Guests get the host's pending batch on top. */
 function overlay(live: PlayView): PlayView {
-  if (!gmStage || !isHost || !hosted) return live;
-  if (hosted.history.length - 1 !== gmStage.base && !restage(gmStage.actions)) { gmStage = null; return live; }
-  const staged = hosted.rules.view(gmStage!.history, 0);
+  if (!isHost) return overlayPending(live, pendingBatch);
+  if (!staged.active || !hosted) return live;
+  const sv = staged.stagedView(0);
+  if (!sv) return live;
   // The log shows the table as it is, and one line for the edits waiting to be committed (never the parts).
-  const log = staged.log.slice(0, gmStage!.base + 1);
-  log.push({ revision: staged.revision, round: staged.round, text: `GM changes waiting to be committed (${gmStage!.actions.length} edit${gmStage!.actions.length === 1 ? '' : 's'})`, active: true, pending: true } as typeof log[number]);
-  return { ...staged, log };
+  const log = sv.log.slice(0, staged.base + 1);
+  log.push({ revision: sv.revision, round: sv.round, text: `GM changes waiting to be committed (${staged.edits} edit${staged.edits === 1 ? '' : 's'})`, active: true, pending: true } as typeof log[number]);
+  return { ...sv, log };
 }
-/** The one-line summary of what the staged edits changed, with old and new values. */
-const stagedChanges = () => gmStage && hosted ? batchChanges(hosted.history[gmStage.base], gmStage.history.at(-1)!, id => hosted!.content.cards.get(id)?.name ?? `card ${id}`) : [];
+/** The one-line summary of what the staged edits changed, with old and new values (the host's own, or the host's as a guest was told). */
+const stagedChanges = () => (isHost ? staged.changes() : pendingBatch?.summary ?? []);
 /** Figures drawn at their old place while edits are pending, and the checkpoint state to compare values with. */
-const stagedGhosts = () => gmStage && hosted ? batchGhosts(hosted.history[gmStage.base], gmStage.history.at(-1)!) : [];
-const wasFigure = (id: string) => gmStage && hosted ? hosted.history[gmStage.base]?.figures.find(f => f.id === id) : undefined;
-/** Wraps the host's own submit: in GM mode every edit is staged, not sent. */
+const stagedGhosts = () => (isHost ? staged.ghosts() : pendingBatch && liveView && pendingBatch.base === liveView.revision ? pendingBatch.ghosts : []);
+const wasFigure = (id: string) => (isHost ? staged.was(id) : pendingBatch && liveView && pendingBatch.base === liveView.revision && pendingBatch.edits ? liveView.figures.find(f => f.id === id) : undefined);
+/** Whether edits are staged and showing (the host's, or the host's as told to a guest). */
+const stagedNow = () => (isHost ? staged.active : Boolean(pendingBatch?.edits && liveView && pendingBatch.base === liveView.revision));
+/** Whether the host has the table paused: on the host it is GM mode, on a guest the pending batch says so. */
+const tablePaused = () => (isHost ? ui.gm : paused(pendingBatch, liveView));
+/** Wraps the host's own submit: in GM mode every edit is staged, not sent; outside it the hand edits are read-only. */
 const gmGate = (send: (action: Action) => void) => (action: Action) => {
   if (action.type === 'rollback') dropStage();
+  if (isHost && !ui.gm && HAND_EDITS.has(action.type) && !bench) { $('#message').textContent = 'Read-only. Open GM mode to edit the table by hand.'; return; }
   feedback().action(action);
-  if (isHost && ui.gm && hosted && !NOT_STAGED.has(action.type)) stageEdit(action); else send(action);
+  if (isHost && ui.gm && hosted && (!NOT_STAGED.has(action.type) || (action.type === 'short-rest' && action.gm))) stageEdit(action); else send(action);
 };
 function commitStage() {
-  const stage = gmStage;
-  if (!stage || !hosted) return;
-  const summary = stagedChanges();
-  const note = ui.gmNote.trim();
-  const moved = stagedGhosts();
+  if (!hosted) return;
+  const moved = staged.ghosts();
+  const taken = staged.take();
+  if (!taken) return;
   // The table goes back to how it was, then the commit plays out: figures glide to their new hexes, new ones appear, removed ones fade.
-  if (liveView && view) for (const hint of moveHints(liveView, view)) scene.hintPath(hint.figure, hint.path);
-  gmStage = null;
-  ui.gmNote = '';
+  for (const g of moved) { const f = view && figureById(view, g.figure); if (f) scene.hintPath(g.figure, [g.hex, f.hex]); }
+  staged.note = '';
   snapNext = true;
   if (liveView) { view = liveView; show(view); }
   snapNext = false;
-  commitSubmit?.({ type: 'gm-commit', actions: stage.actions, summary, ...(note ? { note } : {}) });
+  commitSubmit?.({ type: 'gm-commit', actions: taken.actions, summary: taken.summary, ...(taken.note ? { note: taken.note } : {}) });
+  publishPending();
   if (ui.gmReview) { ui.gmReview = false; setGm(false); }
 }
 function discardStage() {
   dropStage();
-  ui.gmNote = '';
+  staged.note = '';
   if (liveView) { view = liveView; show(view); }
+  publishPending();
   if (ui.gmReview) { ui.gmReview = false; setGm(false); }
 }
 /** Takes back the last staged edit. */
-function undoStaged() {
-  if (!gmStage) return;
-  const rest = gmStage.actions.slice(0, -1);
-  if (!rest.length) { discardStage(); return; }
-  if (restage(rest) && liveView) { view = overlay(liveView); show(view); }
-}
+function undoStaged() { staged.undoLast(); }
 let commitSubmit: ((action: Action) => void) | null = null;
 gmToggle.onclick = () => setGm(!ui.gm);
 
@@ -340,6 +352,7 @@ const campHooks: PageHooks = {
     hostCode = handle.code;
     const table = handle.table;
     hosted = { content: table.content, history: table.history, rules: table.rules };
+    attachHostStage();
     hostSubmit = action => handle.submit(action);
     commitSubmit = action => { handle.submit(action); };
     submit = gmGate(action => { handle.submit(action); });
@@ -349,7 +362,7 @@ const campHooks: PageHooks = {
   },
   guest(link) {
     guestLink = link;
-    submit = action => { if (watching.spectating) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else { feedback().action(action); if (!link.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
+    submit = action => { const why = guestRefusal(action); if (why) $('#message').textContent = why; else if (watching.spectating) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else { feedback().action(action); if (!link.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
   },
   mark: (seat, mark) => feedback().receive(seat, mark),
   markAck: id => feedback().ack(id),
@@ -418,6 +431,9 @@ function applyBenchUi(v: PlayView) {
   if (flags.actor && figureById(v, flags.actor)) benchHooks.actor(flags.actor);
   if (flags.topView !== undefined) benchHooks.topView(flags.topView);
   if (flags.gm !== undefined) benchHooks.gm(flags.gm);
+  if (flags.draw && !new URLSearchParams(location.search).get('draw')) setDrawVariant(flags.draw);
+  if (flags.shortRest) ui.restConfirm[flags.shortRest] = 'short';
+  if (flags.stage) for (const a of flags.stage) stageEdit(a);
   show(v);
   if (bench.lead.length && hostSubmit) playLeadIn([...bench.lead]);
 }
@@ -547,6 +563,7 @@ async function bootHost(code: string) {
     return;
   }
   hosted = { content, history, rules };
+  attachHostStage();
   const table = hostTable(code, { seats: journal.setup.fixture ? history[0].players : journal.setup.members.length, apply: rules.apply, view: rules.view }, history, journal, render,
     identity => { hostIdentity = identity; if (view) show(view); },
     away => {
@@ -582,7 +599,7 @@ function bootGuest(invite: string) {
         onSeats: info => guestSeats(info.seat, info.openSeats, guest) });
       guestLink = guest;
       guestSeats(guest.seat, [], guest);
-      submit = action => { if (guest.spectating()) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else { feedback().action(action); if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
+      submit = action => { const why = guestRefusal(action); if (why) $('#message').textContent = why; else if (guest.spectating()) $('#message').textContent = 'You are watching. Sit in an open seat to play.'; else { feedback().action(action); if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
       $('#message').textContent = 'Connecting to the host…';
     } catch (error) {
       endFlow('That link is not an invitation', `${(error as Error).message} Ask the host for a new link, or start a game of your own.`, inviteExits());
@@ -602,9 +619,16 @@ function render(next: PlayView | null, message?: string, ended?: boolean) {
   connLost = /^(Lost the host|Reconnecting)/.test(connText) ? (connLost ?? guestLink?.lostSince() ?? Date.now()) : null;
   paintBanner();
   if (!next) return;
+  // A guest who was shown the host's staged table plays the commit out: back to the checkpoint, then forward to the new table.
+  const was = liveView, shown = stagedShown;
   liveView = next;
   // A replay keeps the screen: the live table is held until it ends (the host's engine runs on), and a restore ends it.
   if (replay.active()) { if (isRestoreView(next)) replay.stop(); else tickMonsters(); return; }
+  stagedShown = !isHost && pendingBatch?.edits && pendingBatch.base === next.revision ? { base: next.revision, ghosts: pendingBatch.ghosts } : null;
+  if (shown && was && !stagedShown && next.revision > shown.base) {
+    for (const g of shown.ghosts) { const f = figureById(next, g.figure); if (f) scene.hintPath(g.figure, [g.hex, f.hex]); }
+    snapNext = true; view = was; show(view); snapNext = false;
+  }
   view = overlay(next);
   show(view);
   applyBenchUi(view);
@@ -625,7 +649,7 @@ function flowEnded(message: string) {
  */
 function tickMonsters() {
   clearTimeout(monsterTimer);
-  if (!isHost || !hosted || !hostSubmit || leadActive || gmStage?.actions.length) return;
+  if (!isHost || !hosted || !hostSubmit || leadActive || staged.active) return;
   const { content, rules, history } = hosted;
   const state = history.at(-1)!;
   let next: Action | null = null;
@@ -861,12 +885,17 @@ function manualBlock(o: { lines: string[]; card: string[]; subject: string }) {
  * A table opened on a finished attack, or a rollback, shows nothing: only a new attack pops.
  */
 let drawSeen: string | undefined;
+let drawTextSeen: string | undefined;
 /** Names of the figures seen so far: the target of an attack may be gone from the view by the time its draw is shown. */
 const seenNames = new Map<string, string>();
 function popDraw(v: PlayView) {
   const d = drawToPop(v);
   for (const f of v.figures) seenNames.set(f.id, f.label);
-  const key = drawKey(v);
+  const last = v.log.at(-1);
+  // A GM commit holds the draw the host staged: it plays when it is new, though the log's last line is the commit's.
+  const fresh = d && last?.batchFrom !== undefined && last.revision === v.revision && d.text !== drawTextSeen;
+  if (d && !(last as { pending?: boolean } | undefined)?.pending) drawTextSeen = d.text;
+  const key = d && (last?.text.startsWith(d.text) || fresh) ? `${v.revision}|${d.text}` : '';
   if (replay.active()) return;
   const first = drawSeen === undefined;
   if (key === drawSeen) return;
@@ -926,6 +955,7 @@ function show(v: PlayView) {
   showLog(v);
   showFixture(v);
   showPieceBox(v);
+  showPause();
 
   const actor = figureById(v, ui.actor);
   const budget = actor && onTurn(v, actor) ? moveBudget(v, actor) : 0;
@@ -939,7 +969,7 @@ function show(v: PlayView) {
   if (engineRuns && chosen && !chosen.moved && v.monsters.turn?.figure) scene.hintPath(v.monsters.turn.figure, chosen.path);
   const snap = snapNext;
   snapNext = false;
-  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: snap || (!replay.active() && isRestoreView(v)), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v, ui.tiePick), batch: ui.gm ? stagedGhosts() : [] })
+  void scene.show(v, { actor: v.phase === 'turns' ? ui.actor : undefined, target: ui.inspect, active: me(v)?.id, snap: snap || (!replay.active() && isRestoreView(v)), reach: heroMarks ? heroMarks.reach : actor && canControl(v, actor) && !engineRuns ? reach(v, actor, budget) : [], plan: heroMarks ? heroMarks.plan : planMarks(v, ui.tiePick), batch: stagedNow() ? stagedGhosts() : [], batchLines: stagedNow() ? stagedGhosts().flatMap(g => { const f = figureById(v, g.figure); return f ? [{ path: [g.hex, f.hex], arrow: true }] : []; }) : [] })
     .then(() => {
       if (view !== v) return;
       // The figure whose turn it is must not sit behind a panel: pan once when the acting figure changes.
@@ -955,6 +985,21 @@ function show(v: PlayView) {
       if (framing.length && key !== ui.framed) { ui.framed = key; for (const f of framing) scene.keepClear(f.hex, clearRect()); }
       stage.dataset.ready = 'ready';
     });
+}
+
+/** The banner that says the table is paused: for the host (GM mode is on) and for everyone else (the host is adjusting the table). */
+const pauseBanner = h('div', { id: 'pause-banner', role: 'status', hidden: true });
+document.body.append(pauseBanner);
+function showPause() {
+  const guestPaused = !isHost && tablePaused();
+  document.body.classList.toggle('table-paused', guestPaused);
+  const on = isHost ? ui.gm : guestPaused;
+  pauseBanner.hidden = !on;
+  if (!on) return;
+  const n = isHost ? staged.edits : pendingBatch?.edits ?? 0;
+  const waiting = n ? ` · ${n} change${n === 1 ? '' : 's'} ${isHost ? 'staged' : 'waiting'}` : '';
+  pauseBanner.dataset.role = isHost ? 'host' : 'guest';
+  pauseBanner.textContent = isHost ? `GM mode · the table is paused for everyone${waiting}` : `The host is adjusting the table · pieces are locked${waiting}`;
 }
 
 /** The part of the screen the HUD panels leave clear, in viewport pixels: between the hand on the left, the elements on the right, the order above and the decision bar below. */
@@ -975,6 +1020,9 @@ function clearRect() {
 
 function showElements(v: PlayView) {
   const states = ['inert', 'waning', 'strong'];
+  /** The rail is a read-out: the host sets an element by hand only in GM mode. */
+  const edits = isHost && ui.gm;
+  $('#elements').classList.toggle('readonly', !edits);
   $('#elements').replaceChildren(...elementNames.map(e => {
     const level = v.elements[e];
     const state = states[level];
@@ -982,8 +1030,8 @@ function showElements(v: PlayView) {
       type: 'button',
       className: `element ${e} ${state}`,
       data: { tip: e },
-      aria: { label: `${e}: ${state}. Click to ${level ? 'consume' : 'infuse'}.` },
-      onclick: () => submit({ type: 'element', element: e, level: level ? 0 : 2 }),
+      aria: { label: `${e}: ${state}.${edits ? ` Click to ${level ? 'consume' : 'infuse'}.` : ''}`, ...(edits ? {} : { disabled: 'true' }) },
+      onclick: () => { if (edits) submit({ type: 'element', element: e, level: level ? 0 : 2 }); },
     },
       svgBox(iconHtml(e) ?? '', 'el-orb'),
       h('span', { className: 'el-state-label', textContent: state }),
@@ -1155,7 +1203,7 @@ function fill(percent: number) {
 /** While GM edits are pending: the figure's old values beside the new ("HP 5 → 2"), for popups and the inspector. */
 function pendingDiff(f: FigureView) {
   const was = wasFigure(f.id);
-  if (!was) return gmStage && ui.gm ? h('span', { className: 'was-note', textContent: 'new on the table' }) : null;
+  if (!was) return stagedNow() ? h('span', { className: 'was-note', textContent: 'new on the table' }) : null;
   const notes: string[] = [];
   if (was.hp !== f.hp) notes.push(`HP ${was.hp} → ${f.hp}`);
   if (was.maxHp !== f.maxHp) notes.push(`max HP ${was.maxHp} → ${f.maxHp}`);
@@ -1193,10 +1241,10 @@ function showYou(v: PlayView) {
       h('div', { className: 'vital-pill' },
         h('span', { className: 'vital-label', textContent: 'XP' }),
         h('span', { className: 'vital-val xp-text', textContent: String(x.xp) }),
-        h('span', { className: 'xp-btns' },
+        ui.gm && isHost ? h('span', { className: 'xp-btns' },
           button('+', () => submit({ type: 'xp', hero: x.id, delta: 1 }), { className: 'mini', aria: { label: 'Gain 1 XP' } }),
           button('−', () => submit({ type: 'xp', hero: x.id, delta: -1, reason: 'correction' }), { className: 'mini', aria: { label: 'Lose 1 XP' } }),
-        ),
+        ) : null,
       ),
       h('div', { className: 'vital-pill' },
         h('span', { className: 'vital-label', textContent: 'Gold' }),
@@ -1446,8 +1494,14 @@ function selectDecision(v: PlayView): Decision {
         { label: 'Not now', run: () => { delete ui.restConfirm[x.id]; showDecision(v); } }] };
   }
   if (ui.restConfirm[x.id] === 'short' && !x.shortRest) {
+    // The host in GM mode resolves the draw: random at commit, or the card named.
+    const gmRest = isHost && ui.gm;
+    const discards: DrawOption[] = x.discard.map(c => ({ id: String(c.id), label: `${c.name} · ${c.initiative}`, face: () => h('span', { className: 'draw-ability', textContent: c.name, title: `${c.name} · initiative ${c.initiative}` }) }));
+    const picker = gmRest ? drawPicker({ key: `rest:${x.id}`, title: 'Card lost', options: discards, value: ui.restDraw[x.id] === undefined ? '' : String(ui.restDraw[x.id]),
+      randomNote: 'A discard chosen at random when you commit.', onChange: value => { if (value) ui.restDraw[x.id] = Number(value); else delete ui.restDraw[x.id]; showDecision(v); } }, () => showDecision(v)) : null;
     return { prompt: `${x.name}: take a short rest?`, detail: 'A card chosen at random from your discard pile is lost, and the rest of the discard returns to your hand. You then see which card it was, and may suffer 1 damage once to lose a different random card instead. A rest is not undone: only confirm if you mean to rest.',
-      buttons: [{ label: 'Confirm short rest', primary: true, run: () => { delete ui.restConfirm[x.id]; submit({ type: 'short-rest', hero: x.id }); } },
+      ...(picker ? { extras: [picker] } : {}),
+      buttons: [{ label: 'Confirm short rest', primary: true, run: () => { delete ui.restConfirm[x.id]; const lose = gmRest ? ui.restDraw[x.id] : undefined; delete ui.restDraw[x.id]; submit({ type: 'short-rest', hero: x.id, ...(gmRest ? { gm: true } : {}), ...(lose !== undefined ? { lose } : {}) }); } },
         { label: 'Not now', run: () => { delete ui.restConfirm[x.id]; showDecision(v); } }] };
   }
   if (x.shortRest && !ui.restAccepted.has(restKey)) {
@@ -1483,12 +1537,25 @@ function proposalDecision(v: PlayView): Decision | undefined {
 
 /** GM edits are pending: what changed in plain words (old → new), an optional note, then commit them as one ruling or discard them. */
 function gmPendingDecision(v: PlayView): Decision | null {
-  if (!isHost || !gmStage?.actions.length || !hosted) return null;
+  // A guest is shown what the host is arranging: the table is paused, pieces are locked, and the list says what would change.
+  if (!isHost) {
+    if (!stagedNow()) return null;
+    const lines = stagedChanges();
+    return {
+      prompt: `The host is adjusting the table: ${lines.length || 'a few'} change${lines.length === 1 ? '' : 's'} waiting`,
+      detail: 'Nothing is decided yet: the ghosts show where things stood. You can still pick your cards and look around.',
+      notes: [h('ul', { className: 'batch-summary', aria: { label: 'What the host is changing' } }, ...(lines.length ? lines : ['Nothing visible changed.']).map(l => h('li', { textContent: l })),
+        ...(pendingBatch?.note ? [h('li', { className: 'batch-note', textContent: `Note: ${pendingBatch.note}` })] : []))],
+      buttons: [],
+    };
+  }
+  if (!staged.active || !hosted) return null;
   const changes = stagedChanges();
-  const note = h('input', { placeholder: 'Note for the log (optional)', value: ui.gmNote, aria: { label: 'Note for the GM commit' }, oninput: () => { ui.gmNote = note.value; } } as Partial<HTMLInputElement>);
+  let noteTimer: ReturnType<typeof setTimeout> | undefined;
+  const note = h('input', { placeholder: 'Note for the log (optional)', value: staged.note, aria: { label: 'Note for the GM commit' }, oninput: () => { staged.note = note.value; clearTimeout(noteTimer); noteTimer = setTimeout(() => publishPending(), 350); } } as Partial<HTMLInputElement>);
   return {
     prompt: `GM changes: ${changes.length || 'none'}`,
-    detail: 'Nothing is in the log or on the guests\' tables yet. Commit records them as one moment (undo takes them all back at once); you can commit more than once. Discard puts the table back.',
+    detail: 'Nothing is in the log yet, and everyone sees these as ghosts while you decide. Commit plays them out for all as one moment. Discard puts the table back.',
     notes: [h('ul', { className: 'batch-summary', aria: { label: 'What changed' } }, ...(changes.length ? changes : ['Nothing visible changed.']).map(l => h('li', { textContent: l })))],
     extras: [h('span', { className: 'd-reason' }, note)],
     buttons: [
@@ -1711,11 +1778,11 @@ function showProp(v: PlayView) {
       closeBtn,
     ),
     ...propFacts(v, prop).lines.map(l => h('p', { className: 'prop-line', textContent: l })),
-    prop.kind === 'door' && !prop.open ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' }), { className: 'primary' }) : null,
     prop.kind === 'trap' && figureById(v, ui.actor) ? button(`Spring trap on ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'trap', figure: ui.actor!, prop: prop.id }), { className: 'primary' }) : null,
     (prop.kind === 'loot' || prop.kind === 'chest') && figureById(v, ui.actor)?.kind === 'hero' ? button(`Loot with ${figureById(v, ui.actor)!.label}`, () => submit({ type: 'loot', figure: ui.actor!, prop: prop.id, reason: 'looted by hand' }), { className: 'primary' }) : null,
     ui.gm ? h('div', { className: 'gm-tools' }, h('div', { className: 'section-micro-label', textContent: 'GM' }),
       ['obstacle', 'trap', 'hazard', 'difficult'].includes(prop.kind) ? button(`Remove ${prop.kind}`, () => submit({ type: 'gm', edit: { kind: 'terrain', hex: prop.hex, terrain: null } })) : null,
+      prop.kind === 'door' && !prop.open && isHost ? button('Open door', () => submit({ type: 'door', prop: prop.id, reason: 'opened by hand' })) : null,
       prop.kind === 'door' && prop.open ? button('Close door', () => submit({ type: 'gm', edit: { kind: 'door', hex: prop.hex, open: false } })) : null,
       prop.kind === 'loot' ? button('Remove coins', () => submit({ type: 'gm', edit: { kind: 'coins', hex: prop.hex, coins: 0 } })) : null) : null,
   ));
@@ -1736,7 +1803,8 @@ installDeckHover(key => {
 });
 
 /** The cards to draw first, which only the host may name: what a GM picks to see how an attack resolves. */
-const FORCE_CARDS = ['+0', '+1', '-1', '+2', '-2', 'x2', 'null', 'bless', 'curse'];
+const MOD_ORDER = ['null', '-2', '-1', '+0', '+1', '+2', 'x2', 'bless', 'curse'];
+const modOrder = (card: string) => { const at = MOD_ORDER.indexOf(card); return at < 0 ? MOD_ORDER.length : at; };
 
 /**
  * The attack by hand, in the figure's panel: who attacks whom, the numbers, and (for the host in GM mode) which modifier card
@@ -1777,13 +1845,15 @@ function attackSection(v: PlayView, f: FigureView): HTMLElement | null {
     new Option('normal', ''), new Option('advantage', 'advantage'), new Option('disadvantage', 'disadvantage'));
   mode.value = ui.attack.mode;
   const curse = h('input', { type: 'checkbox', checked: ui.attack.curse, aria: { label: 'Add curse' }, onchange: () => { ui.attack.curse = curse.checked; } } as Partial<HTMLInputElement>);
-  const picks = [0, 1].slice(0, ui.attack.mode ? 2 : 1).map(i => {
-    const sel = h('select', { aria: { label: i ? 'Second modifier card' : 'Modifier card' }, onchange: () => { ui.atk.force[i] = sel.value; } } as Partial<HTMLSelectElement>,
-      new Option(i ? 'second draw: from the deck' : 'from the deck (random)', ''), ...FORCE_CARDS.map(c => new Option(c === 'bless' ? 'bless (×2)' : c === 'curse' ? 'curse (null)' : c.replace('-', '−'), c)));
-    sel.value = ui.atk.force[i] ?? '';
-    return sel;
-  });
   const deck = deckOf(v, attacker);
+  /** The cards still to be drawn: the pool as options, each with its face and how many are left. */
+  const left: DrawOption[] = Object.entries(deck?.deck.pool ?? {}).filter(([, n]) => n > 0).sort((x, y) => modOrder(x[0]) - modOrder(y[0]))
+    .map(([card, n]) => ({ id: card, label: card === 'bless' ? 'bless (×2)' : card === 'curse' ? 'curse (null)' : card.replace('-', '−'), count: n, face: () => modCardEl(card) }));
+  const picks = [0, 1].slice(0, ui.attack.mode ? 2 : 1).map(i => {
+    const repaint = () => show(v);
+    return drawPicker({ key: `modifier${i}`, title: i ? 'Second modifier card' : 'Modifier card', options: left, value: ui.atk.force[i] ?? '',
+      randomNote: 'Drawn from the deck when you commit.', onChange: value => { ui.atk.force[i] = value; repaint(); } }, repaint);
+  });
   const fire = (e?: Event) => { e?.preventDefault(); fireAttack(v, attacker!, target); };
   const last = v.lastDraw && v.lastDraw.attacker === attacker.id ? v.lastDraw : null;
   return h('form', { className: 'fp-sec attack-sec attack', onsubmit: fire, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT' && (e.target as HTMLInputElement).type === 'number') fire(e); } } as Partial<HTMLFormElement>,
@@ -1791,7 +1861,7 @@ function attackSection(v: PlayView, f: FigureView): HTMLElement | null {
     h('p', { className: 'help', textContent: 'Pick who attacks whom, set the numbers, and press the button: a modifier card is drawn and the damage applied.' }),
     h('div', { className: 'atk-pair' }, h('label', {}, 'Attacker', attackerSel), h('label', {}, 'Target', targetSel)),
     h('div', { className: 'row' }, h('label', {}, 'Atk', value), h('label', {}, 'Pierce', pierce), mode),
-    isHost && ui.gm ? h('div', { className: 'atk-force' }, h('div', { className: 'section-micro-label', textContent: 'GM: the modifier card drawn' }), h('div', { className: 'row' }, ...picks)) : null,
+    isHost && ui.gm ? h('div', { className: 'atk-force' }, ...picks) : null,
     deck ? h('p', { className: 'help atk-deck', data: { deck: deck.key }, tabIndex: 0, textContent: `Draws from ${deck.title.replace(/^Monster/, "the monsters'")}: ${deck.deck.draw} of ${deck.deck.draw + deck.deck.discard.length} left (hover for the cards)` }) : null,
     h('button', { type: 'submit', className: 'primary atk-go', textContent: `Attack ${target.label}`, title: `${attacker.label} attacks ${target.label}` }),
     h('details', { className: 'attack-extra', open: ui.atkExtra, ontoggle: (e: Event) => { ui.atkExtra = (e.target as HTMLDetailsElement).open; } } as Partial<HTMLDetailsElement>, h('summary', { textContent: `Also inflicts${ui.attack.conditions.size || ui.attack.curse ? ` (${ui.attack.conditions.size + Number(ui.attack.curse)})` : ''}` }),
@@ -1820,6 +1890,17 @@ function showInspect(v: PlayView) {
   const deck = deckOf(v, f);
   const stat = (label: string, val: string) => h('div', { className: 'stat-box' }, h('div', { className: 'stat-box-label', textContent: label }), h('div', { className: 'stat-box-val', textContent: val }));
   const shield = (f.base?.shield ?? 0) + f.shield, retal = (f.base?.retaliate ?? 0) + f.retaliate;
+  /** The shield in GM mode: the points the table gave it this round, one at a time (the base shield of its card stays). */
+  const shieldBox = () => {
+    const box = stat('Shield', String(shield));
+    if (!(isHost && ui.gm) || !f.alive) return box;
+    const set = (n: number) => submit({ type: 'bonus', figure: f.id, shield: Math.max(0, n), retaliate: f.retaliate, reason: 'set by hand' });
+    box.classList.add('has-steps');
+    box.append(h('span', { className: 'stat-steps' },
+      button('−', () => set(f.shield - 1), { className: 'mini', disabled: f.shield <= 0, aria: { label: `Take 1 shield from ${f.label}` } }),
+      button('+', () => set(f.shield + 1), { className: 'mini', aria: { label: `Give ${f.label} 1 shield` } })));
+    return box;
+  };
 
   panel.replaceChildren(...nodes(
     h('header', { className: 'fp-head' },
@@ -1832,23 +1913,26 @@ function showInspect(v: PlayView) {
       h('div', { className: 'fp-hp-row' },
         h('span', { className: 'hp-val-mono', textContent: `${f.hp} / ${f.maxHp}` }),
         pendingDiff(f),
-        h('span', { className: 'hp-control-btns' },
+        isHost && ui.gm ? h('span', { className: 'hp-control-btns' },
           button('−', () => submit({ type: 'hp', figure: f.id, delta: -1 }), { className: 'hp-step-btn', aria: { label: `Damage ${f.label} 1` } }),
-          button('+', () => submit({ type: 'hp', figure: f.id, delta: 1 }), { className: 'hp-step-btn', aria: { label: `Heal ${f.label} 1` } })))),
+          button('+', () => submit({ type: 'hp', figure: f.id, delta: 1 }), { className: 'hp-step-btn', aria: { label: `Heal ${f.label} 1` } })) : null)),
     f.base ? h('div', { className: 'insp-stats-grid fp-stats' }, stat('Move', String(f.base.move)), stat('Attack', String(f.base.attack)),
-      ...(f.base.range ? [stat('Range', String(f.base.range))] : []), stat('Shield', String(shield)), stat('Retal', String(retal)),
-      ...(f.flying ? [stat('Flying', '✓')] : [])) : h('div', { className: 'insp-stats-grid fp-stats' }, stat('Shield', String(shield)), stat('Retal', String(retal)),
+      ...(f.base.range ? [stat('Range', String(f.base.range))] : []), shieldBox(), stat('Retal', String(retal)),
+      ...(f.flying ? [stat('Flying', '✓')] : [])) : h('div', { className: 'insp-stats-grid fp-stats' }, shieldBox(), stat('Retal', String(retal)),
       ...(hero ? [stat('XP', String(hero.xp)), stat('Gold', String(hero.coins))] : [])),
     f.stats && f.kind === 'summon' ? h('p', { className: 'help', textContent: f.stats }) : null,
     deck ? h('section', { className: 'fp-sec fp-mods' },
       h('div', { className: 'fp-sec-head' }, h('span', { className: 'section-micro-label', textContent: 'Attack modifiers' }),
-        h('span', { className: 'fp-sec-btns' },
+        isHost && ui.gm ? h('span', { className: 'fp-sec-btns' },
+          button('− Bless', () => submit({ type: 'modifier-card', figure: f.id, card: 'bless', remove: true }), { className: 'cond-toggle bless', disabled: !deck.deck.bless, aria: { label: `Remove a bless from ${f.label}` } }),
           button('+ Bless', () => submit({ type: 'modifier-card', figure: f.id, card: 'bless' }), { className: 'cond-toggle bless', aria: { label: `Bless ${f.label}` } }),
-          button('+ Curse', () => submit({ type: 'modifier-card', figure: f.id, card: 'curse' }), { className: 'cond-toggle curse', aria: { label: `Curse ${f.label}` } }))),
+          button('− Curse', () => submit({ type: 'modifier-card', figure: f.id, card: 'curse', remove: true }), { className: 'cond-toggle curse', disabled: !deck.deck.curse, aria: { label: `Remove a curse from ${f.label}` } }),
+          button('+ Curse', () => submit({ type: 'modifier-card', figure: f.id, card: 'curse' }), { className: 'cond-toggle curse', aria: { label: `Curse ${f.label}` } })) : null),
       h('div', { className: 'fp-mods-body', data: { deck: deck.key }, tabIndex: 0 }, deckPips(deck.deck, 'compact'))) : null,
     card && !card.lines.every(l => l === '(no card data)') ? h('section', { className: 'fp-sec fp-card' },
       h('div', { className: 'section-micro-label', textContent: `Ability card · initiative ${card.initiative}` }),
-      monsterCardEl(monsterName(v, f.classId), card, 'mini')) : null,
+      monsterCardEl(monsterName(v, f.classId), card, 'mini'),
+      abilityPicker(v, f)) : null,
     hero ? h('section', { className: 'fp-sec fp-chosen' }, h('div', { className: 'section-micro-label', textContent: 'Chosen cards' }),
       hero.plan ? ('rest' in hero.plan ? h('p', { className: 'help', textContent: 'Resting this round.' })
         : h('ul', { className: 'card-lines' }, ...hero.plan.cards.map((c, i) => h('li', {}, `${c.name} · ${c.initiative}${i === (hero.plan as { lead: number }).lead ? ' (leads)' : ''}`))))
@@ -1858,15 +1942,28 @@ function showInspect(v: PlayView) {
       h('div', { className: 'section-micro-label', textContent: 'Conditions and effects' }),
       f.conditions.length ? conditionChips(f) : h('p', { className: 'help', textContent: 'None.' }),
       f.notes?.length ? h('p', { className: 'help', textContent: f.notes.join(' · ') }) : null,
-      h('details', { className: 'fp-set-conds', open: ui.gm },
+      isHost && ui.gm ? h('details', { className: 'fp-set-conds', open: true },
         h('summary', { textContent: 'Set by hand' }),
         h('div', { className: 'conds' }, ...conditionNames.map(c => button(c, () => submit({ type: 'condition', figure: f.id, condition: c, on: !f.conditions.includes(c), reason: 'set by hand' }), {
-          className: `cond-toggle ${c}`, ...(glossOf(c) ? { data: { tip: c } } : { title: c }), aria: { pressed: String(f.conditions.includes(c)), label: `${c} on ${f.label}` } }))))),
+          className: `cond-toggle ${c}`, ...(glossOf(c) ? { data: { tip: c } } : { title: c }), aria: { pressed: String(f.conditions.includes(c)), label: `${c} on ${f.label}` } })))) : null),
     summonButtons(v, f),
     gmFigure(v, f),
     itemList(v, f),
     h('p', { className: 'fp-hint', textContent: 'Esc or a click on the empty board puts this away.' }),
   ));
+}
+
+/** The ability card a monster group drew: in GM mode the host may name another of what is left in its deck (or have it drawn again at random). */
+function abilityPicker(v: PlayView, f: FigureView): HTMLElement | null {
+  if (!(isHost && ui.gm) || v.phase !== 'turns') return null;
+  const cls = v.monsterClasses.find(m => m.classId === f.classId);
+  if (!cls?.pool.length || cls.current === null) return null;
+  const was = liveView?.monsterClasses.find(m => m.classId === f.classId)?.current ?? cls.current;
+  const options: DrawOption[] = cls.pool.map(c => ({ id: String(c.id), label: `${c.initiative}${c.text ? ` · ${c.text}` : ''}`, face: () => h('span', { className: 'draw-ability', textContent: String(c.initiative), title: c.text }) }));
+  const repaint = () => show(v);
+  return drawPicker({ key: `ability:${f.classId}`, title: 'Ability card', options, value: cls.current !== was ? String(cls.current) : '',
+    randomNote: `Drawn this round; ${cls.draw} left in the deck. Name another, or roll one.`,
+    onChange: value => { submit({ type: 'gm', edit: { kind: 'ability', classId: f.classId!, card: value ? Number(value) : null }, reason: 'ability card' }); repaint(); } }, repaint);
 }
 
 /** A character's items: use one (counting use circles), or set it back to ready. */
@@ -1997,11 +2094,10 @@ function heroTabs(v: PlayView, current: SeatHero) {
 function handCtx(v: PlayView, x: SeatHero, extra: Partial<HandCtx> = {}): HandCtx {
   const pick = pickOf(x, x.hand ?? []);
   return {
-    hero: x, pick, moveCards: ui.gm || ui.pileEdit, gm: ui.gm,
+    hero: x, pick, moveCards: ui.gm && isHost, gm: ui.gm && isHost,
     set: (p: CardPick) => { pick.primary = p.primary; pick.secondary = p.secondary; showTray(v); showDecision(v); },
     move: (card, to) => submit({ type: 'zone', hero: x.id, card, to, reason: 'moved by hand' }),
     repaint: () => showTray(v),
-    toggleMove: () => { ui.pileEdit = !ui.pileEdit; showTray(v); },
     ...extra,
   };
 }
@@ -2139,7 +2235,7 @@ function showLog(v: PlayView) {
   const previous = back === null ? undefined : { revision: back };
   const round = roundSteps(v.log, v.round);
   const roundButton = round.length > 1 && !replay.active() ? replayButton('Replay round', 'round', () => startReplay(round), { title: `Watch round ${v.round} again, step by step, on your screen only` }) : null;
-  if (isHost && gmStage?.actions.length) { $('#log-tools').replaceChildren(button('Undo last', undoStaged, { title: 'Take back the last GM edit that is waiting to be committed' })); return; }
+  if (isHost && staged.active) { $('#log-tools').replaceChildren(button('Undo last', undoStaged, { title: 'Take back the last GM edit that is waiting to be committed' })); return; }
   $('#log-tools').replaceChildren(roundButton ?? '', previous ? (isHost
     ? button('Undo last', () => submit({ type: 'rollback', to: previous.revision }), { title: `Restore revision ${previous.revision}` })
     : button('Ask to undo last', () => submit({ type: 'propose', to: previous.revision, text: 'undo the last action' }))) : '');

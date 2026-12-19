@@ -9,6 +9,16 @@ const out = process.env.LIBREGLOOM_CARDS7;
 if (out) mkdirSync(out, { recursive: true });
 const shot = async (page: Page, name: string) => { if (out) await page.screenshot({ path: `${out}/${name}.png` }); };
 const viewOf = (page: Page) => page.evaluate(() => (window as unknown as { playView(): PlayView | null }).playView());
+/** Two cards into the discard by hand: only GM mode does that, and its edits wait for a commit. */
+async function toDiscardByHand(page: Page) {
+  await page.locator('#gm-toggle').click();
+  await drag(page, hand(page).first(), page.locator('.pile.discard'));
+  await drag(page, hand(page).first(), page.locator('.pile.discard'));
+  await page.getByRole('button', { name: 'Commit changes' }).click();
+  await page.locator('#gm-toggle').click();
+  await expect(page.locator('#gm-toggle')).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(async () => (await viewOf(page))!.heroes[0].counts.discard).toBe(2);
+}
 const ready = (page: Page) => expect(page.locator('#stage')).toHaveAttribute('data-ready', 'ready', { timeout: 30_000 });
 const open = async (page: Page, bench: string) => { await page.goto(`/play.html#bench=${bench}`); await ready(page); };
 
@@ -133,10 +143,7 @@ test.describe('Ready can be taken back', () => {
     await expect(names(page.locator('.pick-slots .gcard'))).resolves.toEqual(chosen);
     expect((await viewOf(page))!.heroes[0].plan).toBeNull();
     // A long rest: ready, then cancelled.
-    await page.getByLabel('move cards by hand').check();
-    await drag(page, hand(page).first(), page.locator('.pile.discard'));
-    await drag(page, hand(page).first(), page.locator('.pile.discard'));
-    await expect.poll(async () => (await viewOf(page))!.heroes[0].counts.discard).toBe(2);
+    await toDiscardByHand(page);
     await page.getByRole('button', { name: 'Long rest' }).click();
     await page.getByRole('button', { name: 'Confirm long rest' }).click();
     await expect.poll(async () => (await viewOf(page))!.heroes[0].plan).toEqual({ rest: true });
@@ -151,10 +158,7 @@ test.describe('short rest asks before it draws', () => {
   test('the first click only asks; confirming loses the card; the change for 1 damage is offered once', async ({ page }) => {
     test.slow(); // several drags: slow on a busy machine
     await open(page, 'cards-three-heroes');
-    await page.getByLabel('move cards by hand').check();
-    await drag(page, hand(page).first(), page.locator('.pile.discard'));
-    await drag(page, hand(page).first(), page.locator('.pile.discard'));
-    await expect.poll(async () => (await viewOf(page))!.heroes[0].counts.discard).toBe(2);
+    await toDiscardByHand(page);
     await page.getByRole('button', { name: 'Short rest' }).click();
     await expect(page.locator('#decision')).toContainText('take a short rest');
     let v = (await viewOf(page))!;

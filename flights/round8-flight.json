@@ -2,8 +2,28 @@
   "schema": 1,
   "id": "round8-flight",
   "title": "The round eight flight",
-  "intro": "Moments from round eight, one lane at a time. The replay entries come first: press Replay on a log entry and watch it play again on your screen only, then try the host's reset.",
+  "intro": "Moments from round eight, one lane at a time: the GM mode batch and draw pickers, then replay. Each entry opens at the right moment.",
   "entries": [
+    {
+      "state": "gm-staged-batch",
+      "question": "GM mode is on and three edits wait, uncommitted. Can you tell at a glance what changed (ghost at the old place, arrow, changed values) and that nothing is final yet? Is the pause banner clear without being in the way?"
+    },
+    {
+      "state": "gm-paused",
+      "question": "Watch as the guest. The host pauses the table, stages edits, commits one and discards another. Is it clear the table is paused and by whom, that you can still pick cards, and does the commit read as one event?"
+    },
+    {
+      "state": "gm-draw-modifier",
+      "question": "The modifier draw as the host in GM mode: Random is the default, naming a card is an override. Try the other two layouts (the switch row). Which is quickest to read and least likely to name a card by accident?"
+    },
+    {
+      "state": "gm-draw-ability",
+      "question": "The monster ability card the hounds will play, as the host. Fan, deck or ghost: which makes it clear the default is random-as-drawn, and which makes the override feel deliberate?"
+    },
+    {
+      "state": "gm-draw-rest",
+      "question": "A short rest in GM mode lets the host name the lost card. Is the picker findable and is it obvious that leaving it alone means random?"
+    },
     {
       "state": "replay-attack-draws",
       "question": "Open the log and press Replay on the attack. Does the table show the state before, play the attack with its modifier draw, hold, and come back? Is the banner clear about whose past this is, and that nothing you click reaches the live table?"
