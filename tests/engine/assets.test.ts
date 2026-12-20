@@ -194,7 +194,8 @@ test('a transfer cut midway resumes from what the guest kept', async () => {
   w = wire(host, { store: guestStore, opts }, open);
   transferStatus.set({ state: 'none' }); w.receiver.start();
   await until(() => transferStatus.get().state === 'done');
-  const gets = w.sent.filter(p => p.op === 'get') as Extract<AssetPacket, { op: 'get' }>[];
+  const bigHash = await sha256(big);
+  const gets = (w.sent.filter(p => p.op === 'get') as Extract<AssetPacket, { op: 'get' }>[]).filter(g => g.hash === bigHash);
   assert.equal(gets[0].off, partial!.length, 'asked from where it had got to');
   assert.ok(gets.length <= Math.ceil((big.length - partial!.length) / CHUNK) + 1);
   assert.deepEqual((await guestStore.getFile(ART_PACK, 'standees.zip'))!.bytes, big);

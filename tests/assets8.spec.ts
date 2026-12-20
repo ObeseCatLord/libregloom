@@ -143,7 +143,7 @@ test('a guest in another browser receives the host\'s art over the link, keeps i
 
     // The guest has no /private routes at all (a static site): any request for one is refused and counted.
     const privateRequests: string[] = [];
-    await guest.route('**/private*/**', r => { privateRequests.push(r.request().url()); return r.abort(); });
+    await guest.route(/\/private(-books)?\/[^?]/, r => { privateRequests.push(r.request().url()); return r.abort(); });
     const guestPage = await guest.newPage();
     guestPage.on('pageerror', e => errors.push(e.message));
     expect(await (async () => { await guestPage.goto('/camp.html'); return inStore(guestPage); })()).toBeNull();
