@@ -2,6 +2,7 @@
 // and a guest replays from views the host sends. Uses the bundled rules-zoo boards, so it runs without a private import.
 import { expect, test, type Page } from '@playwright/test';
 import type { Action, PlayView } from '../src/play/rules';
+import { joinRoom, roomLink } from './play-helpers';
 
 const shots = process.env.LIBREGLOOM_PLAY_SCREENSHOTS;
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -14,6 +15,8 @@ const hexOf = async (page: Page, id: string) => (await viewOf(page))!.figures.fi
 async function open(page: Page, name: string) {
   await page.goto(`/play.html?fixture=${name}&host=1`);
   await ready(page);
+  // Fixture tables open in GM mode, which stages every edit; these specs play the journal directly.
+  if ((await page.locator('#gm-toggle').getAttribute('aria-pressed')) === 'true') await page.locator('#gm-toggle').click();
   await page.locator('[data-drawer="history-panel"]').click();
 }
 /** The revisions the page shows while a replay plays, until it ends. */
@@ -105,11 +108,8 @@ test('a guest replays from views the host sends; the host is not interrupted and
   await page.goto('/play.html?fixture=salt-vault');
   await page.getByRole('button', { name: 'Host this table' }).click();
   await ready(page);
-  const link = page.locator('#seats a', { hasText: 'Open seat 2' });
-  await expect(link).toBeAttached({ timeout: 15_000 });
   const guest = await context.newPage();
-  await guest.goto(new URL((await link.getAttribute('href'))!, page.url()).href);
-  await ready(guest);
+  await joinRoom(guest, await roomLink(page), 'Guest');
   await expect.poll(async () => (await viewOf(guest))?.revision).toBe(0);
   const target = (await viewOf(page))!.figures.find(f => f.kind === 'monster')!;
   await edit(page, { kind: 'hp', figure: target.id, hp: target.hp - 1 });

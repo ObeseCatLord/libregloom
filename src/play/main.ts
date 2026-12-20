@@ -181,8 +181,9 @@ signals.gate = (seat, action) => pauseGate(seat, action as { type?: string }, { 
 /** Why a guest's own command is not sent: a hand edit is the host's, and a paused table takes no moves. */
 const guestRefusal = (action: Action) => pauseGate(1, action, { gm: tablePaused() });
 /** Turns GM mode on or off (the toolbar button, or the one-click offer on a hand-resolved line). */
-function setGm(on: boolean, redraw = true) {
+function setGm(on: boolean, redraw = true, auto = false) {
   if (on === ui.gm || (on && !isHost)) return;
+  gmAuto = auto;
   // Leaving GM mode with edits pending opens the summary first; the batch is committed or discarded from the bar.
   if (!on && isHost && staged.active && !ui.gmReview) { ui.gmReview = true; if (redraw) show(view!); return; }
   if (!on) dropStage();
@@ -220,12 +221,15 @@ function attachHostStage() {
   } : null);
 }
 /** Tells every seat what the host has pending: the table is paused while GM mode is on, and the staged edits are drawn as they come. */
+/** A fixture table opens in GM mode for the host's convenience: that alone does not pause the others, only the host's staged edits or a GM mode they opened do. */
+let gmAuto = false;
 function publishPending(force = false) {
   if (!isHost || !signals.setPending) return;
-  const digest = !ui.gm ? 'off' : `on|${staged.edits}|${staged.note}`;
+  const quiet = gmAuto && !staged.edits;
+  const digest = !ui.gm || quiet ? 'off' : `on|${staged.edits}|${staged.note}`;
   if (digest === pendingSent && !force) return;
   pendingSent = digest;
-  signals.setPending(ui.gm && hosted ? seat => (seat === 0 || !hosted ? null : staged.pendingFor(seat, hosted.rules.view(hosted.history, seat))) : null);
+  signals.setPending(ui.gm && !quiet && hosted ? seat => (seat === 0 || !hosted ? null : staged.pendingFor(seat, hosted.rules.view(hosted.history, seat))) : null);
 }
 function dropStage() { staged.clear(); snapNext = true; }
 /** The live view with the staged edits on top: the same table the host will have once the edits are committed. Guests get the host's pending batch on top. */
@@ -929,7 +933,7 @@ function popDraw(v: PlayView) {
 }
 
 function show(v: PlayView) {
-  if (!ui.gmInit) { ui.gmInit = true; setGm(Boolean(v.fixture) && !bench, false); }
+  if (!ui.gmInit) { ui.gmInit = true; setGm(Boolean(v.fixture) && !bench, false, true); }
   if (ui.actor && !figureById(v, ui.actor)) ui.actor = undefined;
   if (ui.inspect && !figureById(v, ui.inspect)) ui.inspect = undefined;
   const turnFig = v.current?.kind === 'hero' ? figureById(v, v.current.id) : undefined;

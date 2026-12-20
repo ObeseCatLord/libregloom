@@ -14,6 +14,9 @@ async function hostVault(page: Page, online = false) {
   if (online) await page.getByLabel('Online (friends on other networks)').check();
   await page.getByRole('button', { name: 'Host this table' }).click();
   await ready(page);
+  // Fixture tables open in GM mode, which stages the host's own plays; these specs play the journal directly.
+  const gmToggle = page.locator('#gm-toggle');
+  if ((await gmToggle.getAttribute('aria-pressed')) === 'true') await gmToggle.click();
   return () => roomLink(page);
 }
 
