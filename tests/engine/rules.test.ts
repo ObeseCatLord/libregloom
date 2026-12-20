@@ -151,14 +151,14 @@ test('an incoming manual attack waits for its target to use or skip an eligible 
 
 test('automated monster attacks pause for defensive items, then resume the monster turn', () => {
   const t = table('shield-and-retaliate');
-  t.state().heroes.find(h => h.id === 'rope')!.items = [{ id: 'test-shield', name: 'Heater Shield', slot: 'one hand', usage: 'Spent', state: 'ready', used: 0, uses: 0,
-    rows: ['When you suffer damage from an attack, gain Shield 1 for the attack.'] }];
+  t.state().heroes.find(h => h.id === 'rope')!.items = [0, 1].map(n => ({ id: `test-shield-${n}`, name: `Heater Shield ${n + 1}`, slot: 'one hand', usage: 'Spent' as const, state: 'ready' as const, used: 0, uses: 0,
+    rows: ['When you suffer damage from an attack, gain Shield 1 for the attack.'] }));
   const classId = t.fig('hound-1').classId;
   onMonsterTurn(t, classId);
   // This fixture's bundled card is blank. Give the automated turn a simple
   // ranged attack so it reaches the defensive-item pause on a real card path.
   t.content.monsterCards.set(9000, { id: 9000, file: 'test', initiative: 40, shuffle: false,
-    data: { Abilities: { attack: { Attack: 2, Range: 4, RangeIsBase: true, Filter: 'Enemy' } } } as never });
+    data: { Abilities: { attack: { Attack: 2, Range: 4, RangeIsBase: true, Target: 2, Text: 'Enemy One All', Push: 1, Filter: 'Enemy' } } } as never });
   const started = structuredClone(t.state());
   started.monsterDecks[classId].current = 9000;
   t.history[t.history.length - 1] = started;
@@ -170,13 +170,20 @@ test('automated monster attacks pause for defensive items, then resume the monst
   assert.equal(t.state().pendingDefence?.target, 'rope');
   assert.equal(nextMonsterAction(t.content, t.rules, t.state()), null, 'the driver waits for the target');
   t.act({ type: 'defend', items: [0] });
+  assert.deepEqual(t.state().pendingDefence?.items.map(x => x.index), [1], 'a later hit still offers the remaining ready item');
+  t.act({ type: 'defend', items: [1] });
   assert.equal(t.state().pendingDefence, undefined);
-  for (let i = 0; i < 8 && t.state().phase === 'turns'; i++) {
+  assert.equal(t.state().monsterTurn?.queue?.filter(x => x.kind === 'force').length, 2, 'both paused hits retain their push effects');
+  for (let i = 0; i < 32 && t.state().phase === 'turns'; i++) {
     const action = nextMonsterAction(t.content, t.rules, t.state());
-    if (!action) break;
-    t.act(action);
+    if (action) t.act(action);
+    else {
+      const pending = t.rules.view(t.history, 0).monsters.turn?.pending;
+      if (!pending) break;
+      t.act({ type: 'monster', step: { kind: 'pick', choice: pending.kind, value: pending.options[0].value } });
+    }
   }
-  assert.equal(t.state().monsterTurn, undefined, 'the deferred attack finishes its monster turn');
+  assert.equal(t.state().monsterTurn, undefined, 'the deferred attack finishes after both retained pushes are chosen');
 });
 
 test('clients cannot forge attack-continuation fields or another character\'s defence', () => {
