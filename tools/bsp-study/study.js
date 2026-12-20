@@ -24,7 +24,7 @@ export function miniature(model, name) {
   const stand = new T.Group(),
     trim = new T.Group();
   const hero =
-    /Bruiser|Wildfury|Hatchet|Tinkerer|Spellweaver|Cragheart|Silent-Knife/.test(
+    /Bruiser|Wildfury|Hatchet|Tinkerer|Spellweaver|Cragheart|Silent-Knife|Mindthief|Demolitionist|Red-Guard|Voidwarden|Rat-Swarm|Rat-King|Rat-Monstrosity|Decoy|Battle-Bot|Kill-Bot/.test(
       name,
     );
   stand.userData.hero = hero;

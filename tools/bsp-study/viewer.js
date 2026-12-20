@@ -2,6 +2,7 @@ import { cutout, loadTurnaround } from "./impostor.js";
 import { dimensions } from "./grove.js";
 import { miniature, passage } from "./study.js";
 import * as T from "three";
+import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { unzipSync } from "fflate";
@@ -565,6 +566,12 @@ function sync() {
       (_, j) => list[Math.floor(((j + 0.5) * list.length) / count)],
     );
   });
+  // Preserve the original spacing for smaller casts, then use unoccupied floor cells.
+  const occupied = new Set(spots);
+  for (const cell of walkable) {
+    if (locationId === "crossing" && cell.room === 0) continue;
+    if (!occupied.has(cell)) spots.push(cell);
+  }
   for (const stand of sprites.children) {
     stand.userData.style(style, maps[variant].floor ?? maps.wad.floor);
     const c = stand.userData.cell;
@@ -864,7 +871,7 @@ upload.onchange = async () => {
   const file = upload.files[0];
   if (!file) return;
   try {
-    if (file.size > 32000000) throw Error("Oversize ZIP");
+    if (file.size > 64 * 1024 * 1024) throw Error("Oversize ZIP");
     let total = 0;
     const files = unzipSync(new Uint8Array(await file.arrayBuffer()), {
       filter(entry) {
@@ -877,7 +884,7 @@ upload.onchange = async () => {
     const loader = new GLTFLoader();
     const roster = Object.entries(files)
       .sort(([a], [b]) => a.localeCompare(b))
-      .slice(0, 16);
+      .slice(0, 32);
     if (!roster.length) throw Error("No models");
     const figures = await Promise.all(
       roster.map(async ([name, buf]) => {
@@ -907,7 +914,7 @@ upload.onchange = async () => {
         if (!id) continue;
         const f = figures.find((f) => f.name.endsWith("/" + id + ".glb"));
         if (!f) continue;
-        const stand = miniature(f.model.clone(), f.name);
+        const stand = miniature(clone(f.model), f.name);
         stand.userData.cell = c;
         stand.rotation.y = c.start ? 1.7 : -1.15;
         markElite(stand, c);
