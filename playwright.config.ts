@@ -1,7 +1,16 @@
 import { availableParallelism } from 'node:os';
 import { defineConfig } from '@playwright/test';
 
-const port = process.env.LIBREGLOOM_TEST_PORT ?? '4187';
+// Each checkout gets its own pair of dev-server ports (functional, and visual at +11), picked from its path, so test runs in two
+// worktrees on one machine never collide. The main checkout keeps 4187. LIBREGLOOM_TEST_PORT overrides.
+const checkoutPort = () => {
+  const dir = process.cwd();
+  if (!dir.includes('/.claude/worktrees/')) return 4187;
+  let h = 0;
+  for (const c of dir) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return 4300 + (h % 200) * 20;
+};
+const port = process.env.LIBREGLOOM_TEST_PORT ?? String(checkoutPort());
 // LIBREGLOOM_TEST_GPU=1 renders WebGL on the GPU (ANGLE over Vulkan) instead of in software; run it through the host's GPU wrapper.
 const gpu = !!process.env.LIBREGLOOM_TEST_GPU;
 // LIBREGLOOM_TEST_GPU=egl uses ANGLE over EGL (Mesa iris) instead of Vulkan.
