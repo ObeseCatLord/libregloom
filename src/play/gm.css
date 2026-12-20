@@ -10,7 +10,7 @@
 #pause-banner[data-role='host'] { border-color: #5aa0d6; color: #bfe1ff; }
 
 /* A guest's decision bar while the host adjusts the table: what happens is the host's to decide, so nothing in it can be pressed. */
-body.table-paused #decision-wrap .d-buttons button { opacity: .45; pointer-events: none; }
+body.table-paused #decision-wrap .d-buttons button:not([data-testid="return-to-camp"]) { opacity: .45; pointer-events: none; }
 body.table-paused #stage { cursor: default; }
 .batch-summary .batch-note { font-style: italic; opacity: .85; }
 
