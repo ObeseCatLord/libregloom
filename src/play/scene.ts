@@ -240,6 +240,10 @@ export class PlayScene {
     // A client that is going to get the scenario's art waits for it: the plain board is not shown for a second and then replaced.
     await this.waitForArt(view);
     const art = this.useArt(view);
+    // A scenario with authored art never shows the stand-in board: without the art there is a plain statement of what is missing.
+    const wanted = artFor(view.art);
+    if (wanted && !art && !this.artPendingFor(wanted)) { this.missingArt(wanted); return; }
+    this.missingArt(null);
     const key = JSON.stringify([view.board.rooms.map(r => r.revealed), view.board.props.map(p => [p.id, p.open]), view.board.starts, art ? `${art.key}:${library.revision}` : '']);
     const loads: Promise<unknown>[] = [];
     // Floor a figure can walk over, and which tiles are new since the last draw.

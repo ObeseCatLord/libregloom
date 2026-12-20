@@ -41,7 +41,7 @@ test('an import folder and the art files are sorted into packs', async () => {
 test('importing stores files, a manifest with hash, size and version, and replaces a pack on re-import', async () => {
   const store = new MemoryStore();
   const [m] = await importPacks(store, (await classify(importFolder('gh2e'))).packs);
-  assert.equal(m.share, 'host');
+  assert.equal(m.share, 'guests');
   assert.equal(m.size, m.files.reduce((s, f) => s + f.size, 0));
   assert.equal(m.version, 'abc123');
   assert.equal(validateManifest(m), null);
@@ -115,7 +115,7 @@ function wire(host: AssetHost, guest: { store: MemoryStore; opts?: ConstructorPa
 }
 const until = async (test: () => boolean, ms = 4000) => { const end = Date.now() + ms; while (!test()) { if (Date.now() > end) throw Error('timed out'); await new Promise(r => setTimeout(r, 5)); } };
 
-test('a guest receives the shared packs by hash, verified, and not the host-only ones', async () => {
+test('a guest receives every shared pack by hash, verified', async () => {
   const art = noise(CHUNK * 5 + 123, 7), small = text('{"room":1}');
   const hostStore = await hostWith({ 'camp.json': small, 'standees.zip': art });
   const host = new AssetHost(hostStore);
@@ -128,18 +128,19 @@ test('a guest receives the shared packs by hash, verified, and not the host-only
   assert.equal(await sha256((await guestStore.getFile(ART_PACK, 'camp.json'))!.bytes), await sha256(small));
   const pack = await guestStore.getPack(ART_PACK);
   assert.equal(pack!.hash, (await hostStore.getPack(ART_PACK))!.hash);
-  assert.equal(await guestStore.getPack('gh2e'), undefined, 'the host-only import never travels');
-  assert.equal(await guestStore.statFile('gh2e', 'cards.json'), undefined);
+  assert.equal((await guestStore.getPack('gh2e'))?.hash, (await hostStore.getPack('gh2e'))!.hash, 'the import travels too');
+  assert.equal((await guestStore.getFile('gh2e', 'cards.json'))!.size, 2);
   assert.equal(transferStatus.get().bytesDone, transferStatus.get().bytesTotal);
   const gets = sent.filter(p => p.op === 'get') as Extract<AssetPacket, { op: 'get' }>[];
   assert.ok(gets.every(g => g.len <= CHUNK), 'chunks are bounded');
   receiver.stop(); host.close();
 });
 
-test('a guest asks for a host-only file by hash and is told it is gone', async () => {
+test('a guest asks for a file the host does not share and is told it is gone', async () => {
   const hostStore = await hostWith({ 'camp.json': text('{}') });
   const host = new AssetHost(hostStore);
-  const secret = (await hostStore.getFile('gh2e', 'cards.json'))!;
+  const secret = { hash: await sha256(text('private to the host')) };
+  await hostStore.putFile('zz', 'x.json', secret.hash, text('private to the host'));
   const replies: AssetPacket[] = [];
   await host.handle({ type: 'asset', op: 'get', id: 1, hash: secret.hash, off: 0, len: 10 }, p => replies.push(p));
   assert.equal(replies[0].op, 'gone');

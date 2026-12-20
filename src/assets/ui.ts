@@ -57,7 +57,8 @@ export function gameFilesPanel(options: GameFilesOptions = {}): HTMLElement {
 
   async function paint() {
     const packs = (await store.packs()).sort((a, b) => (a.id < b.id ? -1 : 1));
-    list.replaceChildren(...(packs.length ? packs.map(row) : [h('li', { class: 'gf-empty' }, 'No game files in this browser yet.')]));
+    list.replaceChildren(...(packs.length ? packs.map(row) : [h('li', { class: 'gf-empty' }, 'No game files in this browser yet. Load your game files: choose the folders your imports wrote (each has a manifest.json) and the art folder (camp.json, crypt.json, standees.zip). You can pick the folder that holds them all at once.')]));
+    folderBtn.textContent = packs.length ? 'Choose a folder…' : 'Load your game files…';
   }
   function row(p: PackManifest) {
     const del = h('button', { type: 'button', class: 'btn tiny', 'data-testid': `gf-delete-${p.id}`, 'aria-label': `Delete ${p.label}` }, 'Delete');
@@ -76,7 +77,7 @@ export function gameFilesPanel(options: GameFilesOptions = {}): HTMLElement {
 
   const root = h('section', { class: 'gf', 'aria-label': 'Game files', 'data-testid': 'game-files' },
     h('h3', {}, 'Game files in this browser'),
-    h('p', { class: 'muted gf-note' }, 'Import the game files you own once. They stay in this browser. Friends who join your table receive the board art over the session link and keep it for next time; nobody can export it.'),
+    h('p', { class: 'muted gf-note' }, 'Import the game files you own once. They stay in this browser. Friends who join your table receive your game data and board art over the session link and keep it for next time; nobody can export it.'),
     list, status,
     h('div', { class: 'gf-actions' }, folderBtn, filesBtn, dev, pickFolder, pickFiles));
   void paint();

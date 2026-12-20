@@ -4,7 +4,7 @@
 
 /**
  * What a pack is.
- * - `import`: the host's own import of one edition (rules and campaign data). Only the host needs it, so it is never offered.
+ * - `import`: the host's own import of one edition (rules and campaign data). Offered to guests like the art.
  * - `art`: the baked art of a scenario set, which every client draws with. Offered to guests.
  * - `figure`: a player's figure for one character (a GLB or a standee image). Offered to guests. Not built out yet; see `validateManifest`.
  */
@@ -49,7 +49,8 @@ export const HASH = /^[0-9a-f]{64}$/;
 const FILE_TYPES: Record<PackKind, RegExp> = { import: /\.json$/, art: /\.(json|zip)$/, figure: /\.(glb|png)$/ };
 
 /** The pack's share mode follows from its kind. */
-export const shareOf = (kind: PackKind): PackManifest['share'] => (kind === 'import' ? 'host' : 'guests');
+/** Every kind is offered to guests (the host's own game data included, so a guest can host later); `host` is kept for a pack that must stay put. */
+export const shareOf = (_kind: PackKind): PackManifest['share'] => 'guests';
 
 /** Checks a manifest (one made here, or one a host sent). Returns a reason, or null when it is sound. */
 export function validateManifest(m: unknown): string | null {

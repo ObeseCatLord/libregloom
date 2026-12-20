@@ -31,7 +31,7 @@ test('the host imports a folder, sees it listed with size and version, keeps it 
   await page.getByTestId('gf-folder').setInputFiles(f.junk);
   await expect(page.getByTestId('gf-status')).toContainText('Nothing there looks like game files');
   await page.getByTestId('gf-folder').setInputFiles(f.imp);
-  await expect(page.locator('[data-pack="zed"]')).toContainText('stays here');
+  await expect(page.locator('[data-pack="zed"]')).toContainText('shared with guests');
   await expect(page.locator('[data-pack="zed"]')).toContainText('2 files'.replace('2', '3'));
   await expect(page.locator('[data-pack="zed"]')).toContainText('v spec-0001');
   await page.getByTestId('gf-folder').setInputFiles(f.art);
@@ -127,6 +127,8 @@ test('a guest in another browser receives the host\'s art over the link, keeps i
     const errors: string[] = []; hostPage.on('pageerror', e => errors.push(e.message));
     // The host imports their art, then pitches an online camp.
     await hostPage.goto('/camp.html?bundled');
+    await hostPage.getByTestId('gf-folder').setInputFiles(f.imp);
+    await expect(hostPage.locator('[data-pack="zed"]')).toBeVisible();
     await hostPage.getByTestId('gf-folder').setInputFiles(f.art);
     await expect(hostPage.locator('[data-pack="gh2e-art"]')).toBeVisible();
     const mine = (await inStore(hostPage))!;
@@ -139,6 +141,9 @@ test('a guest in another browser receives the host\'s art over the link, keeps i
     await expect.poll(invite, { timeout: 30_000 }).not.toBeNull();
     const url = (await invite())!;
 
+    // The guest has no /private routes at all (a static site): any request for one is refused and counted.
+    const privateRequests: string[] = [];
+    await guest.route('**/private*/**', r => { privateRequests.push(r.request().url()); return r.abort(); });
     const guestPage = await guest.newPage();
     guestPage.on('pageerror', e => errors.push(e.message));
     expect(await (async () => { await guestPage.goto('/camp.html'); return inStore(guestPage); })()).toBeNull();
@@ -147,6 +152,9 @@ test('a guest in another browser receives the host\'s art over the link, keeps i
     await guestPage.getByRole('button', { name: 'Join' }).click();
     await expect(guestPage.locator('.camp .player-area.mine')).toContainText('Vessa', { timeout: 45_000 });
     await expect.poll(() => inStore(guestPage), { timeout: 45_000 }).toEqual(mine);
+    // The game data came too, and the guest needed no /private route to be in camp (it renders from the host's view).
+    await expect.poll(() => guestPage.evaluate(async () => (await (await import('/src/assets/store.ts')).assetStore().getPack('zed'))?.files.length ?? 0), { timeout: 45_000 }).toBe(3);
+    expect(privateRequests).toEqual([]);
     // The chip says it is done and goes away; nothing in the page offers the cache as a download.
     await shot(guestPage, 'guest-received');
     await expect(guestPage.locator('a[download], [data-testid="gf-folder"]')).toHaveCount(0);
