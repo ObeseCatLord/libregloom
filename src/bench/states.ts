@@ -15,7 +15,7 @@ const solo: Step = { solo: true };
 const hex = (q: number, r: number): Hex => ({ q, r });
 
 export const TABLE_GROUPS = ['Choosing cards', 'Your turn', 'Monsters', 'Rest and exhaustion', 'Exploring', 'GM mode', 'Endings', 'Replay'] as const;
-export const SESSION_GROUPS = ['Camp', 'Hosting and joining', 'When the network misbehaves', 'Saved tables'] as const;
+export const SESSION_GROUPS = ['Camp', 'Hosting and joining', 'When the network misbehaves', 'Saved tables', 'Game files'] as const;
 
 /** A table on a short network script: the host is gone from 4 s to 15 s, long enough to see the clock and a retry or two. */
 const hostDrops: NetEvent[] = [{ at: 4000, mode: 'down' }, { at: 15000, mode: 'normal' }];
@@ -270,5 +270,17 @@ export const benchStates: BenchState[] = [
     scenario: 'missing-import', net: { mode: 'normal' },
   }),
 ];
+
+benchStates.push(
+  session('assets-panel', 'Game files', 'The host\'s game files', 'The panel in the host\'s browser: what is stored (invented packs), what is shared with guests, delete and import buttons.', {
+    scenario: 'assets-panel', net: { mode: 'normal' },
+  }),
+  session('assets-receive', 'Game files', 'A guest receives the host\'s art', 'Over a slow link the guest\'s empty browser fetches a small invented art pack and keeps it; the chip shows progress while the table is already usable.', {
+    scenario: 'assets-receive', table: midRound, net: { mode: 'slow' },
+  }),
+  session('assets-resume', 'Game files', 'The host drops mid-transfer', 'The same transfer, with the host gone from 4 s to 15 s: the chip waits, then the guest carries on from what it kept.', {
+    scenario: 'assets-receive', table: midRound, net: { mode: 'slow', script: hostDrops },
+  }),
+);
 
 export const benchState = (id: string) => benchStates.find(s => s.id === id);

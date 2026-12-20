@@ -42,6 +42,9 @@ const settle: Record<string, (page: Page) => Promise<void>> = {
   'old-save': async page => expect(page.locator('#round')).toContainText('Round 1'),
   'unreplayable-save': async page => expect(page.locator('#flow-end')).toContainText('does not replay'),
   'missing-import': async page => expect(page.locator('#flow-end')).toContainText('No private import'),
+  'assets-panel': async page => expect(page.getByTestId('gf-list')).toContainText('Gloomhaven Second Edition art'),
+  'assets-receive': async page => expect(page.getByTestId('transfer-chip')).toBeVisible({ timeout: 20_000 }),
+  'assets-resume': async page => expect(page.getByTestId('transfer-chip')).toBeVisible({ timeout: 20_000 }),
 };
 const camp = (text: string | RegExp) => async (page: Page) => expect(page.getByTestId('camp')).toContainText(text, { timeout: 15_000 });
 Object.assign(settle, {
@@ -78,7 +81,7 @@ Object.assign(settle, {
   'camp-reconnect-camp': camp('Fennick'),
   'camp-reconnect-table': async (page: Page) => expect(page.locator('#round')).toContainText('Round 1', { timeout: 20_000 }),
 });
-const noBoard = new Set(['wrong-code', 'expired-invite', 'unreplayable-save', 'missing-import', ...benchStates.filter(s => s.id.startsWith('camp-') && s.id !== 'camp-reconnect-table').map(s => s.id)]);
+const noBoard = new Set(['assets-panel', 'wrong-code', 'expired-invite', 'unreplayable-save', 'missing-import', ...benchStates.filter(s => s.id.startsWith('camp-') && s.id !== 'camp-reconnect-table').map(s => s.id)]);
 
 for (const state of benchStates) {
   test(`bench state ${state.id} opens without errors`, async ({ page }) => {

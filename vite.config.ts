@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, normalize, sep } from 'node:path';
 import { checkoutLabel, commitLabel, labelScript } from './tools/lib/build-label';
@@ -41,7 +41,27 @@ function privateImport(): Plugin {
       createReadStream(path).on('error', next).pipe(res);
     });
   };
-  const both = (server: ViteDevServer | PreviewServer) => { serve(server); books(server); };
+  // What /private/ can serve, as a flat list (path under the cache, size), so the camp's "Pull from this dev server" can copy it
+  // into the browser's store. Only .json and .zip files, and never the source clones or the book images.
+  const list = (server: ViteDevServer | PreviewServer) => {
+    server.middlewares.use('/private-list/', (_req, res) => {
+      const files: { path: string; size: number }[] = [];
+      const walk = (dir: string, prefix: string, depth: number) => {
+        if (depth > 5) return;
+        for (const e of readdirSync(dir, { withFileTypes: true })) {
+          if (e.name.startsWith('.')) continue;
+          if (e.isDirectory()) { if (depth > 0 || !['src', 'tts', 'standees'].includes(e.name)) walk(join(dir, e.name), `${prefix}${e.name}/`, depth + 1); continue; }
+          if (!e.isFile() || !(e.name.endsWith('.json') || e.name.endsWith('.zip'))) continue;
+          files.push({ path: `${prefix}${e.name}`, size: statSync(join(dir, e.name)).size });
+        }
+      };
+      try { if (existsSync(caches)) walk(caches, '', 0); } catch { /* an unreadable cache lists nothing */ }
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(JSON.stringify({ files }));
+    });
+  };
+  const both = (server: ViteDevServer | PreviewServer) => { serve(server); books(server); list(server); };
   return { name: 'libregloom-private-import', configureServer: both, configurePreviewServer: both };
 }
 

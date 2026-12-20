@@ -1,6 +1,7 @@
 // The imported records a played scenario needs, loaded from the private
 // Digital cache (src/import/digital.ts). Only the host loads them; guests
 // receive what they need to see inside their seat views.
+import { assetFetch } from '../assets/fetch';
 import type {
   ImportedCard, ImportedClass, ImportedItem, ImportedMonsterClass, ImportedParty, ImportedScenario,
 } from '../import/digital';
@@ -104,7 +105,7 @@ export async function loadContent(get: Fetch, scenarioId: string): Promise<Conte
 }
 
 export const browserFetch = (base = importBase()): Fetch => async <V>(path: string) => {
-  const response = await fetch(base + path);
+  const response = await assetFetch(base + path);
   if (!response.ok) throw Error(`${path}: ${response.status}`);
   return response.json() as Promise<V>;
 };

@@ -1492,6 +1492,13 @@ body.gm-mode #gm-toggle { background: rgba(255, 138, 61, .22); border-color: #ff
 .bench-bar .tool-btn { background: rgba(10, 14, 20, .94); }
 
 /* The table is held back for its art: a quiet line in the middle of the dark stage, not the plain board for a second. */
-.art-loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 4; font: 500 15px/1 var(--font-display, Cinzel, serif); letter-spacing: .08em; color: var(--ink-secondary, #aab4c3); animation: art-loading-pulse 1.4s ease-in-out infinite; }
+.art-loading { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; pointer-events: none; z-index: 4; font: 500 15px/1 var(--font-display, Cinzel, serif); letter-spacing: .08em; color: var(--ink-secondary, #aab4c3); animation: art-loading-pulse 1.4s ease-in-out infinite; }
 @keyframes art-loading-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .art-loading { animation: none; } }
+
+/* A scenario whose board art is not on this client: a statement, never the stand-in board. */
+.art-missing { position: absolute; inset: 0; background: radial-gradient(900px 560px at 50% 40%, #131a25 0%, #0a0d13 70%); display: grid; place-content: center; justify-items: center; gap: 8px; text-align: center; pointer-events: none; z-index: 4; padding: 0 12%; color: var(--ink-secondary, #aab4c3); }
+.art-missing strong { font: 600 17px/1.2 var(--font-display, Cinzel, serif); letter-spacing: .06em; color: var(--ink-primary, #eef1f6); }
+.art-missing span { max-width: 46ch; font: 13px/1.45 var(--font-body, Roboto, sans-serif); }
+.art-missing small { color: var(--ink-muted, #7d8899); font: 11px var(--font-body, Roboto, sans-serif); }
+.art-loading-sub { font: 12px var(--font-body, Roboto, sans-serif); letter-spacing: 0; color: var(--ink-muted, #7d8899); min-height: 1em; }

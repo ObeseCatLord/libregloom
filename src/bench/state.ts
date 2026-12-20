@@ -107,6 +107,7 @@ export interface NetEvent { at: number; mode: NetMode }
 export type SessionScenario =
   | 'host-invite' | 'guest-joins' | 'wrong-code' | 'expired-invite' | 'host-drops' | 'host-silent' | 'seat-reopened'
   | 'saved-table' | 'old-save' | 'unreplayable-save' | 'missing-import'
+  | 'assets-panel' | 'assets-receive'
   | 'camp'
   /** A guest at a table whose host enters GM mode and stages edits (the host's own script is `gm`). */
   | 'gm-paused';

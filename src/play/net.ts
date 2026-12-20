@@ -18,6 +18,7 @@
 // TODO: move src/multiplayer.ts onto this once the zoo branch has landed.
 import { localLinks, type Connect, type Link } from '../link';
 import { remoteLinks } from '../remote-link';
+import { isAssetPacket, type AssetPacket } from '../assets/transfer';
 
 /** The wire the tables run over. The state bench swaps in a fake one (src/bench/fake-net.ts) behind the same functions. */
 export const transport = { local: localLinks, remote: remoteLinks };
@@ -104,7 +105,8 @@ type GuestPacket<A> =
   /** A replay (src/play/replay.ts) asks for the table as it was at two revisions; the host answers with those views for this player. */
   | { type: 'replay'; id: string; from: number; to: number }
   /** A ping on the board (a hex); the host passes it on with the sender's name. */
-  | { type: 'point'; hex: { q: number; r: number } };
+  | { type: 'point'; hex: { q: number; r: number } }
+  | AssetPacket;
 type HostPacket<V, C> =
   | { type: 'snapshot'; view: V | null; seat: number; ack?: string; error?: string; phase?: Phase; camp?: C; players?: PlayerInfo[]; /** The host's pending GM batch for this player (see src/play/gm-stage.ts). */ pending?: unknown }
   /** Someone pinged a hex. */
@@ -114,7 +116,8 @@ type HostPacket<V, C> =
   | { type: 'chat'; lines: ChatLine[]; replace?: boolean }
   | { type: 'mark-ack'; id: string }
   | { type: 'replay'; id: string; before: V | null; after: V | null }
-  | { type: 'superseded' } | { type: 'refused' } | { type: 'ping' };
+  | { type: 'superseded' } | { type: 'refused' } | { type: 'ping' }
+  | AssetPacket;
 /** The most a mark may weigh on the wire (JSON characters): a screenshot at most, never a journal. */
 export const MAX_MARK_CHARS = 150_000;
 /** `ended` marks a message that ends the flow (a refused invitation, a player taken over): the page shows it as a dialog, not a passing notice. */
@@ -190,6 +193,8 @@ export interface HostOptions<A, S, V, C> {
   onMark?: (seat: number, mark: unknown) => void;
   /** The host removed a player (after the camp was told): the page lets go of what they held at the table. */
   onRemoved?: (seat: number) => void;
+  /** Game files asked for over the link (src/assets/transfer.ts): called with the request and a way to answer it. */
+  onAsset?: (packet: AssetPacket, reply: (packet: AssetPacket) => void) => void;
 }
 
 /** A person the host knows. They stay known (id, name, identity) while they are away. */
@@ -406,6 +411,8 @@ export function hostSession<A, S, V, C = never>(code: string, options: HostOptio
           if (member.away) { member.away = false; options.onPresence?.(awayIds()); if (camp) say(`${nameOf(member.id)} is back.`); publishAll(); }
           if (input?.type === 'pong') return;
         }
+        // Game files: any player who has joined may ask; the answer goes back on the same link.
+        if (isAssetPacket(packet)) { if (member) options.onAsset?.(packet, p => link.send(p)); return; }
         if (input?.type === 'join' && me === undefined) {
           if (typeof input.token !== 'string' || typeof input.instance !== 'string') { link.send({ type: 'refused' } satisfies HostPacket<V, C>); setTimeout(() => link.close(), 2500); return; }
           const who = resolve(input);
@@ -595,6 +602,10 @@ export interface JoinOptions<V, C> {
   onMarkAck?: (id: string) => void;
   /** A session that only stands in for a person (the bench's peers) does not take over the page's signals. */
   quiet?: boolean;
+  /** Game files from the host (src/assets/transfer.ts). */
+  onAsset?: (packet: AssetPacket) => void;
+  /** The link to the host came up (the first snapshot, and again after every reconnection) or went away. */
+  onLink?: (up: boolean) => void;
 }
 
 export function joinSession<A, V extends { revision: number }, C = never>(invite: string, options: JoinOptions<V, C>) {
@@ -645,7 +656,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
         lastHeard = Date.now();
         if (next?.type === 'ping') {
           link.send({ type: 'pong' } satisfies GuestPacket<A>);
-          if (lost) { lost = false; knock(); }
+          if (lost) { lost = false; knock(); options.onLink?.(true); }
           return;
         }
         if (next?.type === 'chat') { if (Array.isArray(next.lines)) options.onChat?.(next.lines, Boolean(next.replace)); return; }
@@ -656,6 +667,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
           return;
         }
         if (next?.type === 'replay') { const done = replays.get(next.id); if (done) { replays.delete(next.id); done(next.before && next.after ? { before: next.before, after: next.after } : null); } return; }
+        if (isAssetPacket(next)) { options.onAsset?.(next); return; }
         if (next?.type === 'mark-ack') { if (typeof next.id === 'string') options.onMarkAck?.(next.id); return; }
         if (next?.type === 'pointed') { const hex = pingHex(next.hex); if (hex && !options.quiet) signals.ping?.({ from: cleanName(next.from) || 'Someone', hex }); return; }
         if (next?.type === 'superseded') {
@@ -678,6 +690,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
         view = next.view ?? null;
         if (pending?.type === 'command' && next.ack === pending.id) pending = undefined;
         if (next.ack) campPending.delete(next.ack);
+        if (reconnect) options.onLink?.(true);
         if (reconnect) { if (pending) link.send(pending); for (const p of campPending.values()) link.send(p); }
         // A snapshot with no phase is a table, as it was before there was a camp.
         const phase: Phase = next.phase ?? 'table';
@@ -690,6 +703,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
         if (active !== link) return;
         clearInterval(joinRetry);
         view = null; linked = false; active = undefined;
+        options.onLink?.(false);
         lostAt ??= lastHeard; noticed = Date.now();
         render(null, everSeen ? LOST : 'Reconnecting…');
         options.onInfo?.(null, everSeen ? LOST : 'Reconnecting…');
@@ -720,6 +734,7 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
     }
     if (!linked || lost || Date.now() - lastHeard <= heartbeat.lostMs) return;
     lost = true; lostAt = lastHeard; noticed = Date.now();
+    options.onLink?.(false);
     render(view, LOST);
     options.onInfo?.(null, LOST);
   }, 1000);
@@ -760,6 +775,8 @@ export function joinSession<A, V extends { revision: number }, C = never>(invite
       if (linked) active?.send({ type: 'name', name: clean } satisfies GuestPacket<A>);
       return true;
     },
+    /** Sends a game-file request to the host; false while there is no link. */
+    sendAsset(packet: AssetPacket) { if (!linked || !active) return false; active.send(packet); return true; },
     /** Sends a mark to the host; false when there is no link now (the page sends it again when there is). */
     mark(mark: { id: string }) { if (!linked || !active) return false; active.send({ type: 'mark', mark } satisfies GuestPacket<A>); return true; },
     linked: () => linked,

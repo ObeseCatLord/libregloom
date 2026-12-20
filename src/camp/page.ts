@@ -7,6 +7,8 @@ import { seedFromImport, type CampaignJournal } from '../campaign/state';
 import { browserFetch, loadContent } from '../play/content';
 import { importBase } from '../edition';
 import type { Mark } from '../feedback/store';
+import { guestAssets, hostAssets } from '../assets/session';
+import { currentLink } from '../assets/files-link';
 import { type PlayerInfo, hostSession, isOnline, joinSession, parseInvite, roomInvite, roomOf, type Render, type SessionInfo } from '../play/net';
 import { createRules, type Action, type Journal, type PlayState, type PlayView } from '../play/rules';
 import { bundledJournal, bundledReopen, bundledRules, bundledTable } from './bundled';
@@ -50,7 +52,8 @@ export const campSaveOf = (code: string): CampSave | null => readSave(localStora
 
 const absolute = (invite: string, edition: string) => {
   const url = new URL(location.href);
-  url.search = `?edition=${edition}`;
+  const files = currentLink();
+  url.search = `?edition=${edition}${files ? `&files=${encodeURIComponent(files)}` : ''}`;
   url.hash = `seat=${invite}&camp=1`;
   return url.href;
 };
@@ -178,6 +181,7 @@ export async function hostCamp(code: string, hooks: PageHooks, opts: { headless?
     onHostIdentity: id => { identity = id; hooks.identity(id); ui.paint(); },
     onMark: (seat, mark) => hooks.mark?.(seat, mark),
     onPresence: away => hooks.presence(away),
+    ...hostAssets(),
   });
   camp.attach(net);
   // A table that opens on the page: the page learns how to send it commands.
@@ -217,6 +221,7 @@ export async function joinCamp(invite: string, hooks: PageHooks) {
   io.people = people;
   const ui = createCamp(io);
   let atTable = false;
+  const assets = guestAssets();
   guest = joinSession<Action, PlayView, CampView>(invite, {
     name,
     render: (v, message, ended) => { hooks.render(v, message, ended); if (v) { atTable = true; ui.phase('table', { result: v.result, title: v.title }); } },
@@ -230,7 +235,9 @@ export async function joinCamp(invite: string, hooks: PageHooks) {
     // The host made this person a player: the address becomes their own link, so a reload (or another device) comes back as the same player.
     onWelcome: (_id, next) => { if (next) { try { localStorage.setItem(nameKey(room, `p${parseInvite(next).identity}`), name); } catch { /* the link is still good */ } location.replace(`${location.pathname}${location.search}#seat=${next}&camp=1`); } },
     onMarkAck: id => hooks.markAck?.(id),
+    ...assets.options,
   });
+  assets.attach(guest);
   hooks.guest(guest);
   hooks.back(() => io.send({ type: 'return' }));
   ui.phase('camp');

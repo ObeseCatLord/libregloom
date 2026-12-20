@@ -4,6 +4,9 @@
 import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
 import { ago } from './clock';
+import { guestAssets, hostAssets } from '../assets/session';
+import { startFilesLink } from '../assets/files-link';
+startFilesLink();
 import { heartbeat, joinSession, LOST, hostTable, isOnline, parseInvite, playKey, roomInvite, roomOf, signals, tableCode, type PlayerInfo } from './net';
 import { readScenarioFile, scenarioFile, scenarioFileName } from './scenario-file';
 import { peoplePanel, type PeopleIO } from '../camp/people';
@@ -425,7 +428,8 @@ async function bootBench(id: string) {
     else if (boot.kind === 'lobby') {
       if (boot.fault === 'import') get = () => Promise.reject(new Error('No import here.'));
       await lobby();
-    } else $('#message').textContent = boot.text;
+    } else if (boot.kind === 'assets') (await import('../bench/assets')).mountAssetsState();
+    else $('#message').textContent = boot.text;
   } catch (error) {
     console.error(error);
     endFlow('That state did not open', (error as Error).message, [{ label: 'Open the bench', run: () => { location.href = './bench.html'; }, primary: true }]);
@@ -546,8 +550,9 @@ async function lobby() {
     picker.value = edition;
     panel.hidden = true;
     stage.dataset.ready = 'missing';
-    endFlow(`No private import of ${editionName(edition)} found`, `The table needs the game files you import yourself. Run "${importCommand(edition)}", then reload. Or pick another game.`, [
-      { label: 'Reload', run: () => location.reload(), primary: true },
+    endFlow(`No private import of ${editionName(edition)} found`, `This browser has no ${editionName(edition)} game files. Import the ones you own under "Game files" on the camp page (on a dev machine: run "${importCommand(edition)}"). To join a friend's table, use their link: you need nothing of your own. Or pick another game.`, [
+      { label: 'Open Game files', run: () => { location.href = './camp.html'; }, primary: true },
+      { label: 'Reload', run: () => location.reload() },
       { label: 'Copy the command', run: () => { void navigator.clipboard?.writeText(importCommand(edition)); } }]);
     document.querySelector('#flow-end .row')?.append(picker);
   }
@@ -588,6 +593,7 @@ async function bootHost(code: string) {
       // A removed player's characters wait for someone to take them.
       onRemoved: id => { for (const x of hosted?.history.at(-1)?.heroes ?? []) if (x.seat === id) table.submit({ type: 'release', hero: x.id }); },
       onMark: (seat, mark) => feedback().receive(seat, mark),
+      ...hostAssets(),
     });
   commitSubmit = action => { table.submit(action); };
   submit = gmGate(action => { table.submit(action); });
@@ -609,11 +615,13 @@ function bootGuest(invite: string) {
         name = await askName({ title: 'Join the table', button: 'Join', note: 'Your friends see this name. Take a character from the Table drawer to play, or just watch.' });
         if (who !== null) localStorage.setItem(key, name);
       }
-      const guest = joinSession<Action, PlayView>(invite, { render, name, onMarkAck: id => feedback().ack(id),
+      const assets = guestAssets();
+      const guest = joinSession<Action, PlayView>(invite, { render, name, onMarkAck: id => feedback().ack(id), ...assets.options,
         // The address becomes this player's own link: a reload, or another device, comes back as the same player.
         onWelcome: (_id, next) => { if (next) { try { localStorage.setItem(`libregloom-name:${parsed.room}:p${parseInvite(next).identity}`, name); } catch { /* the link is still good */ } location.replace(`${location.pathname}${location.search}#seat=${next}`); } },
         onInfo: info => { if (!info) return; playersNow = info.players; youId = info.you; peopleBase = { rename: next => { name = next; guest.rename(next); } }; if (view) showSeats(view); } });
       guestLink = guest;
+      assets.attach(guest);
       submit = action => { const why = guestRefusal(action); if (why) $('#message').textContent = why; else { feedback().action(action); if (!guest.submit(action)) $('#message').textContent = 'Waiting for the host to confirm the last action…'; } };
       $('#message').textContent = 'Connecting to the host…';
     } catch (error) {

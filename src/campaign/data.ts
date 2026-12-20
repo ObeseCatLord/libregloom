@@ -1,4 +1,5 @@
 // Rules data the campaign layer needs, built from the private Digital import.
+import { assetFetch } from '../assets/fetch';
 import type {
   ImportedCampaign, ImportedCard, ImportedClass, ImportedItem, ImportedModifier, ImportedModifierDeck, ImportedParty, ImportedPerk,
 } from '../import/digital';
@@ -62,11 +63,11 @@ export const IMPORT_BASE = importBase();
 /** Fetches the private import the dev server serves. Throws with a readable message when it is missing or too old. */
 export async function fetchImport(base = IMPORT_BASE): Promise<ImportFiles> {
   const get = async <V>(path: string, optional = false): Promise<V | null> => {
-    const response = await fetch(base + path);
+    const response = await assetFetch(base + path);
     if (!response.ok) {
       if (optional) return null;
       const edition = editionOfBase(base);
-      throw Error(`${path} is missing from the ${editionName(edition)} import (${response.status}). Run "${importCommand(edition)}", then reload.`);
+      throw Error(`${path} is missing from the ${editionName(edition)} import (${response.status}). Import the ${editionName(edition)} game files in the camp's "Game files" (on a dev machine: run "${importCommand(edition)}"), then reload.`);
     }
     return response.json() as Promise<V>;
   };
