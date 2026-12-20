@@ -137,7 +137,7 @@ test('a guest in another browser receives the host\'s art over the link, keeps i
     await hostPage.getByRole('button', { name: 'Pitch camp' }).click();
     await expect(hostPage.getByTestId('camp')).toBeVisible();
     await hostPage.waitForFunction(() => Boolean((window as unknown as { campHost?: unknown }).campHost));
-    const invite = () => hostPage.evaluate(() => (window as unknown as { campHost: { invites(): { seat: number; url: string | null }[] } }).campHost.invites()[0].url);
+    const invite = () => hostPage.evaluate(() => { try { return (window as unknown as { campHost: { room(): string | null } }).campHost.room(); } catch { return null; } });
     await expect.poll(invite, { timeout: 30_000 }).not.toBeNull();
     const url = (await invite())!;
 
