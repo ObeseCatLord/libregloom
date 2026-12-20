@@ -23,3 +23,4 @@
 .gf-chip .bar > span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--brass-start), var(--brass-end)); transition: width .2s; }
 .gf-chip .gf-sub { color: var(--ink-muted); font-size: 11px; }
 .gf-chip.err { border-color: var(--el-crimson); }
+.gf-linklabel { display: flex; gap: 8px; align-items: center; flex: 1; min-width: 0; font-size: 12px; color: var(--ink-secondary); } .gf-link { flex: 1; min-width: 0; }

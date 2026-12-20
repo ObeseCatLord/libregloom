@@ -5,6 +5,8 @@ import { hexKey, type Hex } from '../hex';
 import { browserFetch, loadCatalog, loadContent, NEEDS_IMPORTER, type BookPage } from './content';
 import { ago } from './clock';
 import { guestAssets, hostAssets } from '../assets/session';
+import { startFilesLink } from '../assets/files-link';
+startFilesLink();
 import { heartbeat, joinSession, LOST, hostTable, isOnline, playKey, roomOf, seatInvite, spectatorInvite, SPECTATOR, tableCode, type OpenSeat } from './net';
 import { readScenarioFile, scenarioFile, scenarioFileName } from './scenario-file';
 import { leaveButton, peoplePanel, watchBanner, type PeopleInfo, type PeopleIO } from '../camp/people';

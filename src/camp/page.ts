@@ -8,6 +8,7 @@ import { browserFetch, loadContent } from '../play/content';
 import { importBase } from '../edition';
 import type { Mark } from '../feedback/store';
 import { guestAssets, hostAssets } from '../assets/session';
+import { currentLink } from '../assets/files-link';
 import { type OpenSeat, hostSession, isOnline, joinSession, parseInvite, roomOf, seatInvite, spectatorInvite, type Render, type SessionInfo } from '../play/net';
 import { createRules, type Action, type Journal, type PlayState, type PlayView } from '../play/rules';
 import { bundledJournal, bundledReopen, bundledRules, bundledTable } from './bundled';
@@ -53,7 +54,8 @@ export const campSaveOf = (code: string): CampSave | null => readSave(localStora
 
 const absolute = (invite: string, edition: string) => {
   const url = new URL(location.href);
-  url.search = `?edition=${edition}`;
+  const files = currentLink();
+  url.search = `?edition=${edition}${files ? `&files=${encodeURIComponent(files)}` : ''}`;
   url.hash = `seat=${invite}&camp=1`;
   return url.href;
 };

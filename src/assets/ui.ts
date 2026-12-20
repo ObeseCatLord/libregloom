@@ -2,6 +2,7 @@
 // from its /private routes), and a delete for each pack. A friend who joins never sees this: they receive what the host shares.
 import './assets.css';
 import { bytesText } from './format';
+import { cleanLink, currentLink, loadFilesLink, saveLink } from './files-link';
 import { classify, devEntries, entriesOfFiles, importPacks, type Classified, type Entry } from './import';
 import { assetStore, type AssetStore } from './store';
 import type { PackManifest } from './types';
@@ -75,11 +76,20 @@ export function gameFilesPanel(options: GameFilesOptions = {}): HTMLElement {
       del);
   }
 
+  const link = h('input', { type: 'url', class: 'gf-link', placeholder: 'https://… a zip of your game files', value: currentLink() ?? '', 'aria-label': 'Files link', 'data-testid': 'gf-link' });
+  const useLink = h('button', { type: 'button', class: 'btn small', 'data-testid': 'gf-link-load', onclick: () => {
+    const url = cleanLink(link.value);
+    if (!url) { saveLink(''); status.className = 'gf-status err'; status.textContent = link.value ? 'The files link must be an https address.' : 'The files link is cleared.'; return; }
+    saveLink(url); busy(true); status.className = 'gf-status'; status.textContent = 'Fetching the zip…';
+    void loadFilesLink(url, { store, force: true }).then(ids => { status.textContent = `Stored ${ids.join(', ')}.`; options.changed?.(); }).catch(e => { status.className = 'gf-status err'; status.textContent = (e as Error).message; }).finally(() => { busy(false); void paint(); });
+  } }, 'Load from link');
   const root = h('section', { class: 'gf', 'aria-label': 'Game files', 'data-testid': 'game-files' },
     h('h3', {}, 'Game files in this browser'),
     h('p', { class: 'muted gf-note' }, 'Import the game files you own once. They stay in this browser. Friends who join your table receive your game data and board art over the session link and keep it for next time; nobody can export it.'),
     list, status,
-    h('div', { class: 'gf-actions' }, folderBtn, filesBtn, dev, pickFolder, pickFiles));
+    h('div', { class: 'gf-actions' }, folderBtn, filesBtn, dev, pickFolder, pickFiles),
+    h('div', { class: 'gf-actions' }, h('label', { class: 'gf-linklabel' }, 'Files link ', link), useLink),
+    h('p', { class: 'muted gf-note' }, 'A zip of your game files on a static server. It is loaded once, and your invite links carry it so friends can fetch it themselves.'));
   void paint();
   store.onChange(() => { void paint(); });
   void devEntries().then(e => { dev.hidden = e.length === 0; });

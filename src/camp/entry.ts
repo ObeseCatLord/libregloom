@@ -6,11 +6,13 @@ import { EDITIONS, currentEdition, editionName, importCommand } from '../edition
 import { fetchImport } from '../campaign/data';
 import { importBase } from '../edition';
 import { gameFilesPanel } from '../assets/ui';
+import { startFilesLink } from '../assets/files-link';
 import { tableCode } from '../play/net';
 import { newCampaignKind } from './new-campaign';
 import { campKey, newSession, type CampSave } from './state';
 import { h } from './ui';
 
+startFilesLink();
 const main = document.querySelector<HTMLElement>('#camp-main')!;
 const edition = currentEdition();
 const name = h('input', { type: 'text', maxLength: 24, value: localStorage.getItem('libregloom:name') ?? '', placeholder: 'Your name', 'aria-label': 'Your name' });

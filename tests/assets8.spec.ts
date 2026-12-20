@@ -167,3 +167,21 @@ test('a guest in another browser receives the host\'s art over the link, keeps i
     expect(errors).toEqual([]);
   } finally { await Promise.all([host.close(), guest.close()]); }
 });
+
+test('a files link: ?files=<https zip> fetches once, unzips and imports like a picked folder; other schemes are refused', async ({ page }) => {
+  const f = folders();
+  const { zipSync } = await import('fflate');
+  const { readFileSync } = await import('node:fs');
+  const zip = zipSync({ 'zed/manifest.json': readFileSync(join(f.imp, 'manifest.json')), 'zed/cards.json': readFileSync(join(f.imp, 'cards.json')), 'art/camp.json': readFileSync(join(f.art, 'camp.json')), 'art/standees.zip': readFileSync(join(f.art, 'standees.zip')) });
+  let served = 0;
+  await page.route('http://127.0.0.1:4999/files.zip', r => { served++; return r.fulfill({ status: 200, contentType: 'application/zip', body: Buffer.from(zip), headers: { 'access-control-allow-origin': '*' } }); });
+  await page.goto('/camp.html?files=' + encodeURIComponent('http://127.0.0.1:4999/files.zip'));
+  await expect(page.locator('[data-pack="zed"]')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-pack="gh2e-art"]')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('[data-pack]')).toHaveCount(2);
+  await page.waitForTimeout(500);
+  expect(served).toBe(1);
+  const refused = await page.evaluate(async () => { const m = await import('/src/assets/files-link.ts'); return [m.cleanLink('http://example.com/x.zip'), m.cleanLink('javascript:alert(1)'), m.cleanLink('https://example.com/x.zip')]; });
+  expect(refused).toEqual([null, null, 'https://example.com/x.zip']);
+});
