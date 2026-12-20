@@ -16,7 +16,8 @@ startFilesLink();
 const main = document.querySelector<HTMLElement>('#camp-main')!;
 const edition = currentEdition();
 const name = h('input', { type: 'text', maxLength: 24, value: localStorage.getItem('libregloom:name') ?? '', placeholder: 'Your name', 'aria-label': 'Your name' });
-const online = h('input', { type: 'checkbox', id: 'online' });
+// On a deployed site friends are always elsewhere, so a camp is online unless the host says otherwise; a dev server keeps the old default.
+const online = h('input', { type: 'checkbox', id: 'online', ...(/^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? {} : { checked: true }) });
 const bundled = h('input', { type: 'checkbox', id: 'bundled', checked: new URLSearchParams(location.search).has('bundled') });
 const fresh = h('input', { type: 'checkbox', id: 'new-campaign', checked: new URLSearchParams(location.search).has('new') });
 const message = h('p', { class: 'err', role: 'alert' });
