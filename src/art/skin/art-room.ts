@@ -3,6 +3,8 @@
 // parts of each cell are kept apart so the table can show a room at a time, lower the walls in front of the camera,
 // slide a door, and hide a piece (a trap, a chest, a tree) without hiding the floor under it.
 import * as T from 'three';
+import { chestLook } from '../prop-look';
+import { thresholdYaw } from '../scenario-board';
 import type { ArtCell } from './mapping';
 
 export interface RoomData {
@@ -119,18 +121,26 @@ function grove(c: ArtCell, base: T.Object3D, upper: T.Object3D, piece: T.Object3
   return true;
 }
 
-function mist(c: ArtCell, gate: T.Object3D) {
+function mist(c: ArtCell, gate: T.Object3D, disposables: { dispose(): void }[]) {
   const group = new T.Group();
   gate.add(group);
   const mat = new T.ShaderMaterial({
+    uniforms: { time: { value: 0 } },
     transparent: true, depthWrite: false, side: T.DoubleSide,
     vertexShader: 'varying vec2 p; void main(){p=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: `varying vec2 p; void main(){float f=length(p)+.09*sin(7.*p.x+4.*p.y)+.06*cos(11.*p.y-6.*p.x);
+    fragmentShader: `uniform float time; varying vec2 p; void main(){
+      float f=length(p)+.09*sin(7.*p.x+4.*p.y+time)+.06*cos(11.*p.y-6.*p.x-time*.6);
       gl_FragColor=vec4(.79,.88,.95,.48*(1.-smoothstep(.09,.95,f)));}`,
   });
+  const plane = new T.PlaneGeometry(44, 34);
+  disposables.push(mat, plane);
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   for (let i = 0; i < 8; i++) {
-    const m = new T.Mesh(new T.PlaneGeometry(44, 34), mat);
+    const m = new T.Mesh(plane, mat);
     m.position.set(c.x + 11 * Math.sin(i * 2), 13 + i * 2, c.z + 7 * Math.cos(i * 3));
+    m.onBeforeRender = () => {
+      mat.uniforms.time.value = motion.matches ? 0 : performance.now() * .0015;
+    };
     m.rotation.y = i * 2.4; m.rotation.x = -0.55;
     group.add(m);
   }
@@ -180,6 +190,28 @@ export class ArtRoom {
       this.parts.push({ base, upper, piece });
       if (PIECE_KINDS.has(c.kind) || c.kind === 'tree' || c.kind === 'bush') this.pieces.set(i, piece);
       grove(c, base, upper, piece);
+      if (c.kind === 'chest') {
+        const chest = chestLook();
+        chest.scale.setScalar(29);
+        chest.position.set(c.x, .4, c.z);
+        piece.add(chest);
+        chest.traverse(child => { if (child instanceof T.Mesh) this.disposables.push(child.geometry); });
+      }
+      if (forest && Array.isArray(c.landmark) && (c.style === 'wagon' || (!c.style && c.room === 0))) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512; canvas.height = 128;
+        const ctx = canvas.getContext('2d')!;
+        ctx.fillStyle = '#512f1c'; ctx.fillRect(0,0,512,128);
+        ctx.strokeStyle = '#bf9052'; ctx.lineWidth = 6; ctx.strokeRect(6,6,500,116);
+        ctx.fillStyle = '#ffe3a3'; ctx.font = 'bold 49px Georgia'; ctx.textAlign = 'center';
+        ctx.fillText("FORMERLY CHUCK'S",256,81,474);
+        const map = new T.CanvasTexture(canvas); map.colorSpace = T.SRGBColorSpace;
+        const sign = new T.Mesh(new T.BoxGeometry(54,13.5,1.5), new T.MeshBasicMaterial({ map }));
+        sign.name = 'wagon-sign';
+        sign.position.set(c.landmark[0], 30, c.landmark[1] + 16);
+        sign.rotation.set(-.62,0,-.09);
+        base.add(sign); this.disposables.push(map, sign.material, sign.geometry);
+      }
       if (c.kind === 'altar') {
         // An additive halo behind the opaque shard; depth testing keeps its silhouette dark.
         const canvas = document.createElement('canvas');
@@ -225,7 +257,7 @@ export class ArtRoom {
             leaf.position.set(a * 16 * t * sign, 0, -b * 16 * t * sign);
           }
         };
-        if (c.mist) open = mist(c, gate);
+        if (c.mist) open = mist(c, gate, this.disposables);
         base.add(gate);
         this.gates.push({ index: i, group: gate, from: c.room, to: c.to ?? c.room + 1, open });
       }
@@ -236,7 +268,7 @@ export class ArtRoom {
     for (const [id, d] of Object.entries(data.mesh)) {
       const [key, index, section] = id.split(':');
       const cell = cells[Number(index)];
-      if (!cell) continue;
+      if (!cell || (cell.kind === 'chest' && PIECE_PARTS.has(section))) continue;
       const geo = new T.BufferGeometry();
       const buffer = new T.InterleavedBuffer(new Float32Array(bytes(d).buffer), 7);
       for (const [name, n, o] of [['position', 3, 0], ['uv', 2, 3], ['bakeUV', 2, 5]] as const) geo.setAttribute(name, new T.InterleavedBufferAttribute(buffer, n, o));
@@ -254,6 +286,14 @@ export class ArtRoom {
         vertexShader: VERTEX, fragmentShader: FRAGMENT,
       }));
       const mesh = new T.Mesh(geo, mat);
+      // Woodland posts are baked on the X axis. Turn the pair about the
+      // hex centre, leaving the platform and its picking proxy untouched.
+      if (cell.mist && cell.kind === 'door') {
+        const side = cells.filter(c => c.room === cell.room && c.north != null && c.kind !== 'door');
+        mesh.rotation.y = thresholdYaw(cell.x, cell.z, side, 0, 48);
+        mesh.position.set(-cell.x, 0, -cell.z).applyAxisAngle(new T.Vector3(0,1,0), mesh.rotation.y);
+        mesh.position.x += cell.x; mesh.position.z += cell.z;
+      }
       this.mount(mesh, Number(index), section);
     }
     this.disposables.push(...Object.values(materials));

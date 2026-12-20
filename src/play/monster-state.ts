@@ -84,6 +84,8 @@ export interface MonsterTurn {
   moved?: boolean;
   healed?: boolean;
   attacked?: string[];
+  /** An automated attack paused while its hero target decides on a defensive item. */
+  defending?: { target: string; rounds: { value: number; pierce: number; conditions: string[]; curse: boolean; push?: number; pull?: number }[]; next: number; forces: Extra[]; logs: string[]; mode?: 'advantage' | 'disadvantage' | 'normal' };
   /** Set when the card has effects the engine does not run: the lines to resolve by hand. The turn then waits for the players. */
   manual?: string[];
   /** Card effects still to run for the acting figure (before it moves, after a hit, after it is done), and whether the after-effects are queued. */
@@ -109,6 +111,8 @@ export type MonsterStep =
   | { kind: 'extra'; outcome: Outcome }
   | { kind: 'move' }
   | { kind: 'attack'; target: string }
+  /** Finishes a figure after an attack was resumed from a defensive-item prompt. */
+  | { kind: 'finish' }
   | { kind: 'manual'; lines: string[] }
   | { kind: 'resume' };
 

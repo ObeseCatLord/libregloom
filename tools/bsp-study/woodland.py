@@ -241,6 +241,7 @@ def build(rooms):
                             (3, -1),
                             rng.random(),
                         )
+            apron["style"] = style
             apron["landmark"] = [lx, -ly]
             landmark(style, lx, ly)
         light(lx, ly - 34, 79, 164, "255 220 169")

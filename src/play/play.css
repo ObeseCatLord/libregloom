@@ -1342,7 +1342,7 @@ body.play #game-log {
 }
 body.play #game-log li {
   display: grid;
-  grid-template-columns: 24px 1fr;
+  grid-template-columns: 24px auto minmax(0, 1fr);
   gap: 3px 8px;
   padding: 6px 4px;
   border-top: 1px solid var(--border-inner);
@@ -1350,7 +1350,16 @@ body.play #game-log li {
   color: var(--ink-secondary);
 }
 body.play #game-log li.undone { opacity: 0.45; text-decoration: line-through; }
-body.play #game-log button { grid-column: 2; justify-self: start; padding: 2px 6px; font-size: 10px; }
+body.play #game-log button { grid-column: 3; justify-self: start; padding: 2px 6px; font-size: 10px; }
+body.play #game-log .log-icons { grid-column: 2; display: flex; gap: 2px; align-items: flex-start; min-height: 16px; color: var(--brass-end); }
+body.play #game-log .log-icon { display: inline-grid; place-items: center; width: 14px; height: 14px; }
+body.play #game-log .log-icon .icon, body.play #game-log .log-icon .ic { width: 14px; height: 14px; }
+body.play #game-log .log-entry { grid-column: 3; min-width: 0; }
+body.play #game-log .log-flips { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; margin-top: 4px; color: var(--ink-primary); font-variant-numeric: tabular-nums; }
+body.play #game-log .log-flips .log-icon { color: var(--brass-end); }
+body.play #game-log .log-flip-label { color: var(--ink-muted); text-transform: uppercase; font-size: 9px; letter-spacing: .04em; }
+body.play #game-log .log-flip { padding: 1px 4px; border: 1px solid var(--border-inner); border-radius: 2px; background: var(--panel-inset); }
+body.play #game-log .log-flip.chosen { border-color: var(--brass-end); color: var(--brass-end); }
 
 /* Scenario-book and section text in the Decks panel. */
 .story-text { white-space: pre-line; max-height: 40vh; overflow: auto; }

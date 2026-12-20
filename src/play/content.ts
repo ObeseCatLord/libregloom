@@ -1,12 +1,13 @@
 // The imported records a played scenario needs, loaded from the private
 // Digital cache (src/import/digital.ts). Only the host loads them; guests
 // receive what they need to see inside their seat views.
+import { describeReward } from '../campaign/progress';
 import { assetFetch } from '../assets/fetch';
 import type {
   ImportedCard, ImportedClass, ImportedItem, ImportedMonsterClass, ImportedParty, ImportedScenario,
 } from '../import/digital';
 import { importBase } from '../edition';
-import type { ImportedSummon } from '../import/ghs';
+import { normalizeKnownCardNames, type ImportedSummon } from '../import/ghs';
 import type { AiCase, FixtureInfo, Focus, Objective, Tile } from '../engine/fixture';
 import type { PlayState } from './rules';
 
@@ -40,6 +41,7 @@ export interface Content {
    */
   modernRules?: boolean;
   summons: Map<string, ImportedSummon>;
+  treasureLabels?: string[];
   items?: Map<string, ImportedItem>;
   /** Scenario-book pages and section texts (npm run import-books). */
   story?: {
@@ -76,7 +78,7 @@ export async function loadCatalog(get: Fetch) {
 
 export async function loadContent(get: Fetch, scenarioId: string): Promise<Content> {
   if (!/^[\w-]+$/.test(scenarioId)) throw Error('Unknown scenario.');
-  const [scenario, classes, cards, monsters, monsterCards, party, manifest, summons, items, story] = await Promise.all([
+  const [scenario, classes, cards, monsters, monsterCards, party, manifest, summons, items, story, treasures, labels] = await Promise.all([
     get<ImportedScenario>(`scenarios/${scenarioId}.json`),
     get<ImportedClass[]>('classes.json'),
     get<ImportedCard[]>('cards.json'),
@@ -87,17 +89,22 @@ export async function loadContent(get: Fetch, scenarioId: string): Promise<Conte
     get<ImportedSummon[]>('summons.json').catch(() => [] as ImportedSummon[]),
     get<ImportedItem[]>('items.json').catch(() => [] as ImportedItem[]),
     get<Content['story']>('story.json').catch(() => null),
+    get<string[]>('campaign/treasures.json').catch(() => []),
+    get<{ treasures: Record<string, string> }>('campaign/labels.json').catch(() => null),
   ]);
+  const catalog = new Map(items.map(x => [x.id, x]));
+  const context = { ruleset: manifest?.ruleset ?? 'gh', items: catalog, progress: { labels: { treasures: labels?.treasures ?? {} } } };
   return {
+    treasureLabels: (treasures ?? []).map(t => (t ?? '').split('|').map(part => describeReward(part, context)).join(', ')),
     scenario,
     ruleset: manifest?.ruleset ?? 'gh',
     modernRules: Boolean(manifest?.ruleset),
     summons: new Map(summons.map(x => [x.id, x])),
     edition: manifest?.edition,
-    items: new Map(items.map(x => [x.id, x])),
+    items: catalog,
     story,
     classes: new Map(classes.map(c => [c.id, c])),
-    cards: new Map(cards.map(c => [c.id, c])),
+    cards: new Map(normalizeKnownCardNames(cards).map(c => [c.id, c])),
     monsters: new Map(monsters.map(m => [m.id, m])),
     monsterCards: new Map(monsterCards.map(c => [c.id, c])),
     party,

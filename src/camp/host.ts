@@ -3,6 +3,7 @@
 // the page (src/play/main.ts) supplies the three things only it can do: open a table, read its result, close it.
 // No DOM; tests drive it headless over the bench's fake transport.
 import type { CampaignRules } from '../campaign/data';
+import { randomItemPool, randomScenarioPool, startingGold } from '../campaign/progress';
 import { equipProblems } from '../campaign/rules';
 import { step, replayCampaign, type CampaignAction, type CampaignJournal, type Revision } from '../campaign/state';
 import type { CampHooks, TableParts } from '../play/net';
@@ -135,12 +136,31 @@ export function openCamp(deps: CampDeps) {
     let result: CampResult = { scenario: session.table?.scenario ?? '', title: rules.scenarioTitle(session.table?.scenario ?? '') ?? 'the scenario', success: false, level: 1, members: [] };
     let notes = '';
     if (out) {
-      const built = outcomeResult(out, tableMembers, names);
+      const built = outcomeResult(out, tableMembers, names, rules);
       result = built.result;
       const record = withUnlocks(built.record, rules);
-      try { stepCampaign(seat, record); } catch (error) {
+      // Resolve each random draw once, at the host. Journal replay uses the chosen IDs.
+      const collected = new Set(state().treasures ?? []);
+      const drawn = new Set<string>();
+      const draw = (pool: string[]) => {
+        const remaining = pool.filter(id => !drawn.has(id));
+        const id = remaining[Math.floor(Math.random() * remaining.length)];
+        if (id) drawn.add(id);
+        return id;
+      };
+      record.treasures = (record.treasures ?? []).filter(t => {
+        if (collected.has(t.treasure)) return false;
+        collected.add(t.treasure);
+        return true;
+      }).map(t => {
+        const reward = rules.progress?.treasures[Number(t.treasure) - 1] ?? '';
+        if (/randomScenario/.test(reward)) return { ...t, scenario: draw(randomScenarioPool(state(), rules)) };
+        if (/randomItem(Design|Blueprint)/.test(reward)) return { ...t, item: draw(randomItemPool(state(), rules, /Blueprint/.test(reward))) };
+        return t;
+      });
+      try { result = { ...result, campaignEvent: stepCampaign(seat, record) }; } catch (error) {
         // A treasure the campaign cannot place must not lose the experience and gold: record without it.
-        try { stepCampaign(seat, { ...record, treasures: [] }); notes = ` Treasures were not recorded (${(error as Error).message})`; }
+        try { result = { ...result, campaignEvent: stepCampaign(seat, { ...record, treasures: [] }) }; notes = ` Treasures were not recorded (${(error as Error).message})`; }
         catch (second) { notes = ` The results could not be recorded in the campaign (${(second as Error).message})`; }
       }
     }
@@ -154,8 +174,8 @@ export function openCamp(deps: CampDeps) {
     view(seat) {
       const r = revision();
       if (!cache || cache.revision !== r) {
-        const view = campView(state(), rules, session, r, { edition: deps.edition, limits: deps.limits });
         const kind = deps.newCampaign ? newCampaignKind(deps.edition) : undefined;
+        const view = campView(state(), rules, session, r, { edition: deps.edition, limits: deps.limits, startingGold: kind ? startingGold(state(), rules.ruleset) : 0 });
         if (kind) view.classes = view.classes.filter(c => kind.startingClasses.includes(c.id));
         cache = { revision: r, view };
       }

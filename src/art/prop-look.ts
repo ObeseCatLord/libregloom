@@ -116,15 +116,30 @@ export function hazardLook(): T.Group {
 /** A closed treasure chest with a brass band. */
 export function chestLook(): T.Group {
   const g = new T.Group();
-  const body = new T.Mesh(new T.BoxGeometry(.7, .32, .44), woodMaterial);
-  body.position.y = .16;
-  const lid = new T.Mesh(new T.BoxGeometry(.74, .16, .48), woodMaterial);
-  lid.position.y = .4;
-  const band = new T.Mesh(new T.BoxGeometry(.1, .34, .46), bandMaterial);
-  band.position.y = .17;
-  const lock = new T.Mesh(new T.BoxGeometry(.1, .1, .05), bandMaterial);
-  lock.position.set(0, .36, .24);
-  g.add(body, lid, band, lock);
+  // Faceted barrel lid, inset wood panels and two continuous brass straps.
+  const profile = new T.Shape();
+  profile.moveTo(-.19,0);
+  profile.lineTo(.19,0);
+  for (let i = 0; i <= 6; i++) {
+    const a = Math.PI * i / 6;
+    profile.lineTo(.19 * Math.cos(a), .23 + .14 * Math.sin(a));
+  }
+  profile.closePath();
+  function arch(x: number, width: number, material: T.Material, scale: number) {
+    const mesh = new T.Mesh(new T.ExtrudeGeometry(profile, { depth: width, bevelEnabled: false }), material);
+    mesh.rotation.y = Math.PI / 2;
+    mesh.scale.set(scale, scale, 1);
+    mesh.position.x = x - width / 2;
+    g.add(mesh);
+  }
+  arch(0, .62, woodMaterial, 1);
+  for (const x of [-.21, .21]) arch(x, .045, bandMaterial, 1.045);
+  const seam = new T.Mesh(new T.BoxGeometry(.63,.022,.397), ironMaterial);
+  seam.position.y = .226;
+  const lock = new T.Mesh(new T.BoxGeometry(.085,.1,.04), bandMaterial);
+  lock.position.set(0,.211,.206);
+  g.add(seam, lock);
+  g.rotation.y = -.22;
   g.traverse(o => { if ((o as T.Mesh).isMesh) o.castShadow = o.receiveShadow = true; });
   g.name = 'chest-look';
   return g;

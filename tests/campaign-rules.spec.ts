@@ -17,6 +17,7 @@ import {
 } from '../src/campaign/state';
 import { exportFile, importFile } from '../src/campaign/store';
 import { partyLoadout } from '../src/campaign/api';
+import { treasureText } from '../src/campaign/progress';
 
 // ---- a small synthetic class -------------------------------------------------
 
@@ -46,6 +47,19 @@ const files: ImportFiles = {
   party: null, campaign: null,
 };
 const rules = buildRules(files);
+const progressRules = buildRules({
+  ...files,
+  ruleset: 'gh2e',
+  progress: {
+    personalQuests: [], battleGoals: [],
+    treasures: Array.from({ length: 53 }, (_, i) => i === 52 ? 'gold:17' : 'gold:1'),
+    sections: new Map([['1.1', { index: '1.1', rewards: { factionUnlock: 'Wardens' } }]]),
+    campaign: { factions: ['Wardens'], reputationSections: [{ faction: 'Wardens', value: 3, section: '1.1', requires: ['S1'] }] },
+    pets: [], trials: [], challenges: [], favors: [],
+    scenarioRewards: new Map([['S1', { rewards: { reputationFactions: ['Wardens:3'] } }]]),
+    labels: { personalQuests: {}, battleGoals: {}, pets: {}, trials: {}, challenges: {}, favors: {}, treasures: {}, factions: { Wardens: 'Wardens' }, achievements: {} },
+  },
+});
 const party: ImportedParty = {
   campaign: 'Test', reputation: 2, prosperityXp: 3,
   members: [{ classId: 'TestID', name: 'Ada', level: 1, xp: 40, gold: 30, ownedCards: [1, 2, 3, 4, 5, 6, 7], handCards: [1, 2, 3, 4], perks: [], items: ['1'] }],
@@ -171,6 +185,23 @@ test('seeding keeps earned achievements, drops trophies and builds the table loa
   expect(loadout.members[0].hand.map(c => c.id)).toEqual([1, 2, 3, 4]);
   expect(loadout.members[0].modifierDeck.filter(c => c === 'P1')).toHaveLength(7);
   expect(loadout.members[0].items.map(i => i.name)).toEqual(['Boots']);
+});
+
+test('numbered treasures and scenario faction rewards apply through the campaign record', () => {
+  const initial = seed();
+  const id = ada(initial).id;
+  const won = applyCampaign(initial, {
+    type: 'record-scenario', scenario: 'S1', success: true, results: { [id]: { xp: 0, gold: 0, checks: 0 } },
+    treasures: [], unlock: [], prosperity: 0, reputation: 0, applyRewards: true,
+  }, progressRules).state;
+  expect(won.factions).toEqual({ Wardens: 3 });
+  expect(won.factionUnlocks).toEqual(['Wardens']);
+  expect(won.sectionsRead).toEqual(['1.1']);
+  expect(treasureText(progressRules, '53')).toBe('17 gold');
+
+  const looted = applyCampaign(won, { type: 'treasure', treasure: '53', member: id }, progressRules).state;
+  expect(looted.treasures).toContain('53');
+  expect(ada(looted).gold).toBe(47);
 });
 
 test('decoding helpers: perk boxes, modifier labels, quest states', () => {

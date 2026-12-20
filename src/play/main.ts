@@ -55,6 +55,7 @@ import '../style.css';
 import './play.css';
 import './layout.css';
 import './gm.css';
+import { showTreasure } from './guide';
 import { installPing, pingAt } from './ping';
 import { feedback } from '../feedback';
 import type { Mark } from '../feedback/store';
@@ -105,6 +106,12 @@ function setDrawer(id: string | null) {
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-expanded', String(active));
   }
+  // A hidden drawer has no scrollable height while the log redraws. Once it is
+  // visible, land on the newest journal event rather than an old revision.
+  if (openDrawer === 'history-panel') requestAnimationFrame(() => {
+    const log = $<HTMLOListElement>('#game-log');
+    log.scrollTop = log.scrollHeight;
+  });
 }
 for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-drawer]'))) {
   btn.onclick = () => setDrawer(btn.dataset.drawer ?? null);
@@ -163,6 +170,8 @@ const ui = {
   draw: null as Drawn | null, drawHex: '',
   /** The initiative-bar entry the pointer is on (a hero id or a monster class), whose cards pop up and whose figures glow. */
   orderHover: '',
+  /** The initiative card popup is under the pointer, so its card icons remain reachable. */
+  orderPopHover: false,
   /** The figure the camera was last kept clear of the panels for. */
   framed: '', framedStep: '',
   /** GM mode: place figures anywhere and edit the table by hand. Off in normal play; on by default on a rules-zoo fixture. */
@@ -178,7 +187,7 @@ $<HTMLButtonElement>('#goal-toggle').onclick = () => { ui.goalOpen = !ui.goalOpe
 const gmToggle = $<HTMLButtonElement>('#gm-toggle');
 // What rides the session beside the journal: the host's pending batch (guests draw it), what a seat may send while the table is paused, pings.
 signals.ping = note => pingAt(note.hex, note.from);
-installPing({ canvas: scene.renderer.domElement, hexUnder: (x, y) => scene.hexUnder(x, y), screenOf: hex => scene.screenOf(hex), send: hex => signals.sendPing?.(hex) ?? false });
+installPing({ canvas: scene.renderer.domElement, hexUnder: (x, y) => scene.pickAt(x, y)?.hex ?? scene.hexUnder(x, y), screenOf: hex => scene.screenOf(hex), send: hex => signals.sendPing?.(hex) ?? false });
 signals.pending = batch => { pendingBatch = batch as PendingBatch | null; };
 signals.gate = (seat, action) => pauseGate(seat, action as { type?: string }, { gm: ui.gm });
 /** Why a guest's own command is not sent: a hand edit is the host's, and a paused table takes no moves. */
@@ -243,7 +252,7 @@ function overlay(live: PlayView): PlayView {
   if (!sv) return live;
   // The log shows the table as it is, and one line for the edits waiting to be committed (never the parts).
   const log = sv.log.slice(0, staged.base + 1);
-  log.push({ revision: sv.revision, round: sv.round, text: `GM changes waiting to be committed (${staged.edits} edit${staged.edits === 1 ? '' : 's'})`, active: true, pending: true } as typeof log[number]);
+  log.push({ revision: sv.revision, round: sv.round, text: `GM changes waiting to be committed (${staged.edits} edit${staged.edits === 1 ? '' : 's'})`, icons: [], flips: [], active: true, pending: true } as typeof log[number]);
   return { ...sv, log };
 }
 /** The one-line summary of what the staged edits changed, with old and new values (the host's own, or the host's as a guest was told). */
@@ -941,6 +950,7 @@ function popDraw(v: PlayView) {
 }
 
 function show(v: PlayView) {
+  showTreasure(v.heroes);
   if (!ui.gmInit) { ui.gmInit = true; setGm(Boolean(v.fixture) && !bench, false, true); }
   if (ui.actor && !figureById(v, ui.actor)) ui.actor = undefined;
   if (ui.inspect && !figureById(v, ui.inspect)) ui.inspect = undefined;
@@ -1102,17 +1112,18 @@ function showGoal(v: PlayView) {
 function showOrder(v: PlayView) {
   const list = $('#order');
   const wrap = $('#order-wrap');
+  const currentIndex = v.current?.index ?? -1;
   list.replaceChildren(...v.order.map((e, i) => {
     const next = v.order[i + 1];
-    const swap = next && i > v.order.findIndex(x => x.current) && v.phase === 'turns'
-      ? button('⇄', () => submit({ type: 'swap-order', index: i, reason: next.initiative === e.initiative ? undefined : 'table ruling' }), {
+    const swap = isHost && next && e.index > currentIndex && v.phase === 'turns'
+      ? button('⇄', () => submit({ type: 'swap-order', index: e.index, nextIndex: next.index, reason: next.initiative === e.initiative ? undefined : 'table ruling' }), {
         className: 'swap', title: next.initiative === e.initiative ? 'Break this tie' : 'Swap (table ruling)', aria: { label: `Swap ${e.name} and ${next.name}` } }) : null;
     const hero = e.kind === 'hero' ? v.heroes.find(x => x.id === e.id) : undefined;
     const classId = hero?.classId ?? (e as { classId?: string }).classId ?? e.name;
     const f = hero ? figureById(v, hero.id) : v.figures.find(x => x.kind === 'monster' && x.classId === (e as { classId?: string }).classId);
     const key = hero?.id ?? (e as { classId?: string }).classId ?? e.name;
     const enter = () => { ui.orderHover = key; showOrderPop(v); };
-    const leave = () => { if (ui.orderHover === key) { ui.orderHover = ''; showOrderPop(v); } };
+    const leave = () => closeOrderPop(v, key);
     return h('li', { className: `${e.kind} ${e.current ? 'current' : ''} ${e.done ? 'done' : ''}${ui.orderHover === key ? ' hover' : ''}`, tabIndex: 0, role: 'button', aria: { label: `${e.name}, initiative ${e.initiative}: show on the board` },
       data: { initiative: String(e.initiative), order: key },
       onmouseenter: enter, onmouseleave: leave, onfocus: enter, onblur: leave,
@@ -1135,8 +1146,30 @@ function orderFigures(v: PlayView, key: string): FigureView[] {
 }
 const orderPop = h('div', { id: 'order-pop', className: 'order-pop', role: 'tooltip', hidden: true });
 document.body.append(orderPop);
+let orderPopClose: ReturnType<typeof setTimeout> | undefined;
+let orderPopView: PlayView | null = null;
+function closeOrderPop(v: PlayView, key = ui.orderHover) {
+  clearTimeout(orderPopClose);
+  // Let a pointer leaving the portrait enter the popup before deciding to hide
+  // it. Its cards then behave like every other enlarged card in the UI.
+  orderPopClose = setTimeout(() => {
+    if (!ui.orderPopHover && ui.orderHover === key) {
+      ui.orderHover = '';
+      showOrderPop(v);
+    }
+  }, 0);
+}
+orderPop.addEventListener('pointerenter', () => {
+  clearTimeout(orderPopClose);
+  ui.orderPopHover = true;
+});
+orderPop.addEventListener('pointerleave', () => {
+  ui.orderPopHover = false;
+  if (orderPopView) closeOrderPop(orderPopView);
+});
 /** Pointing at an initiative portrait: its figures ring on the board and its turn card (a monster's ability card, or a hero's two) opens under it. */
 function showOrderPop(v: PlayView) {
+  orderPopView = v;
   const key = ui.orderHover;
   const li = key ? document.querySelector<HTMLElement>(`#order li[data-order="${CSS.escape(key)}"]`) : null;
   if (!key || !li) { orderPop.hidden = true; orderPop.replaceChildren(); scene.emphasize([]); return; }
@@ -1150,7 +1183,9 @@ function showOrderPop(v: PlayView) {
     cards.length ? h('div', { className: 'order-pop-cards' }, ...cards) : h('p', { className: 'help', textContent: hero?.plan && 'rest' in hero.plan ? 'Long resting this round.' : 'No card shown yet.' }));
   orderPop.hidden = false;
   const box = li.getBoundingClientRect();
-  orderPop.style.top = `${box.bottom + 8}px`;
+  const below = box.bottom + 8;
+  const above = box.top - orderPop.offsetHeight - 8;
+  orderPop.style.top = `${Math.round(below + orderPop.offsetHeight <= innerHeight - 8 ? below : Math.max(8, above))}px`;
   orderPop.style.left = `${Math.max(8, Math.min(box.left + box.width / 2 - orderPop.offsetWidth / 2, innerWidth - orderPop.offsetWidth - 8))}px`;
 }
 /** Clicking an initiative portrait: the camera centres on that figure and selects it (a monster group: the one whose turn it is, else the first). */
@@ -1459,13 +1494,14 @@ function heroStepDecision(v: PlayView): Decision {
         { label: 'Clear path', run: () => { ui.draw = null; show(v); } });
       if (hv.left) buttons.push({ label: 'Stop here', run: () => submit({ type: 'hero', step: { kind: 'done' } }) });
     } else {
-    prompt = c.hexes.length ? `${head}: ${o ? `the ghost shows where you would end up. Confirm to walk it, or click another green hex. Path of ${o.path.length - 1}${'cost' in o ? `, cost ${o.cost}` : ''}${o.notes.length ? `: ${o.notes.join('; ')}` : ''}.` : 'click a green hex to see where you would end up.'}` : `${head}: nowhere to go.`;
+    prompt = c.hexes.length ? `${head}: ${o ? `the ghost shows where you would end up. Confirm to walk it, or click another green hex. Path of ${o.path.length - 1}${'cost' in o ? `, cost ${o.cost}` : ''}${o.notes.length ? `: ${o.notes.join('; ')}` : ''}.` : 'click a green hex to see where you would end up.'}` : `${head}: nowhere to go.${c.kind === 'move' && c.note ? ` ${c.note}` : ''}`;
     if (o) buttons.push({ label: c.kind === 'move' ? 'Confirm move' : `Confirm ${c.how}`, primary: true, run: () => confirmStep(v, c.kind, o) });
     }
   } else if (c?.kind === 'attack') {
     defaultArea(c);
     const need = c.area ? (c.area.melee ? 'Turn the area to face your targets' : 'Click a green hex to place the area') : c.every ? `Attack ${c.targets.length} target${c.targets.length === 1 ? '' : 's'}` : `Pick ${c.count === 'all' ? 'targets' : `up to ${c.count} target${c.count === 1 ? '' : 's'}`} on the board`;
-    prompt = `Attack ${c.value}${c.range > 1 ? `, range ${c.range}` : ''}: ${need}.${selectedLine(v)}${c.disadvantage ? ' Disadvantage: an enemy is next to you.' : ''}${c.note ? ` ${c.note}` : ''}`;
+    const modifier = c.mode === 'normal' ? '' : ` ${c.mode === 'advantage' ? 'Advantage' : 'Disadvantage'}: ${c.mode === 'disadvantage' && c.disadvantage ? 'an enemy is next to you.' : 'the card or a condition modifies this draw.'}`;
+    prompt = `Attack ${c.value}${c.range > 1 ? `, range ${c.range}` : ''}: ${need}.${selectedLine(v)}${modifier}${c.note ? ` ${c.note}` : ''}`;
     if (c.area) {
       const legal = ui.area ? c.area.anchors.find(a => hexKey(a.hex) === hexKey(ui.area!.anchor))?.orients ?? [] : [];
       const rot = () => { if (!ui.area || legal.length < 2) return; ui.area = { ...ui.area, orient: legal[(legal.indexOf(ui.area.orient) + 1) % legal.length] }; show(v); };
@@ -1553,14 +1589,13 @@ function heroTurnDecision(v: PlayView): Decision {
 function selectDecision(v: PlayView): Decision {
   const x = me(v);
   const waiting = v.heroes.filter(h2 => !h2.exhausted && !h2.ready).map(h2 => (h2.seat === null && v.heroes.length > 1 ? `${h2.name} (no player)` : h2.name));
-  const detail = v.lastDraw?.text;
-  if (!x || x.exhausted) return { prompt: waiting.length ? `Waiting for ${waiting.join(', ')}.` : 'Revealing…', detail, buttons: [] };
+  if (!x || x.exhausted) return { prompt: waiting.length ? `Waiting for ${waiting.join(', ')}.` : 'Revealing…', buttons: [] };
   if (x.ready && x.plan) {
     const plan = x.plan;
     // Ready can be taken back until the last player is ready and the round starts; nobody has to undo it for you.
     const resting = 'rest' in plan;
     return { prompt: resting ? 'Long resting (initiative 99).' : `Ready · leading with ${plan.cards.find(c => c.id === plan.lead)?.name}.`,
-      detail: `${waiting.length ? `Waiting for ${waiting.join(', ')}. ` : ''}${resting ? 'You can still cancel the rest' : 'You can still change your cards'} until the round starts.${detail ? ` ${detail}` : ''}`,
+      detail: `${waiting.length ? `Waiting for ${waiting.join(', ')}. ` : ''}${resting ? 'You can still cancel the rest' : 'You can still change your cards'} until the round starts.`,
       buttons: [{ label: resting ? 'Cancel long rest' : 'Cancel Ready', aria: resting ? 'Cancel the long rest and choose again' : 'Cancel Ready and choose again', run: () => { ui.focus = x.id; submit({ type: 'plan', plan: null, hero: x.id, own: true }); } }] };
   }
   const restKey = `${x.id}|${v.round}`;
@@ -1600,7 +1635,7 @@ function selectDecision(v: PlayView): Decision {
   ];
   if (x.counts.discard >= 2) buttons.push({ label: 'Long rest', run: () => { ui.restConfirm[x.id] = 'long'; showDecision(v); } });
   if (x.counts.discard >= 2 && !x.shortRest) buttons.push({ label: 'Short rest', run: () => { ui.restConfirm[x.id] = 'short'; showDecision(v); } });
-  return { prompt: `${controlled(v).length > 1 ? `${x.name}: ` : ''}${!isComplete(pick) ? `Drag two cards into the slots (${picked}/2).` : `Lead: ${lead?.name} (${lead?.initiative}).`}`, detail: detail ?? (waiting.length > 1 ? `Waiting for ${waiting.join(', ')}.` : undefined), buttons };
+  return { prompt: `${controlled(v).length > 1 ? `${x.name}: ` : ''}${!isComplete(pick) ? `Drag two cards into the slots (${picked}/2).` : `Lead: ${lead?.name} (${lead?.initiative}).`}`, detail: waiting.length > 1 ? `Waiting for ${waiting.join(', ')}.` : undefined, buttons };
 }
 
 /** The seat's proposal to go back, which the host accepts or dismisses. */
@@ -1643,6 +1678,22 @@ function gmPendingDecision(v: PlayView): Decision | null {
 }
 
 function mainDecision(v: PlayView): Decision | null {
+  const defence = v.pendingDefence;
+  if (defence) {
+    const target = v.heroes.find(h => h.id === defence.target);
+    const attacker = figureById(v, defence.attacker);
+    const canAnswer = Boolean(target && (isHost || target.seat === v.seat));
+    if (!canAnswer) return { prompt: `${target?.name ?? 'The target'} is deciding whether to use a defensive item.`, buttons: [] };
+    return {
+      prompt: `${target?.name ?? 'Target'}: use a defensive item before ${attacker?.label ?? 'the attacker'} attacks?`,
+      detail: 'This choice is optional; the item is spent only if you choose it.',
+      buttons: [
+        ...defence.items.map(item => ({ label: `Use ${item.name}${item.shield ? ` · Shield ${item.shield}` : ''}${item.reduce ? ` · reduce ${item.reduce}` : ''}`, primary: true,
+          run: () => submit({ type: 'defend', items: [item.index] }) })),
+        { label: 'Skip defensive item', run: () => submit({ type: 'defend' }) },
+      ],
+    };
+  }
   const pending = gmPendingDecision(v);
   if (pending) return pending;
   if (v.result) {
@@ -1807,7 +1858,7 @@ function showTip(pick: Pick | null) {
     pendingDiff(f),
     conditionChips(f),
     h('div', { className: 'tip-stats' },
-      h('span', { textContent: `Shield ${(f.base?.shield ?? 0) + f.shield}` }), h('span', { textContent: `Retaliate ${(f.base?.retaliate ?? 0) + f.retaliate}` }),
+      h('span', { textContent: `Shield ${f.defence.shield}` }), h('span', { textContent: `Retaliate ${f.defence.retaliate}` }),
       f.base ? h('span', { textContent: `Move ${f.base.move} · Atk ${f.base.attack}` }) : null),
     card && !card.lines.every(l => l === '(no card data)') ? monsterCardEl(monsterName(v, f.classId), card, 'mini') : null));
   tip.hidden = false;
@@ -1921,6 +1972,8 @@ function attackSection(v: PlayView, f: FigureView): HTMLElement | null {
     new Option('normal', ''), new Option('advantage', 'advantage'), new Option('disadvantage', 'disadvantage'));
   mode.value = ui.attack.mode;
   const curse = h('input', { type: 'checkbox', checked: ui.attack.curse, aria: { label: 'Add curse' }, onchange: () => { ui.attack.curse = curse.checked; } } as Partial<HTMLInputElement>);
+  const naturalMode = attacker.conditions.includes('strengthen') === attacker.conditions.includes('muddle') ? 'normal' : attacker.conditions.includes('strengthen') ? 'advantage' : 'disadvantage';
+  const previewMode = ui.attack.mode || naturalMode;
   const deck = deckOf(v, attacker);
   /** The cards still to be drawn: the pool as options, each with its face and how many are left. */
   const left: DrawOption[] = Object.entries(deck?.deck.pool ?? {}).filter(([, n]) => n > 0).sort((x, y) => modOrder(x[0]) - modOrder(y[0]))
@@ -1937,6 +1990,7 @@ function attackSection(v: PlayView, f: FigureView): HTMLElement | null {
     h('p', { className: 'help', textContent: 'Pick who attacks whom, set the numbers, and press the button: a modifier card is drawn and the damage applied.' }),
     h('div', { className: 'atk-pair' }, h('label', {}, 'Attacker', attackerSel), h('label', {}, 'Target', targetSel)),
     h('div', { className: 'row' }, h('label', {}, 'Atk', value), h('label', {}, 'Pierce', pierce), mode),
+    previewMode !== 'normal' ? h('p', { className: 'help', textContent: `Attack preview: ${previewMode} modifier draw (${ui.attack.mode ? 'selected' : attacker.conditions.includes('strengthen') ? 'strengthened' : 'muddled'} attacker).` }) : null,
     isHost && ui.gm ? h('div', { className: 'atk-force' }, ...picks) : null,
     deck ? h('p', { className: 'help atk-deck', data: { deck: deck.key }, tabIndex: 0, textContent: `Draws from ${deck.title.replace(/^Monster/, "the monsters'")}: ${deck.deck.draw} of ${deck.deck.draw + deck.deck.discard.length} left (hover for the cards)` }) : null,
     h('button', { type: 'submit', className: 'primary atk-go', textContent: `Attack ${target.label}`, title: `${attacker.label} attacks ${target.label}` }),
@@ -1965,10 +2019,11 @@ function showInspect(v: PlayView) {
   const card = f.kind === 'monster' ? v.monsterClasses.find(m => m.classId === f.classId)?.card : undefined;
   const deck = deckOf(v, f);
   const stat = (label: string, val: string) => h('div', { className: 'stat-box' }, h('div', { className: 'stat-box-label', textContent: label }), h('div', { className: 'stat-box-val', textContent: val }));
-  const shield = (f.base?.shield ?? 0) + f.shield, retal = (f.base?.retaliate ?? 0) + f.retaliate;
+  const { shield, retaliate: retal } = f.defence;
   /** The shield in GM mode: the points the table gave it this round, one at a time (the base shield of its card stays). */
   const shieldBox = () => {
     const box = stat('Shield', String(shield));
+    if (f.passive.shield) box.title = `Includes ${f.passive.shield} passive shield`;
     if (!(isHost && ui.gm) || !f.alive) return box;
     const set = (n: number) => submit({ type: 'bonus', figure: f.id, shield: Math.max(0, n), retaliate: f.retaliate, reason: 'set by hand' });
     box.classList.add('has-steps');
@@ -1996,6 +2051,9 @@ function showInspect(v: PlayView) {
       ...(f.base.range ? [stat('Range', String(f.base.range))] : []), shieldBox(), stat('Retal', String(retal)),
       ...(f.flying ? [stat('Flying', '✓')] : [])) : h('div', { className: 'insp-stats-grid fp-stats' }, shieldBox(), stat('Retal', String(retal)),
       ...(hero ? [stat('XP', String(hero.xp)), stat('Gold', String(hero.coins))] : [])),
+    f.passive.shield || f.passive.retaliate ? h('p', { className: 'help',
+      textContent: 'Included from active cards · ' + [f.passive.shield && 'Shield ' + f.passive.shield,
+        f.passive.retaliate && 'Retaliate ' + f.passive.retaliate].filter(Boolean).join(' · ') }) : null,
     f.stats && f.kind === 'summon' ? h('p', { className: 'help', textContent: f.stats }) : null,
     deck ? h('section', { className: 'fp-sec fp-mods' },
       h('div', { className: 'fp-sec-head' }, h('span', { className: 'section-micro-label', textContent: 'Attack modifiers' }),
@@ -2154,7 +2212,11 @@ function showParty(v: PlayView) {
       f ? h('div', { className: 'row' }, hpBar(f), conditionChips(f)) : null,
       f ? pendingDiff(f) : null,
       h('div', { className: 'help', textContent: `hand ${x.counts.hand} · discard ${x.counts.discard} · lost ${x.counts.lost} · active ${x.counts.active} · ${x.xp} XP · ${x.coins} gold${x.resources && Object.keys(x.resources).length ? ` · ${Object.entries(x.resources).map(([k, n]) => `${n} ${k}`).join(', ')}` : ''}${x.modifiers.bless ? ` · ${x.modifiers.bless} bless` : ''}${x.modifiers.curse ? ` · ${x.modifiers.curse} curse` : ''}${v.phase === 'select' && !x.exhausted ? (x.ready ? ' · ready' : ' · choosing') : ''}` }));
-  }));
+  }), ...(isHost && ui.gm ? v.defeated.filter(f => f.kind === 'hero').map(f => {
+    const hp = h('input', { type: 'number', min: '1', max: String(f.maxHp), value: '1', aria: { label: `${f.label} revival HP` } } as Partial<HTMLInputElement>);
+    return h('div', { className: 'party-row defeated' }, h('strong', { textContent: `${f.label} · defeated` }),
+      h('div', { className: 'row' }, hp, button('Revive', () => submit({ type: 'gm', edit: { kind: 'revive', figure: f.id, hp: Number(hp.value) || 1 } }), { aria: { label: `Revive ${f.label}` } })));
+  }) : []));
 }
 
 /** The card choice of a character in card selection (kept while the hand is open). */
@@ -2252,7 +2314,17 @@ function showTray(v: PlayView) {
   };
   const committed = h('div', { className: 'committed-cards', aria: { label: 'The cards in play this round' } }, ...plan.cards.map(c => cardEl(c, { size: 'small', lead: c.id === plan.lead, picked: c.id !== plan.lead, half: halfState(c), basic: basicState })));
   linkHalves(committed);
+  const attack = v.hero?.figure === x.id && v.hero.choice?.kind === 'attack' ? v.hero.choice : null;
+  const preview = attack ? [`Attack ${attack.value}`, attack.mode === 'normal' ? 'Normal draw' : attack.mode,
+    ...ui.heroPick.flatMap(id => {
+      const target = figureById(v, id);
+      if (!target) return [];
+      const effects = [target.conditions.includes('poison') ? '+1 poison' : '', target.defence.shield ? 'Shield ' + target.defence.shield : '',
+        target.defence.retaliate ? 'Retaliate ' + target.defence.retaliate : ''].filter(Boolean);
+      return effects.length ? [target.label + ' · ' + effects.join(', ')] : [];
+    })].join(' · ') : '';
   tray.replaceChildren(...nodes(tabs,
+    preview ? h('div', { className: 'tray-note', textContent: preview }) : null,
     h('div', { className: 'turn-cards' }, itemColumn(x, mine, index => submit({ type: 'item', hero: x.id, index, to: 'use' })), committed),
     pilesEl(handCtx(v, x))));
 }
@@ -2309,16 +2381,30 @@ function askReset(v: PlayView, entry: PlayView['log'][number]) {
 
 function showLog(v: PlayView) {
   const list = $<HTMLOListElement>('#game-log');
-  const follow = list.scrollHeight - list.scrollTop - list.clientHeight < 32;
+  const logIcon = (name: string, label = name) => {
+    const html = iconHtml(name);
+    if (!html) return null;
+    const icon = svgBox(html, 'log-icon');
+    icon.title = label;
+    icon.setAttribute('aria-label', label);
+    return icon;
+  };
+  const flipText = (card: string) => card === 'null' ? '×0' : card === 'x2' ? '×2' : card;
   list.replaceChildren(...v.log.filter(entry => !entry.grouped).map(entry => h('li', { className: `${entry.active ? '' : 'undone'}${entry.batchFrom !== undefined ? ' batch' : ''}`.trim() },
     h('span', { className: 'log-revision', textContent: String(entry.revision) }),
-    h('span', { textContent: playerText(entry.text) }),
+    h('span', { className: 'log-icons', aria: { label: entry.icons.length ? `Actions: ${entry.icons.join(', ')}` : 'Journal entry' } }, ...entry.icons.map(icon => logIcon(icon))),
+    h('span', { className: 'log-entry' },
+      h('span', { className: 'log-text', textContent: playerText(entry.text) }),
+      entry.flips.length ? h('span', { className: 'log-flips', aria: { label: `Modifier cards flipped: ${entry.flips.map(flip => `${flip.card}${flip.chosen ? ', chosen' : ''}`).join('; ')}` } },
+        logIcon('discard', 'Modifier cards flipped'), h('span', { className: 'log-flip-label', textContent: 'Flipped' }),
+        ...entry.flips.map(flip => h('span', { className: `log-flip${flip.chosen ? ' chosen' : ''}`, textContent: flipText(flip.card) }))) : null),
     h('span', { className: 'log-actions' },
       typeof entry.from === 'number' ? replayButton('Replay', String(entry.revision), () => startReplay([entry]), { title: 'Watch this happen again on your screen only', aria: { label: `Replay revision ${entry.revision}` } }) : null,
       entry.revision !== v.revision && entry.active ? (isHost
         ? button('Restore', () => askReset(v, entry), { aria: { label: `Restore revision ${entry.revision}` } })
         : button('Propose', () => submit({ type: 'propose', to: entry.revision, text: '' }), { aria: { label: `Propose going back to revision ${entry.revision}` } })) : null))));
-  if (follow) list.scrollTop = list.scrollHeight;
+  // Always land on the current moment when the journal redraws or opens.
+  list.scrollTop = list.scrollHeight;
   const back = undoTarget(v.log, v.revision);
   const previous = back === null ? undefined : { revision: back };
   const round = roundSteps(v.log, v.round);
@@ -2452,6 +2538,10 @@ scene.onPick = (pick: Pick) => {
   }
   const prop = v.board.props.find(p => p.id === pick.prop);
   const actor = figureById(v, ui.actor);
+  if (!ui.gm && prop && ['obstacle', 'difficult', 'hazard'].includes(prop.kind)) {
+    if (ui.prop || ui.inspect) { ui.prop = ui.inspect = undefined; show(v); }
+    return;
+  }
   if (pick.hex && actor && canControl(v, actor) && (!prop || prop.kind !== 'obstacle')) {
     // A click never moves a piece: a move is drawn by dragging the figure (a GM drags any piece anywhere).
     // A token on the hex is looked at instead: its popup says what it is.
@@ -2668,6 +2758,7 @@ function startPieceDrag(event: PointerEvent, piece: Piece, chip: HTMLElement) {
   chip.blur();
 }
 window.addEventListener('keydown', event => {
+  if (document.querySelector('#guide[open]')) return;
   if (view && ui.draw && (event.key === 'Escape' || event.key === 'Enter' || event.key === 'Backspace') && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement)) {
     // The keyboard's way with a staged path: Backspace takes the last hex off, Enter confirms, Escape clears it.
     if (event.key === 'Escape') ui.draw = null;

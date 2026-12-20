@@ -1,6 +1,7 @@
 // The camp as a seat sees it: the party from the campaign state with its card text, perks and items resolved against
 // the host's import, plus the session. The host builds it and sends it over the wire, so a guest needs no import of
 // its own to look at a character. No DOM.
+import { treasureText, factionMax } from '../campaign/progress';
 import type { CampaignRules } from '../campaign/data';
 import { MAX_CHECKMARKS, cardLevel, equipProblems, levelUpChoices, maxHp, nextLevelXp, sellPrice, smallItemSlots } from '../campaign/rules';
 import { levelUpStatus, type CampaignState, type Member } from '../campaign/state';
@@ -47,6 +48,10 @@ export interface CampView {
   /** Bumped on every change to the session or the party, so a seat can tell a stale view. */
   revision: number;
   campaign: string; ruleset: string; edition: string;
+  /** The rulebook gold a recruit starts with in this camp. */
+  startingGold: number;
+  factions: { name: string; value: number; max: number }[];
+  treasureHistory: string[];
   session: CampSession;
   members: MemberView[];
   /** The classes a new character can be, for the recruit card. */
@@ -111,9 +116,13 @@ export function scenarioLines(state: CampaignState, rules: CampaignRules): Scena
   return open.length || done.length ? [...open, ...done] : all;
 }
 
-export function campView(state: CampaignState, rules: CampaignRules, session: CampSession, revision: number, extra: { edition: string; limits?: string[] }): CampView {
+export function campView(state: CampaignState, rules: CampaignRules, session: CampSession, revision: number, extra: { edition: string; limits?: string[]; startingGold?: number }): CampView {
   return {
-    revision, campaign: state.name, ruleset: rules.ruleset, edition: extra.edition, session,
+    revision, campaign: state.name, ruleset: rules.ruleset, edition: extra.edition, startingGold: extra.startingGold ?? 0, session,
+    factions: (rules.progress?.campaign?.factions ?? Object.keys(state.factions ?? {})).map(id => ({
+      name: rules.progress?.labels.factions[id] ?? id, value: state.factions?.[id] ?? 0, max: factionMax(state, id),
+    })),
+    treasureHistory: (state.treasures ?? []).map(id => 'Treasure ' + id + ' — ' + (treasureText(rules, id) || 'See the scenario book')),
     members: state.members.map(m => memberView(m, rules, state)),
     classes: [...rules.classes.values()].filter(c => !state.unlockedClasses || !c.locked || state.unlockedClasses.includes(c.id)).map(c => ({ id: c.id, name: c.name, handSize: c.handSize })),
     scenarios: scenarioLines(state, rules),

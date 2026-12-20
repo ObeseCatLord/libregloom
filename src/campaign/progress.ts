@@ -134,7 +134,10 @@ export const treasureText = (rules: CampaignRules, n: string) => {
   const reward = rules.progress?.treasures[Number(n) - 1];
   return reward ? reward.split('|').map(p => describeReward(p, rules)).join(', ') : '';
 };
-function describeReward(part: string, rules: CampaignRules) {
+export function describeReward(part: string, rules: {
+  ruleset: string; items: ReadonlyMap<string, { name: string }>;
+  progress?: { labels: { treasures: Record<string, string> } } | null;
+}) {
   const [kind, value = ''] = part.split(':');
   const item = (id: string) => rules.items.get(`${rules.ruleset}-${id}`)?.name ?? `item ${id}`;
   switch (kind) {

@@ -44,7 +44,9 @@ export function readRows(rows: string[]): Line[] {
   const lines: Line[] = [];
   for (const row of rows) {
     // Sentences end at a full stop followed by a space or the end; a dot between digits stays.
-    for (const sentence of clean(row).split(/(?<=[a-z\d)])\.(?:\s+|$)/i).map(x => x.trim().replace(/\.$/, '')).filter(Boolean)) {
+    // Some imports concatenate a range clause and its XP instruction without punctuation.
+    const separated = clean(row).replace(/(\bRange\s+\d+)\s+(?=Gain\s+Experience\b)/gi, '$1. ');
+    for (const sentence of separated.split(/(?<=[a-z\d)])\.(?:\s+|$)/i).map(x => x.trim().replace(/\.$/, '')).filter(Boolean)) {
       if (/^lost$/i.test(sentence)) continue;
       const persistent = sentence.match(/^persistent\b[,\s]*(.*)$/i);
       if (persistent) {

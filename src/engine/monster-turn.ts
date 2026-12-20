@@ -88,6 +88,7 @@ export function readCard(content: Content, rules: Rules, s: PlayState, f: Figure
  */
 export function nextMonsterAction(content: Content, rules: Rules, s: PlayState, opts: { force?: boolean } = {}): Action | null {
   if (s.result || s.phase !== 'turns') return null;
+  if (s.pendingDefence) return null;
   const mode = s.monsterMode ?? 'off';
   const entry = s.order[s.turn];
   if (mode === 'off' || entry?.kind !== 'monster') return null;
@@ -114,7 +115,7 @@ export function nextMonsterAction(content: Content, rules: Rules, s: PlayState, 
       const todo = one.attacks.filter(id => !(mt.attacked ?? []).includes(id) && s.figures.find(f => f.id === id)?.alive);
       const first = mt.focusPick ?? one.focus[0];
       todo.sort((a, b) => Number(b === first) - Number(a === first));
-      return todo.length ? { type: 'monster', step: { kind: 'attack', target: todo[0] } } : null;
+      return todo.length ? { type: 'monster', step: { kind: 'attack', target: todo[0] } } : { type: 'monster', step: { kind: 'finish' } };
     }
     // Elites first, then by number (rulebook: "Monster Turns").
     const group = s.figures.filter(f => f.alive && f.kind === 'monster' && f.classId === entry.classId && s.revealed.includes(f.room) && !(mt?.done ?? []).includes(f.id))

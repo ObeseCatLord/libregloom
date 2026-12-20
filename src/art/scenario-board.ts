@@ -5,9 +5,9 @@ import { tileLift } from './floor';
 import * as T from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { hexKey, hexToWorld, type Hex } from '../hex';
-import { buildFigure, kitModel, obstacleModel, pick, settingOf, type Setting } from './kit';
+import { kitModel, obstacleModel, pick, settingOf, type Setting } from './kit';
 import { Torchlight } from './torchlight';
-import { hazardLook as hazardGround } from './prop-look';
+import { chestLook, hazardLook as hazardGround } from './prop-look';
 
 export interface BoardRoom { id: string; name: string; revealed: boolean; tiles: Hex[]; walls: Hex[] }
 export interface BoardProp { id?: string; kind: string; prefab: string; hex: Hex; hexes: Hex[]; rotation: number; room: string; open?: boolean }
@@ -32,12 +32,6 @@ const pickProxy = new T.MeshBasicMaterial({ visible: false });
 const startMaterial = new T.MeshStandardMaterial({ color: '#3f8a80', emissive: '#1d5a52', emissiveIntensity: .35 });
 const wallGeometry = new T.CylinderGeometry(.97, 1, 1, 6);
 const capGeometry = new T.CylinderGeometry(.9, .97, .12, 6);
-const ringGeometry = new T.CylinderGeometry(.56, .6, .1, 28);
-export const ring = {
-  normal: new T.MeshStandardMaterial({ color: '#e9e4d6' }),
-  elite: new T.MeshStandardMaterial({ color: '#d9a632', metalness: .5, roughness: .35 }),
-  hero: new T.MeshStandardMaterial({ color: '#52b0a7', emissive: '#1d5a52', emissiveIntensity: .3 }),
-};
 function mesh(geometry: T.BufferGeometry, material: T.Material, y: number) {
   const m = new T.Mesh(geometry, material);
   m.position.y = y;
@@ -174,12 +168,14 @@ export async function drawBoard(group: T.Group, torches: Torchlight, spec: Board
     }
     const p = prop.prefab;
     if (prop.kind === 'door') {
+      const approach = spec.rooms.find(r => r.id === prop.room)?.tiles.map(hexToWorld) ?? [];
+      holder.rotation.y = thresholdYaw(x, z, approach, holder.rotation.y);
       const gate = await placedKit('kenney-gate', 1.7, true);
       // An open door lies flat in its hex.
       if (prop.open) { gate.rotation.x = -Math.PI / 2; gate.scale.multiplyScalar(.55); gate.position.y = .05; }
       holder.add(gate);
     } else if (prop.kind === 'chest') {
-      holder.add(await placedKit('kenney-chest', .75, true));
+      holder.add(chestLook());
       if (/goal/i.test(p)) { const glow = new T.PointLight('#ffd060', 2.5, 2.5); glow.position.y = .8; holder.add(glow); }
     } else if (prop.kind === 'loot') {
       // A small heap of flat coins.
@@ -212,24 +208,6 @@ export async function drawBoard(group: T.Group, torches: Torchlight, spec: Board
   }));
 }
 
-/** A figure on its base ring; the model loads asynchronously. */
-export function standFigure(hex: Hex, plate: T.Material, recipe: Parameters<typeof buildFigure>[0], size: number) {
-  const { x, z } = hexToWorld(hex);
-  const figure = new T.Group();
-  figure.position.set(x, 0, z);
-  const base = new T.Mesh(ringGeometry, plate);
-  base.position.y = .05;
-  base.castShadow = base.receiveShadow = true;
-  figure.add(base);
-  const loaded = buildFigure(recipe, size).then(built => {
-    built.object.position.y = .1;
-    built.object.rotation.y = ((Math.abs(seedOf(hex)) % 7) - 3) * .2;
-    figure.add(built.object);
-    return built;
-  });
-  return { figure, loaded };
-}
-
 /** Points the camera at the board and fits the moon's shadow to it. */
 export function frameBoard(group: T.Object3D, camera: T.PerspectiveCamera, target: T.Vector3, moon: T.DirectionalLight, focus?: T.Box3) {
   const box = new T.Box3().setFromObject(group);
@@ -244,4 +222,15 @@ export function frameBoard(group: T.Object3D, camera: T.PerspectiveCamera, targe
   moon.target.position.copy(center);
   moon.position.copy(center).add(new T.Vector3(-8, 16, 10));
   camera.position.copy(center).add(new T.Vector3(0, 1.9, 1.15).multiplyScalar(radius));
+}
+
+/** The threshold runs perpendicular to the approach, including two-hex approaches. */
+export function thresholdYaw(x: number, z: number, tiles: {x: number; z: number}[], fallback = 0, spacing = Math.sqrt(3)) {
+  let dx = 0, dz = 0;
+  for (const t of tiles) {
+    if (Math.abs(Math.hypot(t.x - x, t.z - z) - spacing) > .05) continue;
+    dx += t.x - x;
+    dz += t.z - z;
+  }
+  return Math.hypot(dx, dz) > .1 ? Math.atan2(dx, dz) : fallback;
 }

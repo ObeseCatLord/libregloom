@@ -72,5 +72,5 @@ test('the scenarios\' monsters and the starting heroes all resolve to art', { sk
     assert.ok(wantSprite.has(classId) ? spriteFor(classId) : wantModel.has(classId) ? modelFor(classId, 'monster') : null, classId);
   }
   for (const id of ['bruiser', 'cragheart', 'silent-knife', 'spellweaver', 'tinkerer']) assert.ok(modelFor(id, 'hero'), id);
-  assert.equal(modelFor('mindthief', 'hero'), null, 'the pack has no Mindthief: that class keeps its usual figure');
+  assert.equal(modelFor('mindthief', 'hero'), 'Mindthief', 'optional pack key for Mindthief');
 });

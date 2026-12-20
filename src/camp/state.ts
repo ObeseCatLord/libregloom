@@ -12,6 +12,10 @@ export const MAX_PARTY = 4;
 /** What a finished table leaves for the banner in camp. */
 export interface CampResult {
   scenario: string; title: string; success: boolean; level: number;
+  /** Resolved numbered-treasure rewards, kept with the result so every camp client can disclose them without an import. */
+  treasureRewards?: Record<string, string>;
+  /** The campaign's recorded outcome, including scenario rewards and track changes. */
+  campaignEvent?: string;
   members: { id: string; name: string; xp: number; gold: number; treasures: string[]; resources?: Record<string, number>; checks?: number }[];
 }
 

@@ -15,6 +15,7 @@ import { heldRules, covers, applyBonus, applyDouble, guards, describeRule, ruleK
 import { areaLegal, areaTargets, bonusText, choiceFor, commandSub, commandTargets, drawnRoute, isAuto, isPositive, payable, placeArea, stepLines, summonDef, type Choice, type HeroTurn } from '../engine/hero-turn';
 import { boardOf } from '../engine/geometry';
 import { replayFrom } from './replay-span';
+import { journalDetails } from './journal';
 import type { BlastAct, TileAct } from '../engine/text-rules';
 import { blastVictims, createHexes, wallAdjacent, DESTROYERS, DESTRUCTION, obstacleAt, propHere, tokenAt, trapAt } from '../engine/tiles';
 import { chosenOption, narrow, pendingOf, remaining, type Direct, type Extra, type MonsterMode, type MonsterStep, type MonsterTurn } from './monster-state';
@@ -58,8 +59,13 @@ export interface Figure {
 }
 /** An item a character brought: ready, spent, consumed or active, with use circles counted. */
 export interface TableItem { id: string; name: string; slot: string; usage: string; state: 'ready' | 'spent' | 'consumed' | 'active'; used: number; uses: number; rows: string[] }
+/** A ready item that may be spent in response to an incoming attack. */
+export interface DefenceItem { index: number; name: string; shield: number; reduce: number; retaliate: number; disadvantage: boolean; negate: boolean }
 /** The attack a played card half sets up, so the resolver opens with its values. */
 export interface PendingAttack { hero: string; value: number; range: number; target: number; pierce: number; conditions: string[]; push: number; pull: number; area: boolean; curse: boolean; source: string }
+export interface AttackAction { type: 'attack'; attacker: string; target: string; value: number; pierce?: number; conditions?: Condition[]; mode?: 'advantage' | 'disadvantage' | 'normal'; curse?: boolean; /** The host's ruling: these modifier cards come off the deck first, in this order (what a GM draws to see an attack resolve). */ force?: string[]; /** Engine attacks resolve as one operation, without pausing for item confirmation. */ auto?: boolean; /** Ready defensive item indexes to spend for this attack. */ defend?: number[] }
+/** An attack paused while its target decides whether to spend a defensive item. */
+export interface PendingDefence { attacker: string; target: string; items: DefenceItem[]; attack: Omit<AttackAction, 'type' | 'auto' | 'defend'> }
 export interface Deck { draw: string[]; discard: string[]; reshuffle: boolean }
 export interface MonsterDeck { draw: number[]; discard: number[]; current: number | null }
 export type Plan = { cards: [number, number]; lead: number } | { rest: true };
@@ -122,6 +128,8 @@ export interface PlayState {
   /** Special rules already fired (once rules, and always rules per round), and rules turned off. */
   rulesFired?: string[]; rulesDisabled?: string[];
   pendingAttack?: PendingAttack | null;
+  /** A manual attack waits here until its target uses or declines an eligible defensive item. */
+  pendingDefence?: PendingDefence | null;
   /** Character cards run an action at a time (src/engine/hero-turn.ts); absent on tables saved before. */
   heroMode?: 'auto';
   /** The card half being played, with what is left of it. */
@@ -182,11 +190,13 @@ export type Action =
   | { type: 'plan'; plan: Plan | null; hero?: string; own?: boolean }
   /** `lose`: the host names which discard is lost (the draw override); without it the card is drawn at random. `gm`: made in GM mode, so it waits for Commit with the rest of the batch. */
   | { type: 'short-rest'; redraw?: boolean; hero?: string; lose?: number; gm?: boolean }
-  | { type: 'swap-order'; index: number; reason?: string }
+  | { type: 'swap-order'; index: number; nextIndex?: number; reason?: string }
   | { type: 'use'; card: number | 'basic'; half: Half; consume?: boolean }
   | { type: 'unuse' }
   | { type: 'move'; figure: string; hex: Hex; reason?: string; forced?: 'push' | 'pull'; path?: Hex[]; by?: string; amount?: number; /** A planned walk (monster turns): the hexes crossed, and which of them spring traps. */ route?: Hex[]; springs?: Hex[] }
-  | { type: 'attack'; attacker: string; target: string; value: number; pierce?: number; conditions?: Condition[]; mode?: 'advantage' | 'disadvantage' | 'normal'; curse?: boolean; /** The host's ruling: these modifier cards come off the deck first, in this order (what a GM draws to see an attack resolve). */ force?: string[] }
+  | AttackAction
+  /** Answer the defensive-item prompt raised by a manual attack. Omitting `items` skips it. */
+  | { type: 'defend'; items?: number[] }
   | { type: 'monster'; step: MonsterStep }
   | { type: 'hero'; step: HeroStep }
   | { type: 'monster-mode'; mode: MonsterMode }
@@ -443,6 +453,8 @@ export function createRules(content: Content) {
   const heroOf = (s: PlayState, id: string) => s.heroes.find(h => h.id === id);
   const shown = (s: PlayState, room: string) => s.revealed.includes(room);
   const visible = (s: PlayState, f: Figure) => f.alive && ((f.kind !== 'monster' && f.kind !== 'objective') || shown(s, f.room));
+  const onTrack = (s: PlayState, e: OrderEntry) => e.kind === 'hero' ? !heroOf(s, e.id)?.exhausted
+    : s.figures.some(f => visible(s, f) && f.kind === 'monster' && f.classId === e.classId);
   const current = (s: PlayState) => (s.phase === 'turns' ? s.order[s.turn] : undefined);
   const blocking = (s: PlayState, hex: Hex) => s.props.some(p => !p.gone && p.kind === 'obstacle' && p.hexes.some(h => hexKey(h) === hexKey(hex)));
   const occupant = (s: PlayState, hex: Hex) => s.figures.find(f => f.alive && hexKey(f.hex) === hexKey(hex));
@@ -498,6 +510,34 @@ export function createRules(content: Content) {
     const chain = [drawModifier(s, deck)];
     while (parseModifier(chain[chain.length - 1]).rolling && chain.length < 40) chain.push(drawModifier(s, deck));
     return chain;
+  }
+
+  /**
+   * Imported items retain their printed rows rather than a separate rules tree.
+   * Keep this deliberately narrow: only an item that says it works against an
+   * incoming attack becomes an optional defence prompt. Everything else remains
+   * available through the ordinary item button and its text is never guessed at.
+   */
+  function defenceOf(it: TableItem): Omit<DefenceItem, 'index' | 'name'> | null {
+    const text = it.rows.join(' ').replace(/\[[^\]]+\]/g, ' ').replace(/\s+/g, ' ');
+    if (!/(?:when|if|during|against|targeting|suffer)[^.]{0,90}(?:attack|damage)|(?:attack|damage)[^.]{0,90}(?:you|your)/i.test(text)) return null;
+    if (/\b(?:one ally|another ally|an ally|allies)\b/i.test(text)) return null;
+    const shield = Number(/\bshield\s*[:+]?\s*(\d+)/i.exec(text)?.[1] ?? 0);
+    const reduce = Number(/(?:suffer\s*)?(?:\d+\s*)?(?:less|reduce|prevent|negate)[^\.\d]{0,30}(\d+)\s*(?:damage)?/i.exec(text)?.[1]
+      ?? /\bsuffer\s+(\d+)\s+less\s+damage/i.exec(text)?.[1] ?? 0);
+    const retaliate = Number(/\bretaliate\s*[:+]?\s*(\d+)/i.exec(text)?.[1] ?? 0);
+    const disadvantage = /attacker\s+gains\s+disadvantage/i.test(text);
+    const negate = /\bnegate\s+(?:the\s+)?damage/i.test(text);
+    return shield || reduce || retaliate || disadvantage || negate ? { shield, reduce, retaliate, disadvantage, negate } : null;
+  }
+  const defenceItems = (h: Hero) => (h.items ?? []).flatMap((it, index) => {
+    const defence = (it.state === 'ready' || it.state === 'active') && defenceOf(it);
+    return defence ? [{ index, name: it.name, ...defence }] : [];
+  });
+  function useItem(h: Hero, it: TableItem) {
+    it.used++;
+    const done = !it.uses || it.used >= it.uses;
+    if (done) it.state = it.usage === 'Consumed' || it.usage === 'Lost' ? 'consumed' : it.usage === 'Spent' ? 'spent' : it.usage === 'Persistent' ? 'active' : 'ready';
   }
 
   const hasCondition = (f: Figure, c: Condition) => f.conditions.includes(c);
@@ -1039,9 +1079,7 @@ export function createRules(content: Content) {
     // Skip entries whose figures are all gone.
     while (s.turn < s.order.length) {
       const e = s.order[s.turn];
-      const live = e.kind === 'hero' ? !heroOf(s, e.id)?.exhausted
-        : s.figures.some(f => visible(s, f) && f.kind === 'monster' && f.classId === e.classId);
-      if (live) break;
+      if (onTrack(s, e)) break;
       s.turn++;
     }
     if (s.turn >= s.order.length) return text + endRound(s);
@@ -1592,6 +1630,10 @@ export function createRules(content: Content) {
           // A focus that fell leaves the rest of the card's attacks to the focus rules (a new focus): they are not made here.
           if (!live?.alive || !me?.alive) { dropped = rounds.length - i; break; }
           next = act(next, 0, { type: 'attack', attacker: a.id, target: target!.id, value: r.value, pierce: r.pierce, conditions: r.conditions, curse: r.curse, ...(mode ? { mode } : {}) });
+          if (next.pendingDefence) {
+            next.monsterTurn!.defending = { target: target!.id, rounds: structuredClone(rounds), next: i + 1, forces: structuredClone(forces), logs: [...log], ...(mode ? { mode } : {}) };
+            return next;
+          }
           log.push(next.event ?? '');
           const hit = fig(next, target!.id);
           if (hit?.alive && fig(next, a.id)?.alive) {
@@ -1608,6 +1650,11 @@ export function createRules(content: Content) {
         next.event += settle(next, t);
         if (dropped) next.event += ` ${dropped} more attack${dropped === 1 ? '' : 's'} on the card went unmade: the focus fell.`;
         return next;
+      }
+      case 'finish': {
+        need(mt?.figure && !mt.defending && !pendingOf(mt, name), 'There is no monster attack to finish.');
+        s.event = settle(s, mt!).trim();
+        return s;
       }
       case 'manual': {
         need(!mt?.figure && !mt?.manual, 'A figure is already acting.');
@@ -2131,7 +2178,7 @@ export function createRules(content: Content) {
           }
           const modeHere = bothHere ? (mode === 'disadvantage' ? 'normal' : 'advantage') : mode;
           if (xpGain && ownHero) { ownHero.xp += xpGain; text += ` ${owner.member.name} gains ${xpGain} XP.`; }
-          run({ type: 'attack', attacker: ht!.hero, target: id, value, pierce, conditions: [...new Set(conds)].filter(x => (conditionNames as readonly string[]).includes(x)) as Condition[], mode: modeHere, curse: af.curse });
+          run({ type: 'attack', attacker: ht!.hero, target: id, value, pierce, conditions: [...new Set(conds)].filter(x => (conditionNames as readonly string[]).includes(x)) as Condition[], mode: modeHere, curse: af.curse, auto: true });
           const t = fig(cur, id);
           { const th = ownerOf(cur, ht!.hero); if (th && th.id === ht!.hero) { th.tally ??= { moved: 0, dealt: 0, killed: false }; th.tally.dealt += cur.lastDraw?.damage ?? 0; if (t && !t.alive) { th.tally.killed = true; killedNow = true; } } else if (t && !t.alive) killedNow = true; }
           const nulled = cur.lastDraw?.chosen.includes('null');
@@ -2325,7 +2372,8 @@ export function createRules(content: Content) {
       return named ?? hero;
     };
     const actor = seat === 0 ? 'Host' : `Seat ${seat + 1}`;
-    if (s.result && !['result', 'note', 'propose', 'dismiss', 'hp', 'condition', 'zone', 'xp', 'item', 'gm'].includes(action.type)) throw Error('The scenario is over.');
+    if (s.result && !['result', 'note', 'propose', 'dismiss', 'hp', 'condition', 'zone', 'xp', 'item', 'gm', 'defend'].includes(action.type)) throw Error('The scenario is over.');
+    if (s.pendingDefence && !['defend', 'note', 'propose'].includes(action.type)) throw Error('Wait for the target to use or skip its defensive item.');
     switch (action.type) {
       case 'claim': {
         const target = heroOf(s, action.hero);
@@ -2407,9 +2455,14 @@ export function createRules(content: Content) {
         return s;
       }
       case 'swap-order': {
+        need(seat === 0, 'Only the host can reorder initiative.');
         need(s.phase === 'turns' && action.index > s.turn && action.index + 1 < s.order.length, 'Choose two upcoming turns.');
-        const [a, b] = [s.order[action.index], s.order[action.index + 1]];
-        [s.order[action.index], s.order[action.index + 1]] = [b, a];
+        // Old journals swap adjacent raw entries. A visible pair may straddle a defeated group.
+        const next = action.nextIndex ?? action.index + 1;
+        if (action.nextIndex !== undefined) need(next > action.index && next < s.order.length &&
+          next === s.order.findIndex((e, i) => i > action.index && onTrack(s, e)), 'Choose the next visible turn.');
+        const [a, b] = [s.order[action.index], s.order[next]];
+        [s.order[action.index], s.order[next]] = [b, a];
         const name = (e: OrderEntry) => (e.kind === 'hero' ? heroOf(s, e.id)!.member.name : monsterName(e.classId));
         s.event = `${name(b)} now acts before ${name(a)}.${a.initiative !== b.initiative ? ruling(seat, action.reason) : ` Tie broken by seat ${seat + 1}.`}`;
         return s;
@@ -2489,23 +2542,101 @@ export function createRules(content: Content) {
         s.event += checkResult(s);
         return s;
       }
+      case 'defend': {
+        const pending = s.pendingDefence;
+        const target = pending && heroOf(s, pending.target);
+        need(pending && target && (seat === 0 || target.seat === seat), 'Only the target\'s player or the host can answer this defence.');
+        const selected = [...new Set(action.items ?? [])];
+        need(selected.length <= pending!.items.length && selected.every(index => Number.isInteger(index) && pending!.items.some(item => item.index === index)), 'Choose one of the offered defensive items.');
+        const names: string[] = [];
+        for (const index of selected) {
+          const it = target!.items?.[index];
+          need(it && (it.state === 'ready' || it.state === 'active') && defenceOf(it), 'That defensive item is no longer ready.');
+          names.push(it!.name);
+        }
+        delete s.pendingDefence;
+        const next = act(s, 0, { type: 'attack', ...pending!.attack, auto: true, ...(selected.length ? { defend: selected } : {}) });
+        const answer = `${target!.member.name} ${names.length ? `uses ${names.join(' and ')} in defence` : 'declines a defensive item'}.`;
+        const paused = next.monsterTurn?.defending;
+        if (paused) {
+          const logs = [...paused.logs, next.event ?? ''];
+          let resumed = next;
+          let dropped = 0;
+          // The paused attack itself may have forced its target.  Keep that
+          // effect alongside the later hits rather than dropping it while the
+          // defender was choosing an item.
+          const first = paused.rounds[paused.next - 1];
+          const firstTarget = fig(resumed, paused.target);
+          const firstAttacker = fig(resumed, resumed.monsterTurn!.figure!);
+          if (firstTarget?.alive && firstAttacker?.alive) {
+            if (first.push) paused.forces.push({ kind: 'force', how: 'push', amount: first.push, target: firstTarget.id });
+            if (first.pull) paused.forces.push({ kind: 'force', how: 'pull', amount: first.pull, target: firstTarget.id });
+          }
+          for (let i = paused.next; i < paused.rounds.length; i++) {
+            const round = paused.rounds[i];
+            const targetNow = fig(resumed, paused.target); const attackerNow = fig(resumed, next.monsterTurn!.figure!);
+            if (!targetNow?.alive || !attackerNow?.alive) { dropped = paused.rounds.length - i; break; }
+            resumed = act(resumed, 0, { type: 'attack', attacker: attackerNow.id, target: targetNow.id, value: round.value, pierce: round.pierce,
+              conditions: round.conditions.filter(x => (conditionNames as readonly string[]).includes(x)) as Condition[], curse: round.curse, ...(paused.mode ? { mode: paused.mode } : {}) });
+            // Each source of damage gets its own optional-item response. Keep
+            // the monster's remaining card state while this new hit waits.
+            if (resumed.pendingDefence) {
+              resumed.monsterTurn!.defending = { target: paused.target, rounds: structuredClone(paused.rounds), next: i + 1,
+                forces: structuredClone(paused.forces), logs, ...(paused.mode ? { mode: paused.mode } : {}) };
+              resumed.event = `${answer} ${logs.join(' ')}`.trim();
+              return resumed;
+            }
+            logs.push(resumed.event ?? '');
+            const hit = fig(resumed, paused.target);
+            if (hit?.alive && fig(resumed, attackerNow.id)?.alive) {
+              if (round.push) paused.forces.push({ kind: 'force', how: 'push', amount: round.push, target: hit.id });
+              if (round.pull) paused.forces.push({ kind: 'force', how: 'pull', amount: round.pull, target: hit.id });
+            }
+          }
+          const mt = resumed.monsterTurn!;
+          delete mt.defending;
+          (mt.attacked ??= []).push(paused.target);
+          mt.acted = true;
+          if (paused.forces.length) mt.queue = [...paused.forces, ...(mt.queue ?? [])];
+          resumed.event = `${answer} ${logs.join(' ')}${dropped ? ` ${dropped} more attack${dropped === 1 ? '' : 's'} on the card went unmade: the focus fell.` : ''}`.trim();
+          return resumed;
+        }
+        next.event = `${answer} ${next.event ?? ''}`.trim();
+        return next;
+      }
       case 'attack': {
         const a = fig(s, action.attacker); const t = fig(s, action.target);
         need(a && t && visible(s, a) && visible(s, t) && a.id !== t.id, 'Choose a visible attacker and target.');
         need(controls(s, seat, a!), 'You cannot attack with that figure.');
         need(Number.isInteger(action.value) && action.value >= 0 && action.value < 100, 'Attack value must be a whole number.');
+        const targetHero = t!.kind === 'hero' ? heroOf(s, t!.id) : undefined;
+        if (action.force?.length) need(seat === 0, 'Only the host can choose the modifier cards.');
+        const offered = targetHero && !t!.conditions.includes('impair') ? defenceItems(targetHero) : [];
+        if (!action.auto && !action.defend?.length && offered.length) {
+          const { type: _type, auto: _auto, defend: _defend, ...attack } = action;
+          s.pendingDefence = { attacker: a!.id, target: t!.id, items: offered, attack };
+          s.event = `${targetHero!.member.name} may use ${offered.map(x => x.name).join(' or ')} before ${label(s, a!.id)} attacks.`;
+          return s;
+        }
+        const itemDefences = (action.defend ?? []).map(index => {
+          need(targetHero && Number.isInteger(index), 'Only a character can use a defensive item.');
+          const item = targetHero!.items?.[index];
+          const effect = item && defenceOf(item);
+          need(item && effect && (item.state === 'ready' || item.state === 'active'), 'That defensive item is not ready.');
+          return { item: item!, effect: effect! };
+        });
+        for (const { item } of itemDefences) useItem(targetHero!, item);
         const deck = deckOf(s, a!);
         let value = action.value + (t!.conditions.includes('poison') ? 1 : 0);
-        const targetHero = t!.kind === 'hero' ? heroOf(s, t!.id) : undefined;
         const guardsOn = targetHero ? heldRules(content, targetHero) : [];
         const baseMode = action.mode === 'normal' ? undefined : action.mode ?? (a!.conditions.includes('strengthen') && !a!.conditions.includes('muddle') ? 'advantage'
           : a!.conditions.includes('muddle') && !a!.conditions.includes('strengthen') ? 'disadvantage' : undefined);
         // A card that gives attacks against its character disadvantage (cancels advantage).
-        const mode = guards(guardsOn, 'disadvantage').length ? (baseMode === 'advantage' ? undefined : 'disadvantage') : baseMode;
+        const mode = guards(guardsOn, 'disadvantage').length || itemDefences.some(x => x.effect.disadvantage)
+          ? (baseMode === 'advantage' ? undefined : 'disadvantage') : baseMode;
         // Advantage and disadvantage draw two chains and keep one; rolling
         // cards add up within a chain (a simplification the table can correct).
         if (action.force?.length) {
-          need(seat === 0, 'Only the host can choose the modifier cards.');
           // Each card named comes out of the draw pile (or the discard, or the supply) and goes on top, in order.
           for (const card of [...action.force].reverse()) {
             need(typeof card === 'string' && card.length > 0 && card.length < 12, 'Choose modifier cards from the list.');
@@ -2528,9 +2659,13 @@ export function createRules(content: Content) {
         // Shield and retaliate a card grants for the next few attacks against its character.
         const defends = guards(guardsOn, 'defend');
         for (const d of defends) { bonus.shield += d.rule.shield; bonus.retaliate += d.rule.retaliate; }
-        const shield = Math.max(0, (st?.shield ?? 0) + t!.shield + bonus.shield - (action.pierce ?? 0));
-        const dealt = Math.max(0, value - shield);
+        const itemShield = itemDefences.reduce((total, item) => total + item.effect.shield, 0);
+        const reduced = itemDefences.reduce((total, item) => total + item.effect.reduce, 0);
+        const itemRetaliate = itemDefences.reduce((total, item) => total + item.effect.retaliate, 0);
+        const shield = Math.max(0, (st?.shield ?? 0) + t!.shield + bonus.shield + itemShield - (action.pierce ?? 0));
+        const dealt = itemDefences.some(x => x.effect.negate) ? 0 : Math.max(0, value - shield - reduced);
         let text = `${label(s, a!.id)} attacks ${label(s, t!.id)}: ${action.value}${t!.conditions.includes('poison') ? ' +1 poison' : ''}, draws ${cards.join(' and ')}${mode ? ` (${mode}, uses ${chosen})` : ''} = ${value}${shield ? `, shield ${shield}` : ''}.`;
+        if (itemDefences.length) text += ` ${targetHero!.member.name} uses ${itemDefences.map(x => x.item.name).join(' and ')}${itemDefences.some(x => x.effect.negate) ? ', negating the damage' : reduced ? `, reducing damage by ${reduced}` : ''}.`;
         text += damage(s, t!, dealt, 'attack') || ` No damage.`;
         for (const e of effects.flatMap(x => x.infuse)) { s.elements[e] = 2; text += ` Infused ${e}.`; }
         // Digital tables resolve Bless/Curse modifier icons by hand, as before.
@@ -2546,7 +2681,7 @@ export function createRules(content: Content) {
         }
         // A "Bless" modifier blesses the attacker (rolling cards keep their effects).
         if (modern && a!.alive && effects.some(x => x.bless)) text += addModifierCard(s, a!, 'bless');
-        const retaliate = (st?.retaliate ?? 0) + t!.retaliate + bonus.retaliate;
+        const retaliate = (st?.retaliate ?? 0) + t!.retaliate + bonus.retaliate + itemRetaliate;
         if (retaliate && a!.alive && t!.alive && distance(a!.hex, t!.hex) <= (st?.retaliateRange ?? 1)) text += damage(s, a!, retaliate, 'retaliate');
         if (targetHero && retaliate && a!.alive && t!.alive && distance(a!.hex, t!.hex) <= (st?.retaliateRange ?? 1)) {
           // "Gain Experience the next time you retaliate this round."
@@ -2739,6 +2874,7 @@ export function createRules(content: Content) {
       case 'summon': {
         const h = heroOf(s, action.owner);
         need(h && !h.exhausted && (h.seat === seat || seat === 0), 'Summon with your own character.');
+        need(entry?.kind === 'hero' && entry.id === h!.id, "Summons are placed on their owner's turn.");
         const def = content.summons.get(action.summon);
         need(def && def.classId === h!.member.classId, 'That summon belongs to another class.');
         need(Number.isInteger(action.hex?.q) && Number.isInteger(action.hex?.r), 'Summon into a hex.');
@@ -2765,9 +2901,7 @@ export function createRules(content: Content) {
         if (action.to === 'use') {
           need(it!.state === 'ready' || it!.state === 'active', `${it!.name} is ${it!.state}.`);
           need(!fig(s, h!.id)?.conditions.includes('impair'), 'An impaired character cannot use items.');
-          it!.used++;
-          const done = !it!.uses || it!.used >= it!.uses;
-          if (done) it!.state = it!.usage === 'Consumed' || it!.usage === 'Lost' ? 'consumed' : it!.usage === 'Spent' ? 'spent' : it!.usage === 'Persistent' ? 'active' : 'ready';
+          useItem(h!, it!);
           s.event = `${h!.member.name} uses ${it!.name}${it!.uses ? ` (${Math.min(it!.used, it!.uses)}/${it!.uses})` : ''}${it!.state !== 'ready' ? `; it is ${it!.state}` : ''}. ${it!.rows.join(' ')}`.trim();
         } else {
           it!.state = action.to; if (action.to === 'ready') it!.used = 0;
@@ -2820,6 +2954,10 @@ export function createRules(content: Content) {
       if (mover && (mover.kind === 'hero' || mover.kind === 'summon')) throw Error('Move with the card: play its move and draw the path, or use GM mode to place a figure by hand.');
     }
     if (!isPlayerId(seat)) throw Error('Unknown player.');
+    // `auto` and `defend` only bridge the internal pause/resume path.  A
+    // journal/client command must not be able to bypass the defender's choice
+    // or spend an item on the defender's behalf.
+    if (action.type === 'attack' && (action.auto !== undefined || action.defend !== undefined)) throw Error('Attack continuation fields are reserved for the rules engine.');
     if (action.type === 'rollback') {
       const prior = history[action.to];
       if (seat !== 0 || command.revision !== revision || !Number.isSafeInteger(action.to) || !prior || action.to >= revision) {
@@ -2934,6 +3072,7 @@ export function createRules(content: Content) {
         hand: own ? faces(h.hand, h) : null,
         discard: faces(h.discard, h), lost: faces(h.lost, h), active: faces(h.active, h),
         modifiers: { draw: h.deck.draw.length, pool: tally(h.deck.draw), discard: h.deck.discard, reshuffle: h.deck.reshuffle, bless: h.deck.draw.filter(c => c === 'bless').length, curse: h.deck.draw.filter(c => c === 'curse').length },
+        rewards: (h.treasures ?? []).map(n => 'Treasure ' + n + ' — ' + (content.treasureLabels?.[Number(n) - 1] || 'See the scenario book')),
         resources: h.resources ?? null, treasures: h.treasures ?? [], campaignId: h.member.campaignId,
         items: (h.items ?? []).map((i, index) => ({ ...i, index })),
         persistentBonus: persistentBonus(s, f), uses: h.uses ?? {},
@@ -2943,7 +3082,14 @@ export function createRules(content: Content) {
     const figures = s.figures.filter(f => visible(s, f)).map(f => {
       const st = figureStats(s, f);
       const sm = f.summon;
-      return { ...f, label: label(s, f.id),
+      const passive = persistentBonus(s, f);
+      const owner = f.kind === 'hero' ? heroOf(s, f.id) : undefined;
+      if (owner) for (const { rule } of guards(heldRules(content, owner), 'defend')) {
+        passive.shield += rule.shield;
+        passive.retaliate += rule.retaliate;
+      }
+      return { ...f, defence: { shield: (st?.shield ?? 0) + f.shield + passive.shield, retaliate: (st?.retaliate ?? 0) + f.retaliate + passive.retaliate },
+        passive, label: label(s, f.id),
         stats: st ? statLine(st) : sm ? [`${f.maxHp} HP`, `Move ${sm.move}${sm.flying ? ' (flying)' : ''}`, `Attack ${sm.attack}`, sm.range ? `Range ${sm.range}` : '', ...sm.notes].filter(Boolean).join(' · ') : null,
         base: st ? { move: st.move, attack: st.attack, range: st.range, shield: st.shield, retaliate: st.retaliate, pierce: st.pierce, conditions: st.conditions.map(c => c.toLowerCase()) }
           : sm ? { move: sm.move, attack: sm.attack, range: sm.range, shield: 0, retaliate: 0, pierce: 0, conditions: [] as string[] } : null,
@@ -2973,8 +3119,12 @@ export function createRules(content: Content) {
           current: deck.current,
         };
       });
+    const defeated = s.figures.filter(f => !f.alive && (f.kind === 'hero' || shown(s, f.room))).map(f => ({ ...f, label: label(s, f.id) }));
     const hiddenMonsters = s.figures.filter(f => f.alive && f.kind === 'monster' && !shown(s, f.room)).length;
     const name = (e: OrderEntry) => (e.kind === 'hero' ? heroOf(s, e.id)!.member.name : monsterName(e.classId));
+    const order = s.order.flatMap((e, index) => {
+      return onTrack(s, e) ? [{ ...e, index, name: name(e), current: s.phase === 'turns' && index === s.turn, done: s.phase === 'turns' && index < s.turn }] : [];
+    });
     return {
       /** The characters this seat plays, in table order (every one when it is the only seat). */
       controls: s.heroes.filter(controlled).map(h => h.id),
@@ -2985,6 +3135,7 @@ export function createRules(content: Content) {
       art: { edition: String((scenario as { edition?: string }).edition ?? ''), index: String((scenario as { index?: string }).index ?? ''), layout: String((scenario as { layout?: string }).layout ?? '') },
       lootDeck: s.lootDeck ? { draw: s.lootDeck.draw.length, drawn: s.lootDeck.drawn } : null,
       pendingAttack: s.pendingAttack ?? null,
+      pendingDefence: s.pendingDefence ? { attacker: s.pendingDefence.attacker, target: s.pendingDefence.target, items: s.pendingDefence.items } : null,
       heroMode: s.heroMode ?? null,
       hero: s.heroTurn ? (() => {
         const ht = s.heroTurn!;
@@ -3025,9 +3176,9 @@ export function createRules(content: Content) {
         /** What the tokens on the board are worth, for their popups: a trap's damage, the gold in a coin, whether coins draw loot cards instead. */
         tokens: { trapDamage: trapDamage(s), goldPerCoin: GOLD_PER_COIN[Math.min(7, s.level)], lootCards: Boolean(s.lootDeck) },
       },
-      figures, fallen, heroes, monsterClasses, hiddenMonsters,
-      order: s.order.map((e, i) => ({ ...e, name: name(e), current: s.phase === 'turns' && i === s.turn, done: s.phase === 'turns' && i < s.turn })),
-      current: entry ? { ...entry, name: name(entry) } : null,
+      figures, defeated, fallen, heroes, monsterClasses, hiddenMonsters,
+      order,
+      current: order.find(e => e.current) ?? null,
       elements: s.elements,
       monsterModifiers: { draw: s.monsterModifiers.draw.length, pool: tally(s.monsterModifiers.draw), discard: s.monsterModifiers.discard, reshuffle: s.monsterModifiers.reshuffle, bless: s.monsterModifiers.draw.filter(c => c === 'bless').length, curse: s.monsterModifiers.draw.filter(c => c === 'curse').length },
       lastDraw: s.lastDraw, proposal: s.proposal,
@@ -3037,7 +3188,7 @@ export function createRules(content: Content) {
       uses: Object.fromEntries(s.heroes.map(h => [h.id, h.uses ?? {}])),
       initiatives: s.initiatives ?? {},
       monsters: monstersView(s),
-      log: history.map((h, i) => ({ revision: i, text: h.event ?? '', active: active.has(i), round: h.round, ...(replayFrom(h, i) !== null ? { from: replayFrom(h, i)! } : {}),
+      log: history.map((h, i) => ({ revision: i, text: h.event ?? '', ...journalDetails(h.event ?? '', h.lastDraw), active: active.has(i), round: h.round, ...(replayFrom(h, i) !== null ? { from: replayFrom(h, i)! } : {}),
         ...(h.batchFrom !== undefined ? { batchFrom: h.batchFrom } : {}),
         ...(history.some((b, r) => b.batchFrom !== undefined && b.batchFrom < i && i < r && active.has(r)) ? { grouped: true } : {}) })),
     };

@@ -1,22 +1,12 @@
-// A class's figure for the camp: one small turntable in the character's modal and a still on every party card. One
-// WebGL renderer serves them all (a context per card would not last), and the model for a class comes through
-// `figureRecipe`, so a better model per class swaps in with `registerClassModel`. The stand-ins are the CC0 kit
-// figures of src/art/kit.ts. Where the owner's private model pack is on this client (the same optional ZIP the play table
-// uses, src/art/skin/library.ts), a class that has a model in it stands as that model instead; the pack is never bundled.
+// Shared class art for party stills and the camp turntable.
+import { token, crestReady } from '../art/skin/tokens';
 import * as T from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { noDraw } from '../gl';
-import { buildFigure, heroRecipe, type Figure, type Recipe } from '../art/kit';
+import type { Figure } from '../art/kit';
 import { library } from '../art/skin/library';
 import { modelFor } from '../art/skin/figures';
 import type { Pack } from '../art/skin/figures';
-
-const overrides = new Map<string, Recipe>();
-/** Gives a class its own figure (a recipe over the kit, or a model of its own once the kit can load one). */
-export const registerClassModel = (classId: string, recipe: Recipe) => { overrides.set(classId, recipe); built.delete(classId); stills.delete(classId); };
-const hash = (s: string) => [...s].reduce((n, c) => (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0, 7);
-/** The recipe for a class: its own if it has one, else the kit's recipe for the class, else a stand-in picked from the id. */
-export const figureRecipe = (classId: string): Recipe => overrides.get(classId) ?? heroRecipe(classId, hash(classId));
 
 const HEIGHT = 1.8;
 let gl: { renderer: T.WebGLRenderer; scene: T.Scene; camera: T.PerspectiveCamera } | null | undefined;
@@ -76,12 +66,15 @@ function standee(model: T.Object3D): Figure {
 
 const built = new Map<string, Promise<Figure>>();
 async function makeFigure(classId: string): Promise<Figure> {
-  const name = overrides.has(classId) ? null : modelFor(classId, 'hero');
+  const name = modelFor(classId, 'hero');
   if (name) {
     const model = (await settledPack())?.models.get(name);
     if (model) return standee(model);
   }
-  return buildFigure(figureRecipe(classId), HEIGHT);
+  const object = token(classId, 'hero');
+  object.scale.setScalar(HEIGHT / 40.5);
+  await crestReady(classId);
+  return { object };
 }
 const figureOf = (classId: string) => {
   if (!built.has(classId)) built.set(classId, makeFigure(classId));

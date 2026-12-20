@@ -72,8 +72,6 @@ export function peoplePanel(info: PeopleInfo, io: PeopleIO): HTMLElement {
       mine.length ? h('ul', { class: 'pchips' }, ...mine.map(c => chip(c, p))) : null);
   };
 
-  const unclaimed = free.filter(c => !c.bench);
-  const bench = free.filter(c => c.bench);
   return h('section', { class: 'people', 'aria-label': 'Players', 'data-testid': 'people' },
     h('div', { class: 'people-head' }, h('h3', {}, `Players (${info.players.length})`),
       roomLink ? h('span', { class: 'room-link-box' }, btn('Copy room link', () => io.copy(roomLink, 'Room link'), 'btn tiny', { 'data-testid': 'room-link', title: 'One link for everyone: opening it makes a new player.' }),
@@ -81,6 +79,5 @@ export function peoplePanel(info: PeopleInfo, io: PeopleIO): HTMLElement {
       host && io.invite ? btn('Make a player link', () => io.invite!(), 'btn tiny', { 'data-testid': 'new-player-link', title: 'For one person: it opens as the same player on any device.' }) : null),
     h('label', { class: 'your-name' }, 'Your name ', nameInput),
     h('ul', { class: 'people-list' }, ...info.players.map(row)),
-    unclaimed.length ? h('div', { class: 'people-free', 'data-testid': 'uncontrolled' }, h('span', { class: 'muted' }, 'Nobody controls these, so they wait: '), h('ul', { class: 'pchips' }, ...unclaimed.map(c => chip(c, null)))) : null,
-    bench.length ? h('div', { class: 'people-free on-bench' }, h('span', { class: 'muted' }, 'On the bench: '), h('ul', { class: 'pchips' }, ...bench.map(c => chip(c, null)))) : null);
+    free.length ? h('div', { class: 'people-free on-bench' }, h('span', { class: 'muted' }, 'Available to play: '), h('ul', { class: 'pchips' }, ...free.map(c => chip(c, null)))) : null);
 }

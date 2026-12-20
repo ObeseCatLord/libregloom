@@ -5,10 +5,12 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeRenderer, noDraw } from '../gl';
 import { hexKey, hexToWorld, type Hex } from '../hex';
-import { heroRecipe, monsterRecipe } from '../art/kit';
+import { miniature, instance, modelFor } from '../art/skin/figures';
+import { STUDY_SCALE } from '../art/skin/mapping';
+import { token } from '../art/skin/tokens';
 import { Torchlight } from '../art/torchlight';
 import { FLOOR_TOP } from '../art/floor';
-import { drawBoard, frameBoard, ring, standFigure, tileGeometry, type Pickable } from '../art/scenario-board';
+import { drawBoard, frameBoard, tileGeometry, type Pickable } from '../art/scenario-board';
 import { ArtBoard, ART_LIFT, type ArtFigure } from '../art/skin/board';
 import { artFor, library, type ArtKey } from '../art/skin/library';
 import { transferStatus } from '../assets/status';
@@ -642,12 +644,21 @@ export class PlayScene {
     });
   }
 
-  /** The usual figure: a base ring and a kitbashed model. */
+  private packModel(f: FigureView) {
+    const name = modelFor(f.classId, f.kind);
+    return name ? library.pack.value?.models.get(name) : undefined;
+  }
   private stand(f: FigureView, hex: Hex) {
-    const foe = f.kind === 'monster' || (f.kind === 'objective' && !f.ally);
-    const plate = foe ? ring[f.elite ? 'elite' : 'normal'] : ring.hero;
-    const recipe = foe ? monsterRecipe(f.classId) : heroRecipe(f.classId, f.controller ?? 0);
-    return standFigure(hex, plate, recipe, f.kind === 'monster' ? 1.25 : 1.35);
+    const source = this.packModel(f);
+    const body = source ? instance(source) : token(f.classId, f.kind);
+    const hero = f.kind !== 'monster' && (f.kind !== 'objective' || f.ally);
+    const figure = new T.Group();
+    const stand = miniature(body, Boolean(hero), undefined, f.elite);
+    stand.scale.setScalar(STUDY_SCALE);
+    figure.add(stand);
+    const { x, z } = hexToWorld(hex);
+    figure.position.set(x, 0, z);
+    return { figure, loaded: Promise.resolve({} as { mixer?: T.AnimationMixer; light?: T.PointLight }) };
   }
   /** A figure in the authored art's style: the same group (id, plate, movement) with the art as its visual. */
   private standArt(hex: Hex, art: ArtFigure) {
@@ -661,7 +672,7 @@ export class PlayScene {
   /** The art board when this client has the scenario's art loaded and it fits; starts the load (once) when it does not. */
   private useArt(view: PlayView): ArtBoard | null {
     const key = artFor(view.art);
-    if (!key) { this.dropArt(); return null; }
+    if (!key) { library.requestPack(); this.dropArt(); return null; }
     library.request(key);
     library.requestPack();
     if (this.art && this.art.key === key) { this.art.setPack(library.pack.value ?? null); return this.art; }
@@ -786,8 +797,8 @@ export class PlayScene {
     const { figure, loaded } = art ? this.standArt(hex, art) : this.stand(f, hex);
     figure.name = name;
     const fade = (root: T.Object3D) => root.traverse(o => {
-      const m = o as T.Mesh;
-      if (!m.isMesh || m.userData.ghosted) return;
+      const m = o as T.Mesh | T.Sprite;
+      if (!(m instanceof T.Mesh || m instanceof T.Sprite) || m.userData.ghosted) return;
       m.userData.ghosted = true;
       m.castShadow = false;
       const fadeOne = (mat: T.Material) => { const c = mat.clone(); c.transparent = true; c.opacity = Math.min(c.opacity, .42); c.depthWrite = false; return c; };
@@ -803,7 +814,7 @@ export class PlayScene {
   private updateGhost(view: PlayView, g?: Ghost) {
     const f = g ? view.figures.find(x => x.id === g.figure) : undefined;
     if (!g || !f) { if (this.ghost) this.ghost.group.visible = false; return; }
-    const look = `${f.kind}:${f.classId}:${f.elite}:${this.art?.lookOf(f) ?? ''}`;
+    const look = `${f.kind}:${f.classId}:${f.elite}:${this.art?.lookOf(f) ?? this.packModel(f)?.uuid ?? 'standee'}`;
     if (!this.ghost || this.ghost.look !== look) {
       this.ghost?.group.removeFromParent();
       this.ghost = { look, group: this.ghostOf(f, g.hex, `ghost:${f.id}`) };
@@ -820,7 +831,7 @@ export class PlayScene {
     for (const g of list) {
       const f = view.figures.find(x => x.id === g.figure);
       if (!f) continue;
-      const look = `${f.kind}:${f.classId}:${f.elite}:${this.art?.lookOf(f) ?? ''}`;
+      const look = `${f.kind}:${f.classId}:${f.elite}:${this.art?.lookOf(f) ?? this.packModel(f)?.uuid ?? 'standee'}`;
       let have = this.batchGhosts.get(g.figure);
       if (have && have.look !== look) { have.group.removeFromParent(); have = undefined; }
       if (!have) { have = { look, group: this.ghostOf(f, g.hex, `batch-ghost:${f.id}`) }; this.batchGhosts.set(g.figure, have); }
@@ -906,9 +917,9 @@ export class PlayScene {
     for (const f of list) {
       seen.add(f.id);
       const selected = f.id === selectedId;
-      const look = `${f.kind}:${f.classId}:${f.elite}:${this.art?.lookOf(f) ?? ''}`;
+      const look = `${f.kind}:${f.classId}:${f.elite}:${this.art?.lookOf(f) ?? this.packModel(f)?.uuid ?? 'standee'}`;
       let entry = this.figures.get(f.id);
-      if (entry && entry.key !== look) { entry.group.removeFromParent(); this.figures.delete(f.id); entry = undefined; }
+      if (entry && entry.key !== look) { this.pickables = this.pickables.filter(p => p.object !== entry!.group); entry.group.removeFromParent(); this.figures.delete(f.id); entry = undefined; }
       if (!entry) {
         // Objective tokens stand on the monsters' side unless they are escorts.
         const art = this.art?.figure(f) ?? null;

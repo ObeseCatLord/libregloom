@@ -71,15 +71,26 @@ export class Plate {
       this.name.textContent = f.kind === 'monster' ? `${f.label}${f.elite ? ' ★' : ''}` : f.label;
       this.el.setAttribute('aria-label', `${this.name.textContent}, ${f.hp} of ${f.maxHp} hit points`);
     }
-    const conds = f.conditions.join(',');
+    const { shield, retaliate } = f.defence;
+    const statuses: [string, number][] = f.conditions.map(c => [c, 0]);
+    if (retaliate) statuses.unshift(['retaliate', retaliate]);
+    if (shield) statuses.unshift(['shield', shield]);
+    const conds = JSON.stringify(statuses);
     if (conds !== this.conds) {
       this.conds = conds;
-      const shown = f.conditions.slice(0, 4);
-      this.tags.innerHTML = shown.map(c => `<span class="plate-cond i-${c}" title="${c}">${iconHtml(c) ?? `<b>${c.slice(0, 2)}</b>`}</span>`).join('')
-        + (f.conditions.length > shown.length ? `<span class="plate-more">+${f.conditions.length - shown.length}</span>` : '');
-      this.el.classList.toggle('has-conds', shown.length > 0);
+      this.tags.replaceChildren(...statuses.map(([name, value]) => {
+        const span = document.createElement('span');
+        span.className = 'plate-cond i-' + name;
+        span.title = value ? name + ' ' + value : name;
+        span.setAttribute('aria-label', span.title);
+        const icon = iconHtml(name);
+        if (icon) span.innerHTML = icon;
+        else span.textContent = name.slice(0, 2);
+        if (value) span.append(String(value));
+        return span;
+      }));
     }
-    this.el.classList.toggle('has-conds', f.conditions.length > 0);
+    this.el.classList.toggle('has-conds', statuses.length > 0);
   }
 }
 

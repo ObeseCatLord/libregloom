@@ -23,7 +23,9 @@ async function open(page: Page, name: string) {
 async function watchRevisions(page: Page) {
   await page.evaluate(() => {
     const w = window as unknown as { seen: number[]; playView(): { revision: number } | null; seenTimer?: number };
-    w.seen = [];
+    // Capture the initial revision even when the first click beats the 30 ms sample.
+    const initial = w.playView();
+    w.seen = initial ? [initial.revision] : [];
     w.seenTimer = window.setInterval(() => { const r = w.playView()?.revision; if (r !== undefined && w.seen.at(-1) !== r) w.seen.push(r); }, 30);
   });
   return () => page.evaluate(() => (window as unknown as { seen: number[] }).seen);

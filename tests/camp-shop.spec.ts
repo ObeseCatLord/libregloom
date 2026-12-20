@@ -23,6 +23,7 @@ async function newCampaign(page: Page, heroes: { name: string; cls: string }[]) 
   for (const h of heroes) {
     await page.getByTestId('new-character').click();
     const dlg = page.locator('dialog.new-char[open]');
+    await expect(dlg.getByLabel('Starting gold')).toHaveValue('25');
     await dlg.getByLabel('Class').selectOption({ label: h.cls });
     await dlg.getByLabel('Name').fill(h.name);
     await dlg.getByRole('button', { name: 'Create' }).click();

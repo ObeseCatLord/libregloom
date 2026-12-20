@@ -28,10 +28,10 @@ export function modelFor(classId: string, kind: string): string | null {
 }
 /**
  * The pack's hero models by class id (the GH2E and Jaws of the Lion ids). A class missing here keeps the stand-in figure:
- * Mindthief, Demolitionist, Red Guard and Voidwarden have no model in the pack yet.
+ * The optional Mindthief model may be absent from older packs.
  */
 export const HERO_MODELS: Record<string, string> = {
-  bruiser: 'Bruiser', cragheart: 'Cragheart', 'silent-knife': 'Silent-Knife', spellweaver: 'Spellweaver', tinkerer: 'Tinkerer',
+  mindthief: 'Mindthief', bruiser: 'Bruiser', cragheart: 'Cragheart', 'silent-knife': 'Silent-Knife', spellweaver: 'Spellweaver', tinkerer: 'Tinkerer',
   'two-mini': 'Wildfury', hatchet: 'Hatchet',
 };
 /** The preview's size for the supplied models inside the study-scale child. */

@@ -60,9 +60,20 @@
           </button>
           <div id="log-tools" class="log-tools-inline"></div>
           <button type="button" id="gm-toggle" class="tool-btn" aria-pressed="false" title="GM mode: place figures anywhere and edit the table by hand">GM mode</button>
+          <div id="board-help">
+            <button type="button" id="ping-tile" class="tool-btn" aria-pressed="false" title="Ping the next tile or piece (Ctrl-click)">Ping</button>
+            <button type="button" id="tutorial" class="tool-btn">Tutorial</button>
+            <details id="found-loot" hidden><summary>Treasure</summary><div></div></details>
+          </div>
           <button type="button" id="top-view" class="tool-btn" aria-pressed="false">Top view</button>
         </div>
       </div>
+
+      <dialog id="guide" aria-labelledby="lesson">
+        <form method="dialog"><button aria-label="Close tutorial">×</button></form>
+        <section aria-live="polite"><h2 id="lesson"></h2><p></p></section>
+        <button id="guide-back">Back</button> <button id="guide-next">Next</button>
+      </dialog>
 
       <!-- Middle right: the elements, a vertical strip. -->
       <div id="elements-wrap" class="elements-bar" hidden>

@@ -12,6 +12,7 @@ import type { CampView } from '../../src/camp/view';
 import { heartbeat, hostSession, hostTable, joinSession, joinTable, playKey, seatInvite, tableCode, transport, useTransport, type ChatLine, type SessionInfo } from '../../src/play/net';
 import type { Action, PlayState, PlayView } from '../../src/play/rules';
 import { replayCampaign } from '../../src/campaign/state';
+import type { CampaignRules } from '../../src/campaign/data';
 
 const store = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -247,6 +248,7 @@ test('camp to table and back: assignments seat the table, results land in the pa
     assert.ok(after.xp > before.xp, 'experience, including the success bonus, is in the party');
     assert.equal(camp.session.last?.success, true);
     assert.equal(camp.session.last?.members.length, 3);
+    assert.match(camp.session.last?.campaignEvent ?? '', /^Won /, 'the result keeps the campaign’s scenario rewards and changes for disclosure');
     assert.equal(camp.campaign.scenarios['salt-vault'], 'completed');
     assert.equal(camp.session.assign[vessa], 1, 'who plays whom carries over');
     assert.deepEqual(camp.session.ready, {}, 'ready marks do not');
@@ -299,4 +301,8 @@ test('results: experience with the success bonus, gold, and the heroes with no c
   const lost = outcomeResult({ scenario: 's', title: 'T', success: false, level: 1, heroes: [{ name: 'A', xp: 2, coins: 5, treasures: [] }] }, ['one']);
   assert.equal(lost.record.results.one.xp, 2, 'no success bonus on a loss');
   assert.equal(lost.record.results.one.gold, 5, 'but the gold stays');
+
+  const rewards = Array.from({ length: 53 }, (_, i) => i === 52 ? 'gold:17' : 'gold:1');
+  const disclosed = outcomeResult({ scenario: 's', title: 'T', success: true, level: 1, heroes: [{ name: 'A', xp: 0, coins: 0, treasures: ['53'] }] }, ['one'], {}, { progress: { treasures: rewards } } as CampaignRules);
+  assert.deepEqual(disclosed.result.treasureRewards, { '53': '17 gold' }, 'the camp result carries a resolved numbered treasure reward');
 });

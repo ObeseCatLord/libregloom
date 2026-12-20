@@ -3,6 +3,7 @@
 // small menu on every card does the same without a mouse. Clicking a card opens it. It draws what the host sent
 // (src/camp/view.ts) and sends camp commands; it owns no state of the session.
 import type { CampaignAction } from '../campaign/state';
+import type { QuestStatus } from '../import/digital';
 import { ago } from '../play/clock';
 import type { ChatLine, PlayerInfo, SessionInfo } from '../play/net';
 import { btn, crest, h } from './dom';
@@ -142,7 +143,7 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
     const last = view()?.session.last;
     if (!last || dismissedFor === JSON.stringify(last)) return null;
     const r = last.members.find(x => x.id === id);
-    return r ? { xp: r.xp, gold: r.gold, checks: r.checks ?? 0, items: r.treasures.length } : null;
+    return r ? { xp: r.xp, gold: r.gold, checks: r.checks ?? 0, treasures: r.treasures.length } : null;
   }
   const plus = (n: number | undefined, what: string) => (n ? h('b', { class: 'delta', 'data-testid': `delta-${what}`, title: 'Since the scenario' }, `+${n}`) : null);
   const stills = new Map<string, string | null>();
@@ -183,7 +184,7 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
           h('span', { class: 'bar' }, h('span', { style: `width:${xp}%` })), h('span', { class: 'num' }, m.nextXp ? `${m.xp} / ${m.nextXp} XP` : `${m.xp} XP`), plus(gain?.xp, 'xp')),
         h('div', { class: 'cc-stats' }, h('span', { title: 'Gold' }, `${m.gold} gold`, plus(gain?.gold, 'gold')), h('span', { title: 'Hit points' }, `${m.maxHp} HP`),
           m.checks || gain?.checks ? h('span', { title: 'Battle goal checkmarks' }, `${m.checks} ✓`, plus(gain?.checks, 'checks')) : null,
-          gain?.items ? h('span', { title: 'Items and treasure from the scenario' }, `${m.items.length} items`, plus(gain.items, 'items')) : null,
+          gain?.treasures ? h('span', { title: 'Chests opened in the scenario' }, `${gain.treasures} chest${gain.treasures === 1 ? '' : 's'}`) : null,
           m.levelUp?.ok ? h('span', { class: 'tag good', title: `Enough XP for level ${m.levelUp.newLevel}`, 'data-testid': 'card-level-up' }, 'Level up!') : null,
           m.perkPoints ? h('span', { class: 'tag good', title: 'Perks to spend' }, `${m.perkPoints} perk${m.perkPoints > 1 ? 's' : ''}`) : null,
           m.problems.length ? h('span', { class: 'tag warn', title: m.problems.join(' ') }, '!') : null)),
@@ -246,7 +247,7 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
   function recruit(v: CampView) {
     const cls = h('select', { 'aria-label': 'Class' }, ...v.classes.map(c => h('option', { value: c.id }, c.name)));
     const name = h('input', { type: 'text', maxLength: 40, placeholder: 'Name', 'aria-label': 'Name' });
-    const gold = h('input', { type: 'number', min: 0, max: 200, value: '0', 'aria-label': 'Starting gold' });
+    const gold = h('input', { type: 'number', min: 0, max: 200, value: String(v.startingGold), 'aria-label': 'Starting gold' });
     const err = h('p', { class: 'err', role: 'alert' });
     const dlg = h('dialog', { class: 'camp-dialog new-char' },
       h('form', { method: 'dialog', onsubmit: (e: Event) => {
@@ -276,10 +277,19 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
       ? h('button', { type: 'button', class: `btn big start${lit ? ' primary lit' : ''}`, 'data-testid': 'start', disabled: !check.ok,
         title: check.ok ? '' : check.reason, onclick: () => io.send({ type: 'start', anyway: !check.everyoneReady }) }, check.everyoneReady || !check.ok ? 'Start' : 'Start anyway')
       : h('p', { class: 'muted' }, s.scenario ? 'The host starts the scenario when everyone is ready.' : 'The host picks the next scenario.');
+    const gmScenario = host && v.gm ? (() => {
+      const pick = h('select', { 'aria-label': 'GM scenario to make available', 'data-testid': 'gm-scenario-picker' },
+        ...v.gm.scenarios.filter(sc => sc.status === 'locked').map(sc => h('option', { value: sc.id }, sc.title)));
+      const force = () => {
+        const scenarios = Object.fromEntries(v.gm!.scenarios.map(sc => [sc.id, sc.status as QuestStatus]));
+        io.edit({ type: 'gm-campaign', fields: { scenarios: { ...scenarios, [pick.value]: 'available' } } });
+      };
+      return pick.options.length ? h('div', { class: 'row gm-scenario' }, pick, btn('Make available', force, 'btn tiny', { 'data-testid': 'gm-make-scenario-available', title: 'GM: make a locked scenario available so the party can test it.' })) : null;
+    })() : null;
     return h('section', { class: 'panel next', 'aria-label': 'Next scenario' },
       h('h3', {}, 'Next scenario'), list,
       h('p', { class: 'start-note', 'data-testid': 'start-note' }, !check.ok ? (check.reason ?? '') : check.everyoneReady ? 'Everyone is ready.' : `Waiting for ${waiting.join(', ')}.`),
-      start);
+      start, gmScenario);
   }
 
   function resultBanner(v: CampView) {
@@ -289,7 +299,8 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
     return h('section', { class: `panel camp-result ${last.success ? 'won' : 'lost'}`, 'data-testid': 'camp-result' },
       h('div', {}, h('b', {}, `${last.title}: ${last.success ? 'won' : 'lost'}`), h('span', { class: 'muted' }, last.success ? ' The party is back at camp.' : ' The party limps back to camp.')),
       h('ul', { class: 'result-rows' }, ...last.members.map(r => h('li', {}, h('b', {}, r.name), ` +${r.xp} XP, +${r.gold} gold`,
-        r.treasures.length ? ` · treasure ${r.treasures.join(', ')}` : '', r.resources ? ` · ${Object.entries(r.resources).map(([k, n]) => `${n} ${k}`).join(', ')}` : ''))),
+        r.treasures.length ? ` · ${r.treasures.map(t => last.treasureRewards?.[t] ? `treasure ${t} — ${last.treasureRewards[t]}` : `treasure ${t}`).join('; ')}` : '', r.resources ? ` · ${Object.entries(r.resources).map(([k, n]) => `${n} ${k}`).join(', ')}` : ''))),
+      last.campaignEvent ? h('p', { class: 'muted' }, last.campaignEvent) : null,
       btn('Dismiss', () => { dismissedFor = JSON.stringify(last); paint(); }, 'btn tiny'));
   }
   let dismissedFor = '';
@@ -340,7 +351,12 @@ export function createCamp(io: CampIO, mountAt: HTMLElement = document.body) {
         h('div', { class: 'camp-main' }, h('div', { class: 'areas' }, ...areas), benchEl,
           retired.length ? h('section', { class: 'retired-row', 'aria-label': 'Retired' }, h('b', {}, 'Retired'), ...retired.map(m => card(m, true))) : null,
           v.limits.length ? h('details', { class: 'limits' }, h('summary', {}, 'What this import cannot give the camp'), h('ul', {}, ...v.limits.map(l => h('li', {}, l)))) : null),
-        h('div', { class: 'camp-side' }, scenarioPanel(v), io.people ? peoplePanel({ players: info.players, you: me(), characters: peopleCharacters(v) }, io.people) : null,
+        h('div', { class: 'camp-side' }, scenarioPanel(v),
+          v.factions.length ? h('section', { class: 'panel', 'aria-label': 'Faction reputation' },
+            h('h3', {}, 'Faction reputation'), ...v.factions.map(f => h('div', { class: 'row' }, f.name, h('b', {}, `${f.value} / ${f.max}`)))) : null,
+          v.treasureHistory.length ? h('details', { class: 'panel' }, h('summary', {}, 'Collected treasure'),
+            ...v.treasureHistory.map(line => h('p', {}, line))) : null,
+          io.people ? peoplePanel({ players: info.players, you: me(), characters: peopleCharacters(v) }, io.people) : null,
           h('div', { class: 'chat-slot' })))].filter((x): x is HTMLElement => !!x));
     chatSlot = root.querySelector('.chat-slot');
     if (showing && chatSlot) chat.dock(chatSlot);

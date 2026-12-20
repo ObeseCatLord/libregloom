@@ -745,7 +745,10 @@ export function readGhsHalf(half: CardHalf): HalfRead {
 /** Reads a half whichever way the import wrote it. A half without structure (an old import or a fixture) falls back to its `effects`. */
 export function readHalf(half: CardHalf): HalfRead {
   if (half.actions) return readGhsHalf(half);
+  // Earlier Secretariat caches store a nested ability summary alongside parsed
+  // effects. Its { attack: { Attack: 2 } } is not a flat fixture attack value.
   if (isFixtureHalf(half)) return readFixtureHalf(half);
+  if (half.effects?.length && half.slots) return readEffectsHalf(half);
   if (half.effects && !half.abilities) return readEffectsHalf(half);
   if (half.effects?.length && !Object.keys((half.abilities ?? {}) as object).length) return readEffectsHalf(half);
   return readDigitalHalf(half);
@@ -755,7 +758,8 @@ const fixtureKeys = ['xp', 'bonus', 'ally', 'slots', 'move', 'jump', 'fly', 'att
 /** A hand-made zoo half: its abilities are a flat `HalfAction` (lower-case keys, plain values). */
 export function isFixtureHalf(half: CardHalf): boolean {
   const a = half.abilities;
-  return Array.isArray(half.effects) && Boolean(a) && typeof a === 'object' && Object.keys(a as object).length > 0 && Object.keys(a as object).every(k => fixtureKeys.includes(k));
+  return Array.isArray(half.effects) && Boolean(a) && typeof a === 'object' && Object.keys(a as object).length > 0 && Object.entries(a as object).every(([k, v]) =>
+    fixtureKeys.includes(k) && (!['attack', 'move', 'heal', 'shield', 'retaliate'].includes(k) || typeof v === 'number'));
 }
 
 /** Reads a zoo fixture's half the way a rules case needs it: one action each, in the order a card lists them. */

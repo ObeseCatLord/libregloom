@@ -143,7 +143,7 @@ export function viewPatch(live: PlayView, next: PlayView): Record<string, unknow
 export function overlayPending(live: PlayView, pending: PendingBatch | null | undefined, by = 'The host'): PlayView {
   if (!pending || !pending.edits || !pending.patch || pending.base !== live.revision) return live;
   const staged = { ...live, ...pending.patch } as PlayView;
-  const log = [...live.log, { revision: staged.revision, round: staged.round, text: `${by} is adjusting the table: ${pending.edits} change${pending.edits === 1 ? '' : 's'} waiting to be committed`, active: true, pending: true } as PlayView['log'][number]];
+  const log = [...live.log, { revision: staged.revision, round: staged.round, text: `${by} is adjusting the table: ${pending.edits} change${pending.edits === 1 ? '' : 's'} waiting to be committed`, icons: [], flips: [], active: true, pending: true } as PlayView['log'][number]];
   return { ...staged, log };
 }
 

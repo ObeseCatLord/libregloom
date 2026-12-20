@@ -57,6 +57,19 @@ test('the host edits a character in GM mode, levels it up, and renames it', { ta
   expect(errors).toEqual([]);
 });
 
+test('the host can make a locked campaign scenario available for a test run', async ({ page }) => {
+  await pitch(page);
+  const scenarios = page.locator('.scn-list');
+  await expect(scenarios.getByRole('option', { name: /Long rest/i })).toHaveCount(0);
+  const pick = page.getByTestId('gm-scenario-picker');
+  await expect(pick).toContainText(/Long rest/i);
+  await pick.selectOption({ label: 'Long rest' });
+  await page.getByTestId('gm-make-scenario-available').click();
+  await expect(scenarios.getByRole('option', { name: /Long rest/i })).toBeVisible();
+  await scenarios.getByRole('option', { name: /Long rest/i }).click();
+  await expect(page.getByTestId('start-note')).toContainText('Nobody has a character yet.');
+});
+
 test('save to a zip, change the camp, load the file back with a diff preview, and refuse a bad file', { tag: '@visual' }, async ({ page }, info) => {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -110,6 +123,8 @@ test('a newcomer opens the room link, names themselves, takes and gives up a cha
   // No approval, no seat: they are in the room with nothing to play, and say so plainly.
   await expect(guest.getByTestId('watch-note')).toBeVisible();
   await expect(host.getByTestId('people')).toContainText('Wren');
+  await expect(host.getByTestId('people')).toContainText('Available to play:');
+  await expect(host.getByTestId('people')).not.toContainText('On the bench:');
   await expect(host.getByTestId('people').locator('[data-player="1"]')).toContainText('watching');
   await shot(host, 'people-panel');
   await shot(guest, 'watch-note');

@@ -79,3 +79,18 @@ body.table-paused #stage { cursor: default; }
 .draw-ghost-card.named { border-style: solid; border-color: #ffe08a; opacity: .92; }
 .draw-ghost-card .draw-q { font-size: 28px; font-family: var(--font-display); }
 .draw-caption { font-size: 12px; }
+
+body.gm-mode::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 9999;
+  box-shadow: inset 0 0 0 4px #f14646, inset 0 0 24px #bc172766;
+}
+#board-help { display: flex; gap: 5px; align-items: center; pointer-events: auto; }
+#board-help button, #found-loot summary { background: var(--panel-solid); padding: 4px 8px; border-radius: 5px; cursor: pointer; }
+#ping-tile[aria-pressed=true] { color: var(--brass-end); outline: 2px solid currentColor; }
+canvas.pinging { cursor: crosshair !important; }
+#guide, #found-loot div { color: var(--ink-primary); background: var(--panel-solid); border: 1px solid var(--brass-accent); border-radius: 10px; box-shadow: 0 12px 44px #0009; pointer-events: auto; }
+#guide { padding: 24px; width: min(420px, 88vw); margin: auto; line-height: 1.5; }
+#guide form { float: right; }
+#guide h2 { font: 600 21px var(--font-display); color: var(--brass-end); }
+#guide::backdrop { background: #06091399; }
+#found-loot div { position: absolute; top: 100%; right: 0; padding: 0 14px; width: min(320px, 85vw); max-height: 32vh; overflow: auto; }

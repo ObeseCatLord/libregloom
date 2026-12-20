@@ -199,6 +199,11 @@ test('the initiative bar: pointing shows the cards and rings the figures, a clic
   const hero = page.locator('#order li.hero').first();
   await hero.hover();
   await expect(page.locator('#order-pop .gcard')).toHaveCount(2);
+  // The popup is pointer-reachable: moving from the initiative portrait onto a
+  // card keeps it open and lets its individual icon explanations appear.
+  await page.locator('#order-pop .gc-badge').first().hover();
+  await expect(page.locator('#order-pop')).toBeVisible();
+  await expect(page.locator('#gloss-tip .gt-name')).toHaveText('Initiative');
   await shot(page, 'move8-order-hero');
   await page.mouse.move(700, 600);
   await expect(page.locator('#order-pop')).toBeHidden();
@@ -222,6 +227,7 @@ test('the figure panel: a monster and a hero show their turn cards in one layout
   const mon = await box(v.monsterClasses[0].classId);
   const hero = await box('rope');
   expect(mon.cards).toBe(1); expect(hero.cards).toBe(2);
+  expect(hero.size!.width).toBeGreaterThanOrEqual(190);
   expect(Math.round(mon.size!.width)).toBe(Math.round(hero.size!.width));
   expect(Math.round(mon.where!.x)).toBe(Math.round(hero.where!.x));
   await shot(page, 'move8-panel-hero');

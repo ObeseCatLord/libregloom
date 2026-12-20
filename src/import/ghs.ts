@@ -17,6 +17,25 @@ import type {
 // 3 added the action tree of character card halves (CardHalf.actions).
 export const GHS_IMPORTER_VERSION = 4;
 
+/**
+ * Corrections for two adjacent cards whose working names were transposed in
+ * early GH2E Secretariat data. Keep this keyed by the immutable import key:
+ * the cards are both real and must never be coalesced by display name.
+ */
+const KNOWN_CARD_NAMES: Readonly<Record<string, string>> = {
+  'gh2e/tinkerer/30': 'Potent Potables',
+  'gh2e/tinkerer/33': 'Disorienting Flash',
+};
+
+/** Apply a display-name correction without changing card identity or rules text. */
+export function normalizeKnownCardName<T extends ImportedCard>(card: T): T {
+  const name = KNOWN_CARD_NAMES[card.key];
+  return name && name !== card.name ? { ...card, name } : card;
+}
+
+/** Normalizes stale cache entries. Valid cards with the same name stay separate. */
+export const normalizeKnownCardNames = (cards: ImportedCard[]) => cards.map(normalizeKnownCardName);
+
 export interface GAction {
   type: string; value?: unknown; valueType?: string; valueObject?: unknown; subActions?: GAction[]; small?: boolean;
   /** Set by `slimActions`: the English text of a node the hero reader does not run. */
@@ -330,11 +349,12 @@ export function readCard(doc: Json, classId: string, labels: Labels, edition: st
     };
   };
   const name = String(doc.name);
-  return {
-    id: Number(doc.cardId), key: `${edition}/${classId}/${doc.cardId}`, name: labels.lookup(`ability.${name}`) ?? name, classId,
+  const key = `${edition}/${classId}/${doc.cardId}`;
+  return normalizeKnownCardName({
+    id: Number(doc.cardId), key, name: labels.lookup(`ability.${name}`) ?? name, classId,
     level: typeof doc.level === 'number' ? doc.level : String(doc.level ?? 'X'),
     initiative: Number(doc.initiative ?? 99), top: side(false), bottom: side(true),
-  };
+  });
 }
 
 export function className(doc: Json, labels: Labels) {

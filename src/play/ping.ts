@@ -53,21 +53,38 @@ export function pingAt(hex: Hex, from: string) {
 /** Wires Ctrl+click on the board. Run once. */
 export function installPing(next: PingEnv) {
   env = next;
+  const toggle = document.querySelector<HTMLButtonElement>('#ping-tile')!;
+  let armed = false;
+  let pointer: number | undefined;
+  function arm(on: boolean) {
+    armed = on;
+    toggle.setAttribute('aria-pressed', String(on));
+    toggle.textContent = on ? 'Cancel ping' : 'Ping';
+    next.canvas.classList.toggle('pinging', on);
+  }
+  toggle.onclick = () => arm(!armed);
+  window.addEventListener('keydown', event => {
+    if (armed && event.key === 'Escape') { arm(false); event.stopPropagation(); }
+  }, true);
   // Before the board sees the press: a Ctrl+click is a ping, never a pick, a drag or a camera turn.
   window.addEventListener('pointerdown', event => {
-    if (event.target !== next.canvas || !event.ctrlKey || event.button !== 0) return;
+    if (event.target !== next.canvas || (!armed && !event.ctrlKey) || event.button !== 0) return;
     event.stopPropagation(); event.preventDefault();
+    pointer = event.pointerId;
     const hex = next.hexUnder(event.clientX, event.clientY);
     if (!hex) return;
     const now = Date.now();
     if (now - lastSent < PING_GAP_MS) return;
+    arm(false);
     lastSent = now;
     next.send(hex);
     pingAt(hex, 'You');
   }, true);
   // On some systems Ctrl+click opens a context menu, and a click that follows a ping must not pick whatever is underneath.
   next.canvas.addEventListener('contextmenu', event => { if (event.ctrlKey) event.preventDefault(); });
-  window.addEventListener('pointerup', event => { if (event.ctrlKey && event.target === next.canvas) event.stopPropagation(); }, true);
+  for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, event => {
+    if (event.pointerId === pointer) { pointer = undefined; event.stopPropagation(); }
+  }, true);
 }
 
 /** Test hook: the rings showing. */

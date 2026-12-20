@@ -2,8 +2,49 @@
 // to victory on the play engine.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { nextMonsterAction } from '../../src/engine/monster-turn';
 import type { Action } from '../../src/play/rules';
-import { table } from './helpers';
+import { offer, onHeroTurn, onMonsterTurn, table } from './helpers';
+
+test('an immobilized jump reports why it cannot move', () => {
+  const t = table('hero-moves');
+  t.act({ type: 'condition', figure: 'rope', condition: 'immobilize', on: true });
+  onHeroTurn(t, 'rope', ['hero-vault', 'hero-stride']);
+  t.act({ type: 'use', card: [...t.content.cards.values()].find(c => c.key === 'hero-vault')!.id, half: 'bottom' });
+  const choice = offer(t)!.choice;
+  assert.equal(choice?.kind, 'move');
+  assert.deepEqual(choice?.hexes, []);
+  assert.equal(choice?.kind === 'move' ? choice.note : undefined, 'Immobilized: Jump does not bypass immobilize.');
+});
+
+test('summons only enter on their owner\'s turn', () => {
+  const t = table('hero-support');
+  const def = t.content.summons.get('rope:pebble-sprite')!;
+  const hex = { q: t.fig('rope').hex.q + 1, r: t.fig('rope').hex.r };
+  assert.throws(() => t.act({ type: 'summon', owner: 'rope', summon: def.id, hex }), /owner's turn/);
+});
+
+test('only the host reorders initiative, and dead groups leave the visible track', () => {
+  const t = table('hero-moves');
+  for (const h of t.state().heroes) t.act({ type: 'plan', hero: h.id, plan: { cards: [h.hand[0], h.hand[1]], lead: h.hand[0] } });
+  const index = t.state().turn + 1;
+  assert.throws(() => t.act({ type: 'swap-order', index }, 1), /Only the host can reorder initiative/);
+  t.act({ type: 'swap-order', index });
+  const group = t.fig('hound-1').classId;
+  t.act({ type: 'gm', edit: { kind: 'remove', figure: 'hound-1' } });
+  const v = t.rules.view(t.history, 0);
+  assert.ok(!v.order.some(e => e.kind === 'monster' && e.classId === group));
+  assert.ok(v.order.every(e => Number.isInteger(e.index)));
+});
+
+test('GM can find and revive an exhausted hero in the view', () => {
+  const t = table('conditions-gallery');
+  t.act({ type: 'gm', edit: { kind: 'hp', figure: 'rope', hp: 0 } });
+  assert.ok(t.rules.view(t.history, 0).defeated.some(f => f.id === 'rope' && f.kind === 'hero'));
+  t.act({ type: 'gm', edit: { kind: 'revive', figure: 'rope', hp: 3 } });
+  assert.equal(t.fig('rope').alive, true);
+  assert.equal(t.state().heroes.find(h => h.id === 'rope')!.exhausted, false);
+});
 
 test('GM edits are journal commands, logged as rulings, and roll back like any command', () => {
   const t = table('conditions-gallery');
@@ -68,6 +109,9 @@ test('attacks subtract shield and retaliate; persistent cards are not counted tw
   const t = table('shield-and-retaliate');
   // The Ropewright's retaliate 1 comes from the active Anchor Line.
   assert.equal(t.rules.view(t.history, 0).heroes.find(h => h.id === 'rope')!.persistentBonus.retaliate, 1);
+  const defence = t.rules.view(t.history, 0).figures;
+  assert.deepEqual(defence.find(f => f.id === 'rope')!.defence, { shield: 0, retaliate: 1 }, 'the board gets active passive defence too');
+  assert.deepEqual(defence.find(f => f.id === 'hound-1')!.defence, { shield: 2, retaliate: 2 }, 'printed monster defence is included for bars and status chips');
   assert.equal(t.fig('rope').retaliate, 0);
   const before = { hound: t.fig('hound-1').hp, rope: t.fig('rope').hp };
   const s = t.act({ type: 'attack', attacker: 'rope', target: 'hound-1', value: 3 });
@@ -78,6 +122,68 @@ test('attacks subtract shield and retaliate; persistent cards are not counted tw
   const e = table('elements');
   e.act({ type: 'gm', edit: { kind: 'end-round' } });
   assert.deepEqual([e.state().elements.fire, e.state().elements.light, e.state().elements.ice], [1, 1, 0]);
+});
+
+test('an incoming manual attack waits for its target to use or skip an eligible shield item', () => {
+  const t = table('shield-and-retaliate');
+  const hero = t.state().heroes.find(h => h.id === 'rope')!;
+  hero.items = [{ id: 'test-shield', name: 'Heater Shield', slot: 'one hand', usage: 'Spent', state: 'ready', used: 0, uses: 0,
+    rows: ['When you suffer damage from an attack, gain Shield 1 for the attack.'] }];
+  const hp = t.fig('rope').hp;
+  const offered = t.act({ type: 'attack', attacker: 'hound-1', target: 'rope', value: 4, force: ['+0'] });
+  assert.deepEqual(offered.pendingDefence?.items.map(x => [x.name, x.shield]), [['Heater Shield', 1]]);
+  assert.equal(offered.lastDraw, null, 'no modifier is drawn before the defender answers');
+  const resolved = t.act({ type: 'defend', items: [0] });
+  assert.equal(resolved.pendingDefence, undefined);
+  assert.equal(resolved.lastDraw?.damage, 3, 'the chosen shield reduces this attack only');
+  assert.equal(t.fig('rope').hp, hp - 3);
+  assert.equal(t.state().heroes.find(h => h.id === 'rope')!.items![0].state, 'spent');
+
+  const skipped = table('shield-and-retaliate');
+  skipped.state().heroes.find(h => h.id === 'rope')!.items = [{ id: 'test-shield', name: 'Heater Shield', slot: 'one hand', usage: 'Spent', state: 'ready', used: 0, uses: 0,
+    rows: ['When you suffer damage from an attack, gain Shield 1 for the attack.'] }];
+  const hpSkipped = skipped.fig('rope').hp;
+  skipped.act({ type: 'attack', attacker: 'hound-1', target: 'rope', value: 4, force: ['+0'] });
+  skipped.act({ type: 'defend' });
+  assert.equal(skipped.fig('rope').hp, hpSkipped - 4, 'skipping leaves the item ready and the attack unmodified');
+  assert.equal(skipped.state().heroes.find(h => h.id === 'rope')!.items![0].state, 'ready');
+});
+
+test('automated monster attacks pause for defensive items, then resume the monster turn', () => {
+  const t = table('shield-and-retaliate');
+  t.state().heroes.find(h => h.id === 'rope')!.items = [{ id: 'test-shield', name: 'Heater Shield', slot: 'one hand', usage: 'Spent', state: 'ready', used: 0, uses: 0,
+    rows: ['When you suffer damage from an attack, gain Shield 1 for the attack.'] }];
+  const classId = t.fig('hound-1').classId;
+  onMonsterTurn(t, classId);
+  // This fixture's bundled card is blank. Give the automated turn a simple
+  // ranged attack so it reaches the defensive-item pause on a real card path.
+  t.content.monsterCards.set(9000, { id: 9000, file: 'test', initiative: 40, shuffle: false,
+    data: { Abilities: { attack: { Attack: 2, Range: 4, RangeIsBase: true, Filter: 'Enemy' } } } as never });
+  const started = structuredClone(t.state());
+  started.monsterDecks[classId].current = 9000;
+  t.history[t.history.length - 1] = started;
+  for (let i = 0; i < 8 && !t.state().pendingDefence; i++) {
+    const action = nextMonsterAction(t.content, t.rules, t.state());
+    assert.ok(action, 'the engine should advance to its attack');
+    t.act(action!);
+  }
+  assert.equal(t.state().pendingDefence?.target, 'rope');
+  assert.equal(nextMonsterAction(t.content, t.rules, t.state()), null, 'the driver waits for the target');
+  t.act({ type: 'defend', items: [0] });
+  assert.equal(t.state().pendingDefence, undefined);
+  for (let i = 0; i < 8 && t.state().phase === 'turns'; i++) {
+    const action = nextMonsterAction(t.content, t.rules, t.state());
+    if (!action) break;
+    t.act(action);
+  }
+  assert.equal(t.state().monsterTurn, undefined, 'the deferred attack finishes its monster turn');
+});
+
+test('clients cannot forge attack-continuation fields or another character\'s defence', () => {
+  const t = table('shield-and-retaliate');
+  assert.throws(() => t.act({ type: 'attack', attacker: 'hound-1', target: 'rope', value: 2, auto: true }), /reserved for the rules engine/);
+  assert.throws(() => t.act({ type: 'attack', attacker: 'hound-1', target: 'rope', value: 2, defend: [0] }), /reserved for the rules engine/);
+  assert.throws(() => t.act({ type: 'defend' }, 1), /Only the target/);
 });
 
 test('long rest loses the chosen card, returns the rest and heals 2', () => {

@@ -80,8 +80,8 @@ export type AreaChoice = {
   anchors: { hex: Hex; orients: number[] }[];
 };
 export type Choice =
-  | { kind: 'move'; mode: 'walk' | 'jump' | 'fly' | 'teleport'; value: number; hexes: MoveOpt[]; /** For a drawn path: difficult terrain costs nothing extra, and a jump pays for difficult ground it lands on. */ ignoreDifficult?: boolean; jumpCountsDifficult?: boolean }
-  | { kind: 'attack'; value: number; range: number; count: number | 'all'; targets: string[]; every: boolean; area?: AreaChoice; disadvantage: boolean; note?: string; /** The attack the character's token adds when moved to the target (a ranged attack; with several targets the player says which takes it). */ favorite?: number }
+  | { kind: 'move'; mode: 'walk' | 'jump' | 'fly' | 'teleport'; value: number; hexes: MoveOpt[]; /** Why a movement ability has no destinations. */ note?: string; /** For a drawn path: difficult terrain costs nothing extra, and a jump pays for difficult ground it lands on. */ ignoreDifficult?: boolean; jumpCountsDifficult?: boolean }
+  | { kind: 'attack'; value: number; range: number; count: number | 'all'; targets: string[]; every: boolean; area?: AreaChoice; /** The modifier draw this attack will use before target-specific bonuses. */ mode: 'advantage' | 'disadvantage' | 'normal'; disadvantage: boolean; note?: string; /** The attack the character's token adds when moved to the target (a ranged attack; with several targets the player says which takes it). */ favorite?: number }
   | { kind: 'targets'; what: 'heal' | 'defence' | 'condition' | 'force' | 'command' | 'hurt'; count: number | 'all'; targets: string[]; /** For a command: why nobody is on offer. */ note?: string }
   | { kind: 'force'; target: string; how: 'push' | 'pull'; amount: number; hexes: { hex: Hex; path: Hex[]; notes: string[] }[] }
   | { kind: 'summon'; hexes: Hex[] }
@@ -225,7 +225,10 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
       const value = ht.left ?? a.value;
       const hexes = moveHexes(board, ht.hero, value, a.mode, monsterRules[aiRulesFor(content)].jumpCountsDifficult, Boolean(a.ignoreDifficult));
       const boss = ht.by ? figure(board, ht.by.commander) : undefined;
+      const stopped = me.conditions.includes('stun') ? 'Stunned: this figure cannot move.'
+        : me.conditions.includes('immobilize') ? 'Immobilized: Jump does not bypass immobilize.' : undefined;
       return { kind: 'move', mode: a.mode, value, hexes: a.endNear && boss ? hexes.filter(x => distance(x.hex, boss.hex) === 1) : hexes,
+        ...(stopped ? { note: stopped } : {}),
         ...(a.ignoreDifficult ? { ignoreDifficult: true } : {}), ...(monsterRules[aiRulesFor(content)].jumpCountsDifficult ? { jumpCountsDifficult: true } : {}) };
     }
     case 'attack': {
@@ -233,13 +236,16 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
       const disarmed = me.conditions.includes('disarm');
       const note = disarmed ? 'Disarmed: this character cannot attack.' : undefined;
       if (a.trail === 'moved') {
-        return { kind: 'attack', value: a.value, range: 0, count: 'all', targets: disarmed ? [] : trailTargets(board, ht.hero, ht.trail), every: true, disadvantage: false, note };
+        return { kind: 'attack', value: a.value, range: 0, count: 'all', targets: disarmed ? [] : trailTargets(board, ht.hero, ht.trail), every: true, mode: 'normal', disadvantage: false, note };
       }
       const adjacentFoe = board.figures.some(f => enemies(f, me) && distance(f.hex, me.hex) === 1);
       const disadvantage = ranged(a) && adjacentFoe;
+      const strong = me.conditions.includes('strengthen') || Boolean(a.advantage);
+      const weak = me.conditions.includes('muddle') || disadvantage;
+      const mode = strong && weak ? 'normal' : strong ? 'advantage' : weak ? 'disadvantage' : 'normal';
       if (a.area) {
         const area = disarmed ? { pattern: a.area.hexes, melee: Boolean(a.area.melee), anchors: [] } : areaChoice(board, sight, ht.hero, a);
-        return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets: [], every: true, area, disadvantage, note };
+        return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets: [], every: true, area, mode, disadvantage, note };
       }
       const reachable = disarmed ? [] : inReach(board, sight, ht.hero, a.melee ? a.reach ?? 1 : Math.max(1, a.range), 'enemy', a.melee && !a.reach);
       let targets = a.onlyLast ? reachable.filter(id => (ht.by?.last ?? ht.last ?? []).includes(id)) : reachable;
@@ -250,7 +256,7 @@ export function choiceFor(content: Content, s: PlayState, root: HeroTurn): Choic
       }
       const keeper = s.heroes.find(x => x.id === ht.hero);
       const favorite = keeper && keeper.favorite?.at === 'card' && ranged(a) ? heldRules(content, keeper, { card: ht.card, half: ht.half }).map(x => x.rule).find((r): r is Extract<TextRule, { kind: 'favorite' }> => r.kind === 'favorite')?.attack : undefined;
-      return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets, every: a.targets === 'all', disadvantage, note, ...(favorite ? { favorite } : {}) };
+      return { kind: 'attack', value: a.value, range: a.range, count: a.targets, targets, every: a.targets === 'all', mode, disadvantage, note, ...(favorite ? { favorite } : {}) };
     }
     case 'force': return { kind: 'targets', what: 'force', count: a.targets, targets: inReach(board, los(), ht.hero, Math.max(1, a.range), 'enemy') };
     case 'heal': case 'defence': case 'condition': {

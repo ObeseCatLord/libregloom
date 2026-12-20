@@ -7,6 +7,7 @@ import { modifierDeck, type ModifierDeck } from './rules';
 import { editionName, editionOfBase, importBase, importCommand } from '../edition';
 import type { BuildingData, EventCard, OutpostData } from './outpost';
 import type { ProgressData, SectionData } from './progress';
+import { normalizeKnownCardNames } from '../import/ghs';
 
 export interface ImportFiles {
   classes: ImportedClass[]; cards: ImportedCard[]; items: ImportedItem[]; perks: ImportedPerk[];
@@ -45,7 +46,7 @@ export function buildRules(files: Pick<ImportFiles, 'classes' | 'cards' | 'items
   const classPerks = (classId: string) => files.perks.filter(p => p.classId === classId).sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
   return {
     classes, perks, standardDeck, scenarios,
-    cards: new Map(files.cards.map(c => [c.id, c])),
+    cards: new Map(normalizeKnownCardNames(files.cards).map(c => [c.id, c])),
     items: new Map(files.items.map(i => [i.id, i])),
     modifiers: new Map(files.modifiers.cards.map(m => [m.id, m])),
     className: id => classes.get(id)?.name ?? id.replace(/ID$/, ''),
@@ -101,7 +102,7 @@ export async function fetchImport(base = IMPORT_BASE): Promise<ImportFiles> {
   } : null;
   const ruleset = manifest?.ruleset ?? 'gh';
   return {
-    classes: classes!, cards: cards!, items: items!, perks: perks!, modifiers: modifiers!, scenarios: scenarios!,
+    classes: classes!, cards: normalizeKnownCardNames(cards!), items: items!, perks: perks!, modifiers: modifiers!, scenarios: scenarios!,
     party, campaign, importedAt: manifest?.importedAt, ruleset,
     progress,
     outpost: buildings || campaignData || events ? { ruleset, buildings: buildings ?? [], campaign: campaignData, events: events ?? [], labels: labels ?? { events: {}, buildings: {} } } : null,

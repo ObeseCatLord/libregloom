@@ -1,6 +1,8 @@
 // What a finished table hands back to the camp: a line for the banner and the campaign command that records it.
 // No DOM; the host glue feeds it the table's final view.
 import { successXp } from '../campaign/rules';
+import type { CampaignRules } from '../campaign/data';
+import { treasureText } from '../campaign/progress';
 import type { CampaignAction } from '../campaign/state';
 import type { CampResult } from './state';
 
@@ -16,21 +18,28 @@ export type RecordScenario = Extract<CampaignAction, { type: 'record-scenario' }
  * encounter brings its own) leave nothing behind. XP includes the success bonus; gold is what the hero looted.
  * Battle-goal checkmarks are not tracked at the table yet, so none are recorded.
  */
-export function outcomeResult(out: TableOutcome, members: string[], names: Record<string, string> = {}): { result: CampResult; record: RecordScenario } {
+export function outcomeResult(out: TableOutcome, members: string[], names: Record<string, string> = {}, rules?: CampaignRules): { result: CampResult; record: RecordScenario } {
   const rows: CampResult['members'] = [];
   const results: RecordScenario['results'] = {};
   const treasures: NonNullable<RecordScenario['treasures']> = [];
+  const treasureRewards: NonNullable<CampResult['treasureRewards']> = {};
   out.heroes.forEach((hero, i) => {
     const id = members[i];
     if (!id) return;
     const xp = hero.xp + (out.success ? successXp(out.level) : 0);
     const res = Object.fromEntries(Object.entries(hero.resources ?? {}).filter(([, v]) => Number.isSafeInteger(v) && v > 0));
     results[id] = { xp, gold: hero.coins, checks: 0, ...(Object.keys(res).length ? { resources: res } : {}) };
-    for (const t of hero.treasures) if (/^\d+$/.test(t)) treasures.push({ treasure: t, member: id });
+    for (const t of hero.treasures) if (/^\d+$/.test(t)) {
+      // A table can have a numbered goal or an unnumbered/foreign chest.  Only a number in this campaign's
+      // imported treasure index can become a campaign command; an unknown chest remains visible in the result.
+      const reward = rules ? treasureText(rules, t) : '';
+      if (!rules || reward) treasures.push({ treasure: t, member: id });
+      if (reward) treasureRewards[t] = reward;
+    }
     rows.push({ id, name: names[id] ?? hero.name, xp, gold: hero.coins, treasures: hero.treasures, ...(Object.keys(res).length ? { resources: res } : {}) });
   });
   return {
-    result: { scenario: out.scenario, title: out.title, success: out.success, level: out.level, members: rows },
+    result: { scenario: out.scenario, title: out.title, success: out.success, level: out.level, ...(Object.keys(treasureRewards).length ? { treasureRewards } : {}), members: rows },
     record: { type: 'record-scenario', scenario: out.scenario, success: out.success, results, treasures, unlock: [], prosperity: 0, reputation: 0, applyRewards: out.success },
   };
 }

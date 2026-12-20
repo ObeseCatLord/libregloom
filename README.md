@@ -239,10 +239,10 @@ against a three-player spawn Digital recorded in a scenario checkpoint. The
 campaign tests run only where a private import exists.
 
 Map tiles flagged 2 are the half hexes at a tile's border and are drawn as
-wall. The viewer dresses each scenario with the CC0 kit in
-`public/models/kit`: figures are kitbashed by monster or class name in
-`src/art/kit.ts`, and wall sconces with flickering, shadow-casting torchlight
-come from `src/art/torchlight.ts`. To rebuild the kit from the downloaded
+wall. The table uses the optional local model pack, directional sheets and
+class standees, with procedural summons in `src/art/skin/tokens.ts`.
+Scenery uses the CC0 props in `public/models/kit` and wall sconces with
+flickering, shadow-casting torchlight from `src/art/torchlight.ts`. To rebuild the kit from the downloaded
 archives, run `npm run pack-models -- DIR`.
 
 ## Gloomhaven Second Edition, Frosthaven and other boxes
