@@ -7,7 +7,7 @@ to table, eye or detail. G toggles the grid and L toggles the lightmaps.
 RGB uses the source tiles for each biome. WAD uses the palette-indexed BSP
 textures. Browser mipmaps are rebuilt from mip zero in both modes.
 
-Optional **Load standee ZIP** reads up to 16 static self-contained GLBs from
+Optional **Load standee ZIP** reads up to 32 self-contained GLBs (static or rigged) from
 models/ in a trusted local ZIP. They stay in the page until reload. The
 standees are a scale reference, with a fixed key and fill light. The room
 lighting is baked separately. The viewer makes no network requests.

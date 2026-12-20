@@ -7,7 +7,7 @@ import { hexKey, hexToWorld, worldToHex, type Hex } from '../../hex';
 import { tileGeometry, type BoardProp, type BoardSpec, type Pickable } from '../scenario-board';
 import { ArtRoom, type Gate, type RoomData, type RoomLook } from './art-room';
 import { cutout, cutTurnaround, SHEETS, type Cutout, type Turnaround } from './standee';
-import { heightOf, instance, miniature, modelFor, spriteFor, type Pack } from './figures';
+import { portrait, heightOf, instance, miniature, modelFor, spriteFor, type Pack } from './figures';
 import { artKinds, overlayCells, placement, solveMapping, STUDY_SCALE, type Mapping } from './mapping';
 import { placedPropLook } from '../prop-look';
 import type { ArtKey } from './library';
@@ -241,10 +241,12 @@ export class ArtBoard {
 
   /** Which art a figure would get, as a string that changes when it should be rebuilt. */
   lookOf(f: { kind: string; classId: string }) {
+    const name = modelFor(f.classId, f.kind);
+    if (name && this.pack?.models.has(name)) return `model:${name}`;
+    if (portrait(this.pack, f.classId, f.kind)) return '';
     const unit = f.kind === 'monster' ? spriteFor(f.classId) : null;
     if (unit && this.sheets.has(unit)) return `sprite:${unit}`;
-    const name = modelFor(f.classId, f.kind);
-    return name && this.pack?.models.has(name) ? `model:${name}` : '';
+    return '';
   }
 
   /** A figure's art (its base, model or standee, unit plate excluded), or null when this class keeps its usual figure. */

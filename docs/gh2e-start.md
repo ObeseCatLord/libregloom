@@ -45,10 +45,9 @@ not say a GH2E campaign uses them).
 
 ## Figures
 
-The camp's party cards and turntable use the owner's private model pack (the same optional ZIP the table uses,
-`standees.zip` in the private art folder) for the classes it has a model for: Bruiser, Cragheart, Silent Knife,
-Spellweaver, Tinkerer, Wildfury and Hatchet. Mindthief, Demolitionist, Red Guard and Voidwarden have none yet and keep
-the CC0 stand-in. A client without the pack keeps the stand-in for every class.
+The camp and table share the owner's private `standees.zip`. A matching model takes priority.
+An illustrated standee fills in for a missing model, then the game's own art covers missing entries.
+See [pack layout and limits](art/README.md). The ZIP stays outside the repository.
 
 ## Tests
 

@@ -3,11 +3,10 @@
 // play table.
 import { tileLift } from './floor';
 import * as T from 'three';
-import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { hexKey, hexToWorld, type Hex } from '../hex';
-import { kitModel, obstacleModel, pick, settingOf, type Setting } from './kit';
+import { pick, settingOf, type Setting } from './kit';
 import { Torchlight } from './torchlight';
-import { chestLook, hazardLook as hazardGround } from './prop-look';
+import { gateLook, obstacleLook, trapLook, rubbleLook, chestLook, hazardLook as hazardGround } from './prop-look';
 
 export interface BoardRoom { id: string; name: string; revealed: boolean; tiles: Hex[]; walls: Hex[] }
 export interface BoardProp { id?: string; kind: string; prefab: string; hex: Hex; hexes: Hex[]; rotation: number; room: string; open?: boolean }
@@ -56,21 +55,6 @@ const gold = new T.MeshStandardMaterial({ color: '#f0c040', metalness: .85, roug
 export const seedOf = (h: Hex) => h.q * 73856093 ^ h.r * 19349663;
 const near = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 const distance = (a: Hex, b: Hex) => (Math.abs(a.q - b.q) + Math.abs(a.r - b.r) + Math.abs(a.q + a.r - b.q - b.r)) / 2;
-
-export async function placedKit(name: string, size: number, footprint = false) {
-  const { scene: source } = await kitModel(name);
-  const copy = clone(source);
-  copy.traverse(o => { if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = true; });
-  copy.updateMatrixWorld(true);
-  const box = new T.Box3().setFromObject(copy, true);
-  const s = box.getSize(new T.Vector3());
-  const c = box.getCenter(new T.Vector3());
-  copy.position.sub(new T.Vector3(c.x, box.min.y, c.z));
-  const g = new T.Group();
-  g.add(copy);
-  g.scale.setScalar(size / (footprint ? Math.max(s.x, s.z) : s.y));
-  return g;
-}
 
 /** Places a per-hex piece of a multi-hex prop inside its rotated holder. */
 function local(piece: T.Object3D, hex: Hex, prop: { rotation: number }, x: number, z: number) {
@@ -170,7 +154,7 @@ export async function drawBoard(group: T.Group, torches: Torchlight, spec: Board
     if (prop.kind === 'door') {
       const approach = spec.rooms.find(r => r.id === prop.room)?.tiles.map(hexToWorld) ?? [];
       holder.rotation.y = thresholdYaw(x, z, approach, holder.rotation.y);
-      const gate = await placedKit('kenney-gate', 1.7, true);
+      const gate = gateLook();
       // An open door lies flat in its hex.
       if (prop.open) { gate.rotation.x = -Math.PI / 2; gate.scale.multiplyScalar(.55); gate.position.y = .05; }
       holder.add(gate);
@@ -186,17 +170,16 @@ export async function drawBoard(group: T.Group, torches: Torchlight, spec: Board
         coin.rotation.set(Math.sin(i) * .25, 0, Math.cos(i * 1.7) * .25);
         holder.add(coin);
       }
-    } else if (prop.kind === 'trap') holder.add(await placedKit('kenney-trap', .8, true));
+    } else if (prop.kind === 'trap') holder.add(trapLook());
     else if (/pit/i.test(p)) for (const hex of prop.hexes ?? [prop.hex]) holder.add(local(hazardLook.pit(), hex, prop, x, z));
     else if (prop.kind === 'obstacle') {
       // One dressing piece per hex the obstacle covers, placed relative to the holder.
       for (const hex of prop.hexes ?? [prop.hex]) {
-        const name = obstacleModel(setting, seedOf(hex));
-        const piece = await placedKit(name, name === 'kenney-column' || name === 'kenney-banner' ? 1.4 : .95, name !== 'kenney-column' && name !== 'kenney-banner');
+        const piece = obstacleLook(seedOf(hex));
         piece.rotation.y = (seedOf(hex) % 6) * Math.PI / 3;
         holder.add(local(piece, hex, prop, x, z));
       }
-    } else if (prop.kind === 'difficult') holder.add(await placedKit('kenney-stones', .85, true));
+    } else if (prop.kind === 'difficult') holder.add(rubbleLook(seedOf(prop.hex)));
     else if (/water/i.test(p)) holder.add(hazardLook.water());
     else if (/coals/i.test(p)) holder.add(hazardLook.coals());
     else if (/thorn/i.test(p)) holder.add(hazardLook.thorns());

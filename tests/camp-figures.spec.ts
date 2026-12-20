@@ -1,3 +1,5 @@
+import { unzipSync } from 'fflate';
+import { HERO_MODELS } from '../src/art/skin/figures';
 import { expect, test, type Page } from '@playwright/test';
 
 // The camp's figures from the owner's private model pack (needs the pack's route; without it the specs skip, and one
@@ -21,7 +23,9 @@ test('classes with a model in the pack stand as that model; the others keep the 
     const m = await import(/* @vite-ignore */ '/src/camp/figure.ts') as FigureModule;
     return Object.fromEntries(await Promise.all(classes.map(async c => [c, await m.hasPackModel(c)])));
   }, CLASSES);
-  expect(has).toEqual({ bruiser: true, tinkerer: true, spellweaver: true, 'silent-knife': true, cragheart: true, mindthief: false, 'two-mini': true, demolitionist: false, hatchet: true, 'red-guard': false, voidwarden: false });
+  const zip = await (await page.request.get('/private/gh2e-art/standees.zip')).body();
+  const files = unzipSync(zip, { filter: entry => entry.name.endsWith('.glb') });
+  for (const id of CLASSES) expect(has[id], id).toBe(Boolean(files['models/' + HERO_MODELS[id] + '.glb']));
   expect(errors).toEqual([]);
 });
 

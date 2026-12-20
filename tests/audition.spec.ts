@@ -10,7 +10,7 @@ test('campaign archives preserve authored content and reject paths outside the p
   expect(() => readCampaign(invalid)).toThrow('archive entry');
 });
 
-test('audition loads CC0 swatches, dense layout and a downloaded campaign pack', async ({ page }) => {
+test('audition loads local figures, dense layout and a downloaded campaign pack', async ({ page }) => {
   test.setTimeout(45_000);
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -21,7 +21,7 @@ test('audition loads CC0 swatches, dense layout and a downloaded campaign pack',
   if (process.env.LIBREGLOOM_AUDITION_SCREENSHOT) {
     await page.screenshot({ path: process.env.LIBREGLOOM_AUDITION_SCREENSHOT });
   }
-  for (const [label, value] of [['Hero', 'kenney-human'], ['Enemy', 'kenney-orc'], ['Environment', 'kenney-gate']]) {
+  for (const [label, value] of [['Hero', 'mindthief'], ['Enemy', 'living-bones'], ['Environment', 'gate']]) {
     await page.getByRole('combobox', { name: label, exact: true }).selectOption(value);
     await expect(stage).toHaveAttribute('data-ready', 'ready');
   }

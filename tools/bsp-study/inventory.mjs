@@ -1,17 +1,7 @@
 // Read-only local planning report. Keep its output with the private builds.
 import fs from "node:fs";
 import os from "node:os";
-import { createRequire } from "node:module";
-const { monsterRecipe } = createRequire(import.meta.url)(
-  "../../src/art/kit.ts",
-);
-function fallback(id) {
-  const recipe = monsterRecipe(id);
-  if (recipe.creature) return "Primitive · " + recipe.creature;
-  if (recipe.base === "kenney-character-orc" && !recipe.tint)
-    return "Default orc";
-  return "Kit · " + recipe.base;
-}
+function fallback() { return "Local standee or crest"; }
 const base =
     (process.argv[2] ?? os.homedir() + "/.cache/libregloom/src/ghs/data") + "/",
   home = os.homedir(),
@@ -497,7 +487,7 @@ page(
 );
 page(
   "Digital figures",
-  "All Digital placements including bosses, special IDs, allies, objectives and NPCs. A model is counted only when its key resolves in the local pack. Generic CC0, generated creatures and recolours remain useful placeholders.",
+  "All Digital placements including bosses, special IDs, allies, objectives and NPCs. A model is counted only when its key resolves in the local pack. A local standee or crest covers missing models.",
   [
     "Digital ID",
     "Standee",

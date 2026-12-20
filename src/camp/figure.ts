@@ -5,7 +5,7 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { noDraw } from '../gl';
 import type { Figure } from '../art/kit';
 import { library } from '../art/skin/library';
-import { modelFor } from '../art/skin/figures';
+import { modelFor, cardModel, portrait } from '../art/skin/figures';
 import type { Pack } from '../art/skin/figures';
 
 const HEIGHT = 1.8;
@@ -28,7 +28,7 @@ function stage() {
 
 /** The model pack once it has been tried: its models, or null when this client has none. Asks for it once. */
 let packTried: Promise<Pack | null> | undefined;
-function settledPack(): Promise<Pack | null> {
+export function settledPack(): Promise<Pack | null> {
   packTried ??= new Promise(resolve => {
     library.requestPack();
     const done = () => {
@@ -70,6 +70,14 @@ async function makeFigure(classId: string): Promise<Figure> {
   if (name) {
     const model = (await settledPack())?.models.get(name);
     if (model) return standee(model);
+  }
+  const card = portrait(await settledPack(), classId, 'hero');
+  if (card) {
+    const body = cardModel(card);
+    await card.ready;
+    const object = body.clone();
+    object.scale.setScalar(HEIGHT / 2.3);
+    return { object };
   }
   const object = token(classId, 'hero');
   object.scale.setScalar(HEIGHT / 40.5);

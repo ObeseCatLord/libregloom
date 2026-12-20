@@ -5,13 +5,35 @@
 import * as T from 'three';
 import { hexToWorld, type Hex } from '../hex';
 
-const rockMaterial = new T.MeshStandardMaterial({ color: '#6c675f', roughness: .96, flatShading: true });
-const rockMossMaterial = new T.MeshStandardMaterial({ color: '#5d6650', roughness: .98, flatShading: true });
-const ironMaterial = new T.MeshStandardMaterial({ color: '#3b3e46', roughness: .55, metalness: .55 });
-const spikeMaterial = new T.MeshStandardMaterial({ color: '#b9b4a8', roughness: .35, metalness: .7 });
+// Shared tileable detail maps. Keep the grain deterministic across table, ghost and campaign export.
+function surface(kind: 'oak' | 'metal' | 'stone') {
+  const data = new Uint8Array(64 * 64 * 4);
+  const random = stream(391);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+    const u = x * Math.PI / 32, v = y * Math.PI / 32;
+    const grain = Math.sin(17 * v + 2 * Math.sin(u + 2 * v) + .8 * Math.sin(3 * u));
+    const vein = Math.cos(3 * u + 2 * v + Math.sin(4 * v) + .5 * Math.sin(5 * u));
+    const detail = kind === 'oak' ? 32 * grain - (y % 16 === 0 ? 78 : 0)
+      : kind === 'stone' ? 24 * vein - (vein < -.94 ? 35 : 0)
+      : 13 * Math.sin(24 * v + Math.sin(u)) - (random() < .05 ? 60 : 0);
+    const level = Math.max(0, Math.min(255, 202 + detail + 42 * (random() - .5)));
+    data.set([level, level, level, 255], (64 * y + x) * 4);
+  }
+  const map = new T.DataTexture(data, 64, 64);
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.generateMipmaps = true;
+  map.minFilter = T.LinearMipmapLinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+const oak = surface('oak'), metal = surface('metal'), stoneMap = surface('stone');
+const rockMaterial = new T.MeshStandardMaterial({ map: stoneMap, color: '#6c675f', roughness: .96, flatShading: true });
+const rockMossMaterial = new T.MeshStandardMaterial({ map: stoneMap, color: '#5d6650', roughness: .98, flatShading: true });
+const ironMaterial = new T.MeshStandardMaterial({ map: metal, color: '#3b3e46', roughness: .55, metalness: .55 });
+const spikeMaterial = new T.MeshStandardMaterial({ map: metal, color: '#b9b4a8', roughness: .35, metalness: .7 });
 const bloodMaterial = new T.MeshStandardMaterial({ color: '#8f2a25', roughness: .6 });
-const woodMaterial = new T.MeshStandardMaterial({ color: '#7b5230', roughness: .85 });
-const bandMaterial = new T.MeshStandardMaterial({ color: '#d1a23d', roughness: .35, metalness: .75 });
+const woodMaterial = new T.MeshStandardMaterial({ map: oak, color: '#7b5230', roughness: .85 });
+const bandMaterial = new T.MeshStandardMaterial({ map: metal, color: '#d1a23d', roughness: .35, metalness: .75 });
 const coinMaterial = new T.MeshStandardMaterial({ color: '#f0c040', metalness: .85, roughness: .3, emissive: '#5a3a00', emissiveIntensity: .4 });
 const hazardMaterial = new T.MeshStandardMaterial({ color: '#4a1a0a', emissive: '#ff4a10', emissiveIntensity: .8, roughness: .7 });
 const hash = (h: Hex) => (h.q * 73856093) ^ (h.r * 19349663);
@@ -182,4 +204,22 @@ export function placedPropLook(kind: string, hex: Hex, lift = 0): T.Object3D | n
   const { x, z } = hexToWorld(hex);
   look.position.set(x, lift, z);
   return look;
+}
+
+/** A plank gate with an iron frame and two hinges. */
+export function gateLook() {
+  const gate = new T.Group();
+  function piece(x: number, y: number, z: number, w: number, h: number, d: number, mat: T.Material) {
+    const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = mesh.receiveShadow = true;
+    gate.add(mesh);
+  }
+  for (let i = -3; i <= 3; i++) piece(i * .2, .65, 0, .19, 1.3 - .04 * Math.abs(i), .12, woodMaterial);
+  for (const side of [-1, 1]) {
+    piece(side * .77, .7, 0, .14, 1.4, .21, ironMaterial);
+    piece(0, .65 + side * .38, 0, 1.46, .095, .16, ironMaterial);
+    piece(.45, .65, side * .1, .14, .18, .09, bandMaterial);
+  }
+  return gate;
 }

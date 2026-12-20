@@ -195,7 +195,7 @@ on imported scenarios. Defeat both to win.
 ## Asset audition and campaign archives
 
 Open [Asset audition](./audition.html) from the table header. Environment,
-hero and enemy selections can be mixed from the Kenney and KayKit samples.
+hero and enemy selections use local miniatures, standees and procedural scenery.
 The larger layouts are synthetic rendering and roster fixtures.
 
 Use Download sample pack to inspect a `.lgcampaign` archive and Open a pack
@@ -241,9 +241,8 @@ campaign tests run only where a private import exists.
 Map tiles flagged 2 are the half hexes at a tile's border and are drawn as
 wall. The table uses the optional local model pack, directional sheets and
 class standees, with procedural summons in `src/art/skin/tokens.ts`.
-Scenery uses the CC0 props in `public/models/kit` and wall sconces with
-flickering, shadow-casting torchlight from `src/art/torchlight.ts`. To rebuild the kit from the downloaded
-archives, run `npm run pack-models -- DIR`.
+Scenery uses the props in `src/art/prop-look.ts` and wall sconces with
+flickering, shadow-casting torchlight from `src/art/torchlight.ts`.
 
 ## Gloomhaven Second Edition, Frosthaven and other boxes
 
@@ -414,8 +413,7 @@ scenario page shows. Solo scenarios have no maps for GH2E.
 ## License and content
 
 Libregloom's code is released into the public domain under the
-[Unlicense](UNLICENSE). The bundled sample models are CC0 (see
-`public/models/audition/CREDITS.md`). One folder is the exception:
+[Unlicense](UNLICENSE). One folder is the exception:
 `src/ui/icons/gloomhaven/` holds the card, status and element icons, taken
 from the Gloomhaven creator files that the publisher shared under
 CC BY-NC-SA 4.0 (attribution and source in its `LICENSE.md`); those files are

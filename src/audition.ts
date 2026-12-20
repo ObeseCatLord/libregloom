@@ -1,3 +1,8 @@
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { gateLook, chestLook } from './art/prop-look';
+import { settledPack } from './camp/figure';
+import { cardModel, modelFor, portrait } from './art/skin/figures';
+import { token } from './art/skin/tokens';
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeRenderer } from './gl';
@@ -18,17 +23,10 @@ const roster = document.querySelector<HTMLOListElement>('#audition-roster')!;
 const scale = document.querySelector<HTMLSelectElement>('#scale')!;
 const selectors = ['environment', 'hero', 'enemy'].map(id => document.querySelector<HTMLSelectElement>(`#${id}`)!);
 const models = [
-  [{ label: 'Kenney Modular · Room', file: 'kenney-room', kind: 'room' },
-    { label: 'Kenney Modular · Gate', file: 'kenney-gate', kind: 'prop' },
-    { label: 'Kenney Mini · Chest', file: 'kenney-chest', kind: 'prop' }],
-  [{ label: 'KayKit · Knight', file: 'kaykit-knight', kind: 'figure' },
-    { label: 'KayKit · Mage', file: 'kaykit-mage', kind: 'figure' },
-    { label: 'Kenney Mini · Human', file: 'kenney-human', kind: 'figure' }],
-  [{ label: 'KayKit · Skeleton warrior', file: 'kaykit-skeleton', kind: 'figure' },
-    { label: 'Kenney Mini · Orc', file: 'kenney-orc', kind: 'figure' }],
+  [{ label: 'Chest', file: 'chest', kind: 'prop' }, { label: 'Gate', file: 'gate', kind: 'prop' }],
+  [{ label: 'Bruiser', file: 'bruiser', kind: 'figure' }, { label: 'Mindthief', file: 'mindthief', kind: 'figure' }],
+  [{ label: 'Bandit Scout', file: 'bandit-scout', kind: 'figure' }, { label: 'Living Bones', file: 'living-bones', kind: 'figure' }],
 ] as const;
-const assetPath = (file: string) => `models/audition/${file}.glb`;
-
 const scene = new T.Scene();
 scene.background = new T.Color('#202823');
 const renderer = makeRenderer({ antialias: true });
@@ -54,7 +52,7 @@ let campaign: CampaignArchive | undefined;
 let current = saltVault;
 let revision = 0;
 let framedLayout = '';
-const cache = new Map<string, Promise<T.Object3D>>();
+
 const archiveCache = new WeakMap<Uint8Array, Promise<T.Object3D>>();
 
 function render() { renderer.render(scene, camera); }
@@ -66,11 +64,6 @@ new ResizeObserver(() => {
   renderer.setSize(stage.clientWidth, stage.clientHeight, false);
   render();
 }).observe(stage);
-
-function baselineAsset(path: string) {
-  if (!cache.has(path)) cache.set(path, new GLTFLoader().loadAsync(import.meta.env.BASE_URL + path).then(gltf => gltf.scene));
-  return cache.get(path)!;
-}
 
 function archiveAsset(bytes: Uint8Array) {
   if (!archiveCache.has(bytes)) {
@@ -126,7 +119,14 @@ async function selectedModel(index: number) {
     return { kind: model.kind, scene: await archiveAsset(campaign.assets[model.path]) };
   }
   const model = models[index].find(item => item.file === value)!;
-  return { kind: model.kind, scene: await baselineAsset(assetPath(model.file)) };
+  if (model.kind === 'prop') return { kind: model.kind, scene: value === 'gate' ? gateLook() : chestLook() };
+  const kind = index === 1 ? 'hero' : 'monster';
+  const pack = await settledPack();
+  const source = pack?.models.get(modelFor(value, kind) ?? '');
+  const card = !source && portrait(pack, value, kind);
+  const figure = source || (card ? cardModel(card) : token(value, kind));
+  if (card) await card.ready;
+  return { kind: model.kind, scene: figure };
 }
 
 function normalize(source: T.Object3D, target: number, kind: PackModel['kind']) {
@@ -263,11 +263,10 @@ document.querySelector<HTMLInputElement>('#archive')!.addEventListener('change',
 document.querySelector('#download')!.addEventListener('click', async () => {
   try {
     const path = 'models/mini-chest.glb';
-    const response = await fetch(import.meta.env.BASE_URL + assetPath('kenney-chest'));
-    if (!response.ok) throw Error('Sample model is unavailable.');
-    const assets = { [path]: new Uint8Array(await response.arrayBuffer()) };
+    const data = await new GLTFExporter().parseAsync(chestLook(), { binary: true }) as ArrayBuffer;
+    const assets = { [path]: new Uint8Array(data) };
     const pack = writeCampaign({ title: 'Salt Vault sample', encounters: [saltVault],
-      models: [{ label: 'Kenney Mini · Chest', path, kind: 'prop' }], assets });
+      models: [{ label: 'Treasure chest', path, kind: 'prop' }], assets });
     const url = URL.createObjectURL(new Blob([new Uint8Array(pack)], { type: 'application/zip' }));
     const link = document.createElement('a');
     link.href = url;

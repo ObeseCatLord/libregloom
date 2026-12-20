@@ -17,39 +17,87 @@ export function spriteFor(classId: string): 'Cultist' | 'Night' | 'Earth' | 'Fro
 }
 /** Model name in the pack for a class, or null. */
 export function modelFor(classId: string, kind: string): string | null {
+  if (kind === 'summon') {
+    const id = classId.split(':').pop()!.toLowerCase().replace(/[ _]/g, '-');
+    return ['Rat-Swarm', 'Rat-King', 'Rat-Monstrosity', 'Battle-Bot', 'Kill-Bot', 'Decoy']
+      .find(name => name.toLowerCase() === id) ?? null;
+  }
   if (kind === 'monster') {
-    if (/^bandit-scout/.test(classId)) return 'Bandit-Scout';
-    if (/^bandit-archer/.test(classId)) return 'Bandit-Archer';
-    if (/^living-bones/.test(classId)) return 'Living-Bones';
+    for (const name of ['Bandit-Guard', 'Bandit-Commander', 'Bandit-Scout', 'Bandit-Archer', 'Living-Bones', 'City-Archer', 'City-Guard', 'Living-Corpse', 'Vermling-Scout']) {
+      if (classId === name.toLowerCase() || classId.startsWith(name.toLowerCase() + '-')) return name;
+    }
     return null;
   }
   if (kind !== 'hero') return null;
   return HERO_MODELS[classId] ?? null;
 }
-/**
- * The pack's hero models by class id (the GH2E and Jaws of the Lion ids). A class missing here keeps the stand-in figure:
- * The optional Mindthief model may be absent from older packs.
- */
+/** Model keys shared by the table, movement previews and camp. */
 export const HERO_MODELS: Record<string, string> = {
   mindthief: 'Mindthief', bruiser: 'Bruiser', cragheart: 'Cragheart', 'silent-knife': 'Silent-Knife', spellweaver: 'Spellweaver', tinkerer: 'Tinkerer',
-  'two-mini': 'Wildfury', hatchet: 'Hatchet',
+  'two-mini': 'Wildfury', hatchet: 'Hatchet', demolitionist: 'Demolitionist', 'red-guard': 'Red-Guard', voidwarden: 'Voidwarden',
 };
 /** The preview's size for the supplied models inside the study-scale child. */
 export const MODEL_SCALE = 17.2;
 
 // ---- the model pack -----------------------------------------------------------
 
-export interface Pack { models: Map<string, T.Object3D>; problems: string[] }
+const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const aliases: Record<string, string> = { 'two-mini': 'wildfury', 'ritual-cultist': 'cultist', 'dark-ritual-cultist': 'cultist', 'stone-golem': 'stone-construct' };
+interface Portrait { bytes: Uint8Array; object?: T.Group; ready?: Promise<void> }
+export function portrait(pack: Pack | null | undefined, classId: string, kind: string, edition = 'gh2e') {
+  if (!pack?.cards || kind === 'objective') return;
+  const key = slug(classId.split(':').pop()!);
+  const prefix = kind === 'summon' ? 'summons/' : '';
+  for (const box of edition === 'fh' ? ['fh', 'gh2e'] : ['gh2e', 'fh']) {
+    const id = aliases[key] ?? key;
+    for (const name of [id, id.replace(/^the-/, ''), 'the-' + id, id.replace(/-\d+$/, '')]) {
+      const card = pack.cards.get(box + '/' + prefix + name);
+      if (card) return card;
+    }
+  }
+}
+
+/** Decode only the cards actually placed on the table. Copies share the same texture. */
+export function cardModel(card: Portrait) {
+  if (card.object) return card.object;
+  const image = new Image();
+  const map = new T.Texture(image);
+  map.colorSpace = T.SRGBColorSpace;
+  const sprite = new T.Sprite(new T.SpriteMaterial({ map, alphaTest: .2, toneMapped: false }));
+  const view = new DataView(card.bytes.buffer, card.bytes.byteOffset, card.bytes.length);
+  const aspect = view.getUint32(16) / view.getUint32(20);
+  const height = Math.min(2.3, 1.9 / aspect);
+  sprite.center.set(.5, 0);
+  sprite.scale.set(height * aspect, height, 1);
+  const url = URL.createObjectURL(new Blob([new Uint8Array(card.bytes)], { type: 'image/png' }));
+  card.ready = new Promise<void>(resolve => {
+    image.onload = () => { map.needsUpdate = true; resolve(); };
+    image.onerror = () => { sprite.material.map = null; sprite.material.needsUpdate = true; resolve(); };
+    image.src = url;
+  }).finally(() => URL.revokeObjectURL(url));
+  card.object = new T.Group();
+  card.object.add(sprite);
+  return card.object;
+}
+
+export interface Pack { cards?: Map<string, Portrait>; models: Map<string, T.Object3D>; problems: string[] }
 /** Reads the GLBs of a local ZIP. Bad entries are skipped and reported; nothing here throws for one bad file. */
 export async function readPack(zip: Uint8Array): Promise<Pack> {
   const problems: string[] = [];
   const models = new Map<string, T.Object3D>();
-  if (zip.byteLength > 32_000_000) return { models, problems: ['The ZIP is larger than 32 MB.'] };
-  let total = 0;
+  if (zip.byteLength > 64 * 1024 * 1024) return { models, problems: ['The ZIP is larger than 64 MiB.'] };
+  let total = 0, imageBytes = 0, count = 0;
+  const cards = new Map<string, Portrait>();
+  const png = /^(gloomhaven 2e|frosthaven)\/(summons\/|crossover classes\/)?([^/]+)\.png$/i;
   let files: Record<string, Uint8Array>;
   try {
     files = unzipSync(zip, {
       filter(entry) {
+        if (png.test(entry.name)) {
+          imageBytes += entry.originalSize;
+          if (++count > 512 || imageBytes > 80_000_000) throw Error('Standee image budget exceeded.');
+          return true;
+        }
         if (!/^models\/[a-z-]+\.glb$/i.test(entry.name)) return false;
         total += entry.originalSize;
         if (total > 12_000_000) throw Error('The models are larger than 12 MB.');
@@ -57,17 +105,49 @@ export async function readPack(zip: Uint8Array): Promise<Pack> {
       },
     });
   } catch (e) { return { models, problems: [(e as Error).message] }; }
+  for (const [path, bytes] of Object.entries(files)) {
+    const match = png.exec(path);
+    if (!match) continue;
+    delete files[path];
+    const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    if (bytes.length < 33 || header.getUint32(0) !== 0x89504e47 ||
+        [16, 20].some(offset => !header.getUint32(offset) || header.getUint32(offset) > 4096)) {
+      problems.push(path + ': invalid standee');
+      continue;
+    }
+    const key = (match[1].toLowerCase() === 'frosthaven' ? 'fh/' : 'gh2e/') +
+      (match[2]?.toLowerCase() === 'summons/' ? 'summons/' : '') + slug(match[3]);
+    if (!cards.has(key) || !match[2]) cards.set(key, { bytes });
+  }
   const loader = new GLTFLoader();
-  for (const [name, buf] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b)).slice(0, 16)) {
+  for (const [name, buf] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b)).slice(0, 32)) {
     try {
       const n = new DataView(buf.buffer, buf.byteOffset).getUint32(12, true);
       const json = JSON.parse(new TextDecoder().decode(buf.subarray(20, 20 + n)));
       if ([...(json.images ?? []), ...(json.buffers ?? [])].some((x: { uri?: string }) => x.uri)) throw Error('external files');
       const model = (await loader.parseAsync(buf.slice().buffer, '')).scene;
+      // The authored rest pose stays in the file. Lower the arms for the table, leaving hand props upright.
+      if (model.children.some(child => child.userData.libregloomRestPose === 'A')) {
+        for (const side of ['L', 'R']) {
+          const upper = model.getObjectByName('upper_arm' + side);
+          const lower = model.getObjectByName('forearm' + side);
+          const hand = model.getObjectByName('hand' + side);
+          if (!upper || !lower || !hand) continue;
+          const orientation = hand.getWorldQuaternion(new T.Quaternion());
+          const rotate = (bone: T.Object3D, axis: T.Vector3, angle: number) => {
+            axis.applyQuaternion(bone.parent!.getWorldQuaternion(new T.Quaternion()).invert());
+            bone.quaternion.premultiply(new T.Quaternion().setFromAxisAngle(axis, angle));
+          };
+          rotate(upper, new T.Vector3(0, 0, 1), side === 'L' ? -.54 : .54);
+          rotate(lower, new T.Vector3(1, 0, 0), -.82);
+          hand.quaternion.copy(lower.getWorldQuaternion(new T.Quaternion()).invert().multiply(orientation));
+        }
+        model.updateMatrixWorld(true);
+      }
       models.set(name.replace(/^models\//, '').replace(/\.glb$/i, ''), model);
     } catch (e) { problems.push(`${name}: ${(e as Error).message}`); }
   }
-  return { models, problems };
+  return { models, cards, problems };
 }
 
 // ---- bases --------------------------------------------------------------------

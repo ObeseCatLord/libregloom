@@ -69,7 +69,9 @@ export class ArtLibrary {
           slot.state = 'absent'; slot.why = 'no model pack on this client';
         } else {
           const pack = await readPack(new Uint8Array(await res.arrayBuffer()));
-          slot.value = pack; slot.state = pack.models.size ? 'ready' : 'invalid'; slot.why = pack.problems.join('; ') || undefined;
+          slot.value = pack;
+          slot.state = pack.models.size || pack.cards?.size ? 'ready' : 'invalid';
+          slot.why = pack.problems.join('; ') || undefined;
         }
       } catch (e) { slot.state = 'invalid'; slot.why = (e as Error).message; }
       this.done();
