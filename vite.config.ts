@@ -10,6 +10,7 @@ import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } fro
 // never copied into a build.
 function privateImport(): Plugin {
   const caches = normalize(process.env.LIBREGLOOM_CACHE ?? join(homedir(), '.cache/libregloom'));
+  const sheets = join(caches, 'gh2e-art', 'directional');
   const digital = normalize(process.env.LIBREGLOOM_DIGITAL_CACHE ?? join(caches, 'digital'));
   const serve = (server: ViteDevServer | PreviewServer) => {
     server.middlewares.use('/private/', (req, res, next) => {
@@ -20,10 +21,11 @@ function privateImport(): Plugin {
       const path = normalize(join(root, m[2]));
       // The GH2E art is compiled JSON plus the owner's optional model pack, a ZIP.
       const zip = m[1] === 'gh2e-art' && m[2] === '/standees.zip';
-      if (!path.startsWith(root + sep) || !(path.endsWith('.json') || zip) || !existsSync(path) || !statSync(path).isFile()) {
+      const sheet = m[1] === 'gh2e-art' && /^\/directional\/[a-z0-9-]+\.png$/.test(m[2]);
+      if (!path.startsWith(root + sep) || !(path.endsWith('.json') || zip || sheet) || !existsSync(path) || !statSync(path).isFile()) {
         res.statusCode = 404; res.end(); return;
       }
-      res.setHeader('Content-Type', zip ? 'application/zip' : 'application/json');
+      res.setHeader('Content-Type', sheet ? 'image/png' : zip ? 'application/zip' : 'application/json');
       res.setHeader('Cache-Control', 'no-store');
       createReadStream(path).on('error', next).pipe(res);
     });
@@ -62,7 +64,14 @@ function privateImport(): Plugin {
     });
   };
   const both = (server: ViteDevServer | PreviewServer) => { serve(server); books(server); list(server); };
-  return { name: 'libregloom-private-import', configureServer: both, configurePreviewServer: both };
+  return {
+    name: 'libregloom-private-import', configureServer: both, configurePreviewServer: both,
+    config(_, { command }) {
+      const available = command === 'serve' && existsSync(sheets)
+        ? readdirSync(sheets).filter(f => /^[a-z0-9-]+\.png$/.test(f)) : [];
+      return { define: { __LOCAL_STANDEES__: JSON.stringify(available) } };
+    },
+  };
 }
 
 // The commit the engine was built at, for flight results (src/version.ts). A production build keeps this one; the dev

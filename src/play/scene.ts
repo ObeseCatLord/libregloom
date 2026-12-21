@@ -2,6 +2,7 @@
 // follow the seat view. Clicking or dragging reports figures and hexes back to
 // the page; it never changes game state itself.
 import * as T from 'three';
+import { cutout, hasSheet, loadSheet, type Cutout } from '../art/skin/standee';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeRenderer, noDraw } from '../gl';
 import { hexKey, hexToWorld, type Hex } from '../hex';
@@ -158,6 +159,7 @@ export class PlayScene {
   private readonly actor = new T.Mesh(markGeometry, actorMark);
   private readonly target = new T.Mesh(inspectGeometry, inspectMark);
   private readonly active = new T.Mesh(activeGeometry, activeMark);
+  private readonly turns = new Map<T.Group, Cutout>();
   private readonly ghosts = new T.Group();
   private ghost: { look: string; group: T.Group } | null = null;
   private readonly batchGhosts = new Map<string, { look: string; group: T.Group }>();
@@ -247,6 +249,10 @@ export class PlayScene {
       if (this.art) {
         if (!this.orbiting && !this.anims.size && this.art.stale(camera)) this.art.settle(camera);
         this.art.faceAll(camera);
+      }
+      for (const [group, sprite] of this.turns) {
+        if (!group.parent) this.turns.delete(group);
+        else sprite.face(group.position, group.rotation.y, camera);
       }
       if (lowfx && performance.now() - lastDraw < 100) camera.updateMatrixWorld();
       else { lastDraw = performance.now(); renderer.render(scene, camera); }
@@ -653,6 +659,10 @@ export class PlayScene {
     return card && cardModel(card);
   }
   private stand(f: FigureView, hex: Hex) {
+    const unit = f.classId.split(':').pop()!;
+    const model = modelFor(f.classId, f.kind);
+    const directional = f.kind === 'monster' && hasSheet(unit) &&
+      !(model && library.pack.value?.models.has(model));
     const source = this.packModel(f);
     const body = source ? instance(source) : token(f.classId, f.kind);
     const hero = f.kind !== 'monster' && (f.kind !== 'objective' || f.ally);
@@ -662,7 +672,17 @@ export class PlayScene {
     figure.add(stand);
     const { x, z } = hexToWorld(hex);
     figure.position.set(x, 0, z);
-    return { figure, loaded: Promise.resolve({} as { mixer?: T.AnimationMixer; light?: T.PointLight }) };
+    const loaded: Promise<{ mixer?: T.AnimationMixer; light?: T.PointLight }> = directional
+      ? loadSheet(unit).then(sheet => {
+          const sprite = cutout(sheet);
+          stand.remove(body);
+          sprite.root.position.y = 3.2;
+          stand.add(sprite.root);
+          this.turns.set(figure, sprite);
+          return {};
+        }).catch(() => ({}))
+      : Promise.resolve({});
+    return { figure, loaded };
   }
   /** A figure in the authored art's style: the same group (id, plate, movement) with the art as its visual. */
   private standArt(hex: Hex, art: ArtFigure) {

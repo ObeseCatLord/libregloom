@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Directional standees · Libregloom</title>
+<style>
+  body { max-width: 960px; margin: auto; padding: 4vw; background: #17171b; color: #efe5d1; font: 16px system-ui }
+  h1, h2 { font-family: Georgia, serif; font-weight: normal }
+  button, select { padding: .6em; background: #322d29; border: 1px solid #806947; color: inherit; font: inherit; border-radius: 6px }
+  button:hover, button[aria-pressed=true] { color: #17171b; background: #e3be84 }
+  main { display: grid; grid-template-columns: 40% 60%; text-align: center; background: radial-gradient(#464149,#25242a); margin: 1em 0; padding-bottom: 1em }
+  section { min-width: 0 }
+  img, canvas { width: 100%; height: 42vh; object-fit: contain; image-rendering: pixelated }
+  canvas { filter: url(#cut) }
+  nav { display: flex; flex-wrap: wrap; gap: .4em }
+</style>
+<svg width="0" height="0" style="position:absolute"><filter id="cut"><feComponentTransfer>
+  <feFuncA type="linear" slope="255" intercept="-119"/>
+</feComponentTransfer></filter></svg>
+<h1>Directional standees</h1>
+<label>Figure <select id="unit"></select></label>
+<label>Compare with a local illustration <input type="file" accept="image/*" id="choose"></label>
+<main>
+  <section><h2>Reference</h2><img id="reference" alt="Choose an illustration above" hidden></section>
+  <section><h2 id="heading">Front</h2><div id="view"></div></section>
+</main>
+<nav aria-label="Camera angle"></nav>
+<p>Use the left and right arrow keys to turn. Local illustrations stay in your browser.</p>
+<script type="module">
+  import { SHEETS, cutTurnaround, hasSheet, loadSheet } from '/src/art/skin/standee.ts';
+  const unit = document.querySelector('#unit'), ref = document.querySelector('#reference');
+  const view = document.querySelector('#view'), nav = document.querySelector('nav');
+  const angles = ['Front', 'Front right', 'Right', 'Rear right', 'Back', 'Rear left', 'Left', 'Front left'];
+  const builtins = { Cultist: 'ritualist', Earth: 'earth', Night: 'night', Frost: 'frost' };
+  let slot = 0, current, request = 0;
+  for (const key of Object.keys(SHEETS).sort()) {
+    if (Object.hasOwn(builtins, key) || hasSheet(key)) unit.add(new Option(key.replaceAll('-', ' '), key));
+  }
+  function draw() {
+    document.querySelector('#heading').textContent = angles[slot];
+    [...nav.children].forEach((button, i) => button.setAttribute('aria-pressed', String(slot === i)));
+    if (!current) return;
+    const canvas = current.materials[Math.min(slot, 8 - slot)].map.image;
+    canvas.style.transform = slot > 4 ? 'scaleX(-1)' : '';
+    view.replaceChildren(canvas);
+  }
+  async function change() {
+    const id = ++request, key = unit.value;
+    if (ref.src) URL.revokeObjectURL(ref.src);
+    ref.hidden = true;
+    document.querySelector('#choose').value = '';
+    current = undefined;
+    view.textContent = 'Loading…';
+    try {
+      if (Object.hasOwn(builtins, key)) {
+        const image = new Image();
+        image.src = '/art/standees/' + builtins[key] + '.png';
+        await image.decode();
+        if (id === request) current = cutTurnaround(image, key);
+      } else {
+        const sheet = await loadSheet(key);
+        if (id === request) current = sheet;
+      }
+      if (id === request) draw();
+    } catch {
+      if (id === request) view.textContent = 'Could not load this sheet.';
+    }
+  }
+  document.querySelector('#choose').onchange = event => {
+    const file = event.target.files[0];
+    if (!file) return;
+    if (ref.src) URL.revokeObjectURL(ref.src);
+    ref.src = URL.createObjectURL(file);
+    ref.hidden = false;
+  };
+  angles.forEach((label, i) => {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.onclick = () => { slot = i; draw(); };
+    nav.append(button);
+  });
+  document.onkeydown = event => {
+    if (event.target === unit || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    slot = (slot + (event.key === 'ArrowLeft' ? 7 : 1)) % 8;
+    draw();
+  };
+  unit.onchange = change;
+  change();
+</script>
+</html>

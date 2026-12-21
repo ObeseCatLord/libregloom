@@ -6,7 +6,7 @@ import * as T from 'three';
 import { hexKey, hexToWorld, worldToHex, type Hex } from '../../hex';
 import { tileGeometry, type BoardProp, type BoardSpec, type Pickable } from '../scenario-board';
 import { ArtRoom, type Gate, type RoomData, type RoomLook } from './art-room';
-import { cutout, cutTurnaround, SHEETS, type Cutout, type Turnaround } from './standee';
+import { cutout, cutTurnaround, type Cutout, type Turnaround } from './standee';
 import { portrait, heightOf, instance, miniature, modelFor, spriteFor, type Pack } from './figures';
 import { artKinds, overlayCells, placement, solveMapping, STUDY_SCALE, type Mapping } from './mapping';
 import { placedPropLook } from '../prop-look';
@@ -79,7 +79,7 @@ export class ArtBoard {
     try { board = new ArtBoard(key, data, solved.mapping, sceneRoot); } catch (e) { return { reason: `the art would not build: ${(e as Error).message}` }; }
     // The crypt's four standee sheets are the project's own art, served with the page.
     if (key === 'crypt') {
-      await Promise.all(Object.keys(SHEETS).map(async unit => {
+      await Promise.all(['Cultist', 'Night', 'Earth', 'Frost'].map(async unit => {
         const file = ({ Cultist: 'ritualist', Night: 'night', Earth: 'earth', Frost: 'frost' } as Record<string, string>)[unit];
         try {
           const image = new Image();

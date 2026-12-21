@@ -51,3 +51,24 @@ Branch from fresh main once this handoff lands. Until then use codex/art-handoff
 Run `npm ci` on Node 24, then `npm test` and `npm run build`. For the offline viewer use the linked recipes and `verify.mjs`. For live changes use `npx playwright test tests/gh2e-art.spec.ts` with local book maps and bakes. Skips mean the private path is still untested. Check one client with the pack absent.
 
 Your existing ZIP stays with you. If you want to publish models, choose a credited, licensed asset folder here or a separate models repo that can supply the same local ZIP. Include provenance, tool credits and applicable permissions for each contribution. Keep any separate terms explicit alongside the files. The current client has no remote model fetch. Leave scans, source packs, extracted game assets, book-derived maps and bakes, inventories, saves and unclear-rights material out of the PR.
+
+## Review directional figures locally
+
+Run `npm run dev` and open [the standee viewer](http://127.0.0.1:5173/tools/standees.html).
+It works with the four built-in sheets alone. Choose a reference image from your device to compare it with each angle. Selecting another figure clears the reference.
+
+For optional local turnarounds, place the five-view PNGs in
+`~/.cache/libregloom/gh2e-art/directional/` and restart the development server.
+Use the lowercase monster ID plus `.png`. Ancient Artillery shares `doomcannon.png`.
+The development server exposes these files to its clients. Keep it on loopback.
+Production builds exclude the local directory. The ordinary play table prefers a matching
+model, then a registered directional sheet, then the existing portrait or token.
+The authored crypt uses its own four built-in sheets.
+
+The optional registrations in [standee.ts](../../src/art/skin/standee.ts) were measured
+from 2172 × 724 ImageGen turnarounds made on 20 December 2026 using privately supplied
+standee illustrations as references. The original PNGs remain unchanged. The renderer
+uses per-view bottom rows for foot alignment and mirrors selected frames of the cannon
+and Prime Demon before selecting the camera angle. When substituting a different sheet,
+measure its own gutters, bottom rows and foot centres. Test with
+`npx playwright test tests/standees.spec.ts`.
